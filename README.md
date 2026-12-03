@@ -283,6 +283,7 @@ newstore/
 ├── web/              the Angular app
 │   src/app: auth/ (session state, CSRF header, guard), videos/, orders/, copies/, api/ (JSON types); the gateway image builds and serves it
 │   studio/ (video creation, resumable uploads straight to S3, processing status), videos/ also holds the hls.js player; copies/ has the Download button
+│   maps/ (the Leaflet map with OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (the tracking page and the SignalR client); copies/ also shows each DVD's delivery status
 ├── .github/workflows/  ci.yml (every pull request) and nightly.yml (the 1 GB upload, nightly and on demand)
 ├── compose.load.yaml overlay for the k6 load test: a short reservation TTL, FakePay's test endpoints and the k6 service
 ├── tests/            unit, integration, contract and load tests
@@ -292,6 +293,7 @@ newstore/
 │   ├── Orders.Tests/     buy, pay and the checkout saga against real PostgreSQL and Kafka, with stubs for Inventory and Payments
 │   ├── Media.Tests/      uploads, the worker and downloads against real PostgreSQL, Kafka and Floci (the local S3), with the test playing the browser; `LargeUploadTests` is the 1 GB test, run by the nightly workflow
 │   ├── Delivery.Tests/   shipments from Orders' event and the shipments API against real PostgreSQL and Kafka
+│   │                     the courier: its timeline, its lease, a takeover and the positions on the topic (`PositionsTopic`)
 │   ├── Gateway.Tests/    sign-in, sessions and routing against real Keycloak and Redis
 │   └── Shared/       NewStore.TestSupport: the app factory, span sink, and the PostgreSQL and Kafka servers every test project uses
 ├── .config/          dotnet-tools.json: the pinned `dotnet-ef` tool
