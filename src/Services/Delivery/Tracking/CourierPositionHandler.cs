@@ -21,8 +21,10 @@ public sealed partial class CourierPositionHandler(DeliveryDbContext db, IHubCon
         var fresh = await StoreAsync(batch, cancellationToken);
 
         // After the commit, so a browser never sees a position the database doesn't hold.
-        foreach (var position in fresh.OrderBy(p => p.ShipmentId).ThenBy(p => p.Seq))
+        var ordered = fresh.OrderBy(p => p.ShipmentId).ThenBy(p => p.Seq).ToList();
+        for (var i = 0; i < ordered.Count; i++)
         {
+            var position = ordered[i];
             try
             {
                 await hub.Clients.Group(TrackingHub.Group(position.ShipmentId))
@@ -30,9 +32,12 @@ public sealed partial class CourierPositionHandler(DeliveryDbContext db, IHubCon
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // The row is stored; the next Track's snapshot gives it to the browser. Throwing would retry a batch that is
-                // already stored, and the retry would send nothing, because nothing in it is new any more.
-                LogSendFailed(logger, ex, position.ShipmentId, position.Seq);
+                // The rows are stored; the next Track's snapshot gives them to the browser. Throwing would retry a batch that is
+                // already stored, and the retry would send nothing, because nothing in it is new any more. The rest of the batch
+                // is skipped: a send fails when the backplane is down, and then every send waits for its own timeout, which
+                // would hold the batch (and the stored path behind it) for seconds per position.
+                LogSendsSkipped(logger, ex, ordered.Count - i, ordered.Count, position.Seq, position.ShipmentId);
+                return;
             }
         }
     }
@@ -122,6 +127,6 @@ public sealed partial class CourierPositionHandler(DeliveryDbContext db, IHubCon
     [LoggerMessage(Level = LogLevel.Warning, Message = "Dropped {Count} positions with a status that is not a shipment status: {Statuses}.")]
     private static partial void LogUnknownStatus(ILogger logger, int count, string statuses);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Position {Seq} of shipment {ShipmentId} is stored but could not be sent; the next snapshot has it.")]
-    private static partial void LogSendFailed(ILogger logger, Exception exception, Guid shipmentId, int seq);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Unsent} of {Fresh} new positions are stored but were not sent, from position {Seq} of shipment {ShipmentId} on; the next snapshot has them. The first error follows.")]
+    private static partial void LogSendsSkipped(ILogger logger, Exception exception, int unsent, int fresh, int seq, Guid shipmentId);
 }
