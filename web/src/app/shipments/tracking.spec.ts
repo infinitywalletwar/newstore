@@ -326,9 +326,9 @@ describe('tracking', () => {
     const request = backend.expectOne('/api/shipments/s1');
 
     f.destroy();
-    request.flush(details());
     await tick(60_000);
 
+    expect(request.cancelled).toBe(true);
     expect(hub.connections).toHaveLength(0);
   });
 
@@ -424,9 +424,69 @@ describe('tracking', () => {
     const f = TestBed.createComponent(TrackingPageComponent);
     f.detectChanges();
     backend.expectOne('/api/shipments/s1').flush({ title: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+    await tick(60_000);
     f.detectChanges();
 
     expect(q(f, 'tracking-not-found')).not.toBeNull();
+    expect(hub.connections).toHaveLength(0);
+    backend.expectNone('/api/shipments/s1'); // final: no retry
+  });
+
+  it('Tracking_page_retries_the_load_with_the_hub_backoff_until_it_answers', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    const badGateway = { status: 502, statusText: 'Bad Gateway' };
+
+    // A stopped Delivery instance the gateway hasn't marked unhealthy yet: YARP answers 502 (ADR 0023).
+    backend.expectOne('/api/shipments/s1').flush(null, badGateway);
+    await tick();
+    f.detectChanges();
+    expect(q(f, 'tracking-load-error')).not.toBeNull();
+    backend.expectOne('/api/shipments/s1').flush(null, badGateway); // the first retry: at once
+    await tick(999);
+    backend.expectNone('/api/shipments/s1');
+    await tick(1);
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 500, statusText: 'Internal Server Error' }); // after 1 s
+    await tick(1999);
+    backend.expectNone('/api/shipments/s1');
+    await tick(1);
+    backend.expectOne('/api/shipments/s1').flush(details()); // after 2 s
+    f.detectChanges();
+    await tick();
+    f.detectChanges();
+
+    expect(q(f, 'tracking-load-error')).toBeNull();
+    expect(q(f, 'tracking-address')).not.toBeNull();
+    expect(hub.connections).toHaveLength(1);
+    expect(hub.connections[0]['invoke']).toHaveBeenCalledWith('Track', 's1');
+  });
+
+  it('Tracking_page_left_during_the_load_retry_never_connects', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 502, statusText: 'Bad Gateway' });
+    await tick();
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 502, statusText: 'Bad Gateway' });
+
+    f.destroy();
+    await tick(60_000);
+
+    backend.expectNone('/api/shipments/s1');
+    expect(hub.connections).toHaveLength(0);
+  });
+
+  it('Tracking_page_offers_sign_in_when_the_load_is_401', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick(60_000);
+    f.detectChanges();
+
+    expect(q(f, 'tracking-sign-in')).not.toBeNull();
+    backend.expectNone('/api/shipments/s1'); // final: retrying can't sign anyone in
     expect(hub.connections).toHaveLength(0);
   });
 
