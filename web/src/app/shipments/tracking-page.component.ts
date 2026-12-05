@@ -4,6 +4,7 @@ import { ActivatedRoute } from '@angular/router';
 import * as L from 'leaflet';
 import { Position, PositionMessage, ShipmentDetails } from '../api/models';
 import { problemTitle } from '../api/problem';
+import { AuthService } from '../auth/auth.service';
 import { createMap } from '../maps/leaflet-map';
 import { SHIPMENT_STEPS, STATUS_LABELS, stepState } from './shipment-status';
 import { TrackingClient, TrackingSubscription } from './tracking-client';
@@ -13,6 +14,13 @@ const START_ZOOM = 12;
 @Component({
   selector: 'app-tracking-page',
   template: `
+    @if (signedOut()) {
+      <p data-testid="tracking-signed-out" role="alert">
+        Your session ended.
+        <button type="button" data-testid="tracking-sign-in" (click)="auth.signIn()">Sign in</button>
+        to keep tracking.
+      </p>
+    }
     @if (shipment(); as s) {
       <h1>Tracking your DVD #{{ s.copyNumber }}</h1>
       <p data-testid="tracking-address">{{ s.address }}</p>
@@ -43,6 +51,7 @@ const START_ZOOM = 12;
 export class TrackingPageComponent {
   private readonly http = inject(HttpClient);
   private readonly client = inject(TrackingClient);
+  protected readonly auth = inject(AuthService);
   private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id')!;
   private readonly mapElement = viewChild<ElementRef<HTMLElement>>('map');
   private subscription?: TrackingSubscription;
@@ -58,6 +67,8 @@ export class TrackingPageComponent {
   protected readonly notFound = signal(false);
   protected readonly loadError = signal<string | null>(null);
   protected readonly reconnecting = signal(false);
+  /** The gateway answered 401: tracking stopped, and the page offers a sign-in that comes back here. */
+  protected readonly signedOut = signal(false);
   /** The path, oldest first, with each seq once. */
   protected readonly path = signal<Position[]>([]);
   protected readonly latest = computed(() => this.path().at(-1) ?? null);
@@ -112,6 +123,11 @@ export class TrackingPageComponent {
             this.finished = true;
             this.shipment.set(null);
             this.notFound.set(true);
+          },
+          signedOut: () => {
+            this.finished = true;
+            this.reconnecting.set(false);
+            this.signedOut.set(true);
           },
         },
         this.abort.signal,

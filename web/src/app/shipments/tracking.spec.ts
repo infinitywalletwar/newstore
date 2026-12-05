@@ -1,8 +1,11 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { BROWSER_LOCATION } from '../api/browser-location';
 import { Position, PositionMessage, ShipmentDetails, ShipmentStatus } from '../api/models';
+import { AuthService } from '../auth/auth.service';
+import { sessionInterceptor } from '../auth/session.interceptor';
 import { createMap } from '../maps/leaflet-map';
 import { TrackingPageComponent } from './tracking-page.component';
 import { REOPEN_DELAY_MS, TrackingClient } from './tracking-client';
@@ -114,11 +117,16 @@ const q = (f: ComponentFixture<unknown>, id: string) => (f.nativeElement as HTML
 const all = (f: ComponentFixture<unknown>, id: string) => Array.from((f.nativeElement as HTMLElement).querySelectorAll(`[data-testid="${id}"]`)) as HTMLElement[];
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
+/** Where `AuthService.signIn()` sends the browser. */
+const browser = { pathname: '/shipments/s1', search: '', href: '' };
+
+/** The app's `sessionInterceptor` is in, so a 401 signs the user out here as it does in the app. */
 function setup() {
   TestBed.configureTestingModule({
     providers: [
-      provideHttpClient(), provideHttpClientTesting(),
+      provideHttpClient(withInterceptors([sessionInterceptor])), provideHttpClientTesting(),
       { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ id: 's1' }) } } },
+      { provide: BROWSER_LOCATION, useValue: browser },
     ],
   });
   return TestBed.inject(HttpTestingController);
@@ -139,6 +147,7 @@ async function openPage(shipment: ShipmentDetails, snapshot: ShipmentDetails = s
 }
 
 const handlers = () => ({ snapshot: vi.fn(), position: vi.fn(), connection: vi.fn() });
+const unauthorized = { type: 'urn:newstore:problem:unauthorized', title: 'Sign in to use this.' };
 
 describe('tracking', () => {
   beforeEach(() => {
@@ -147,11 +156,13 @@ describe('tracking', () => {
     hub.startFails = 0;
     hub.invokeError = undefined;
     hub.snapshot = details();
+    browser.href = '';
     leaflet.maps.length = leaflet.tiles.length = leaflet.lines.length = leaflet.markers.length = leaflet.circles.length = 0;
   });
   afterEach(() => vi.useRealTimers());
 
   it('Tracking_client_connects_with_websockets_only_and_skips_negotiation', async () => {
+    setup();
     const subscription = await Promise.all([TestBed.inject(TrackingClient).track('s1', handlers()), tick()]).then(([s]) => s);
 
     const builder = hub.connections[0]['builder'];
@@ -162,6 +173,7 @@ describe('tracking', () => {
   });
 
   it('Tracking_client_keeps_reconnecting_until_stopped', async () => {
+    setup();
     const tracked = TestBed.inject(TrackingClient).track('s1', handlers());
     await tick();
     const subscription = await tracked;
@@ -186,12 +198,16 @@ describe('tracking', () => {
 
   it('Tracking_client_retries_when_the_first_connect_fails', async () => {
     hub.startFails = 2;
+    const backend = setup();
     const h = handlers();
     const tracked = TestBed.inject(TrackingClient).track('s1', h);
     await tick();
     expect(hub.connections).toHaveLength(1);
+    // After each failed connect the client asks whether the session is still there. It is, so it goes on retrying.
+    backend.expectOne('/api/shipments/s1').flush(details());
     await tick(REOPEN_DELAY_MS);
     expect(hub.connections).toHaveLength(2);
+    backend.expectOne('/api/shipments/s1').flush(details());
     await tick(REOPEN_DELAY_MS);
     expect(hub.connections).toHaveLength(3);
 
@@ -331,6 +347,7 @@ describe('tracking', () => {
   });
 
   it('Tracking_client_keeps_retrying_a_fault_that_is_not_not_found', async () => {
+    setup();
     hub.invokeError = new Error('Server timeout elapsed');
     const tracked = TestBed.inject(TrackingClient).track('s1', handlers(), undefined);
     await tick(REOPEN_DELAY_MS * 3);
@@ -341,6 +358,65 @@ describe('tracking', () => {
     hub.invokeError = undefined;
     await tick(REOPEN_DELAY_MS);
     await (await tracked).stop();
+  });
+
+  it('Tracking_client_treats_a_401_after_a_failed_connect_as_final', async () => {
+    hub.startFails = 1000;
+    const backend = setup();
+    const h = { ...handlers(), signedOut: vi.fn() };
+    const tracked = TestBed.inject(TrackingClient).track('s1', h);
+    await tick();
+
+    // The browser doesn't tell a script why an upgrade failed, so the client asks over HTTP, where the status shows.
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick(60_000);
+
+    expect(h.signedOut).toHaveBeenCalledTimes(1);
+    expect(hub.connections).toHaveLength(1);
+    backend.expectNone('/api/shipments/s1');
+    await tracked; // resolves, though no snapshot came
+  });
+
+  it('Tracking_client_asks_about_the_session_when_an_automatic_reconnect_fails', async () => {
+    const backend = setup();
+    const h = { ...handlers(), signedOut: vi.fn() };
+    const tracked = TestBed.inject(TrackingClient).track('s1', h);
+    await tick();
+    await tracked;
+    const connection = hub.connections[0];
+    const policy = connection['builder'].reconnect.nextRetryDelayInMilliseconds;
+
+    // The first call comes when the connection drops: no attempt has failed yet, so there is nothing to ask.
+    policy({ previousRetryCount: 0 });
+    backend.expectNone('/api/shipments/s1');
+    // Every later call follows a failed attempt.
+    policy({ previousRetryCount: 1 });
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick();
+
+    expect(h.signedOut).toHaveBeenCalledTimes(1);
+    expect(connection['stop']).toHaveBeenCalled();
+  });
+
+  it('Tracking_page_offers_sign_in_when_the_session_is_gone', async () => {
+    hub.startFails = 1000;
+    const backend = setup();
+    const auth = TestBed.inject(AuthService);
+    auth.user.set({ isAuthenticated: true, sub: 'u1', name: 'Ann', logoutUrl: '/auth/logout?sid=x' });
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(details());
+    f.detectChanges();
+    await tick();
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick(60_000);
+    f.detectChanges();
+
+    expect(auth.isSignedIn()).toBe(false); // sessionInterceptor saw the 401
+    expect(q(f, 'tracking-connection')).toBeNull();
+    expect(hub.connections).toHaveLength(1);
+    q(f, 'tracking-sign-in')!.click();
+    expect(browser.href).toBe('/auth/login?returnUrl=%2Fshipments%2Fs1');
   });
 
   it('Tracking_page_shows_not_found_for_a_404', async () => {
