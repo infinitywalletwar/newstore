@@ -21,6 +21,8 @@ public sealed class DeliveryOptionsTests
     [InlineData("Delivery:Warehouse:Latitude", "Delivery:Warehouse:Latitude=91")]
     [InlineData("Delivery:Courier:TickInterval", "Delivery:Courier:TickInterval=00:00:00")]
     [InlineData("Delivery:Courier:Lease", "Delivery:Courier:Lease=00:00:20", "Delivery:Courier:LeaseRenewInterval=00:00:10")]
+    // Passes the 3 × LeaseRenewInterval rule (30 s ≥ 30 s), but a renewal may come TickInterval + LeaseRenewInterval (40 s) apart.
+    [InlineData("Delivery:Courier:TickInterval + Delivery:Courier:LeaseRenewInterval", "Delivery:Courier:TickInterval=00:00:30")]
     public async Task Invalid_settings_fail_startup(string named, params string[] settings)
     {
         using var app = new NewStoreAppFactory<Program>();
