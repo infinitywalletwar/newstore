@@ -111,10 +111,12 @@ export class TrackingPageComponent {
       )
       .subscribe({
         next: (details) => this.start(details),
+        // Only a final answer gets here (everything else is retried), so the "Trying again…" line goes.
         error: (error: unknown) => {
+          this.loadFailing.set(false);
           if (error instanceof HttpErrorResponse && error.status === 401) {
             this.signedOut.set(true);
-          } else {
+          } else if (error instanceof HttpErrorResponse && error.status === 404) {
             this.notFound.set(true);
           }
         },

@@ -490,6 +490,24 @@ describe('tracking', () => {
     expect(hub.connections).toHaveLength(0);
   });
 
+  it('Tracking_page_drops_the_retry_notice_when_a_retry_ends_in_401', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 502, statusText: 'Bad Gateway' });
+    await tick();
+    f.detectChanges();
+    expect(q(f, 'tracking-load-error')).not.toBeNull();
+
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick();
+    f.detectChanges();
+
+    expect(q(f, 'tracking-sign-in')).not.toBeNull();
+    expect(q(f, 'tracking-load-error')).toBeNull();
+    expect(q(f, 'tracking-not-found')).toBeNull();
+  });
+
   it('Map_shows_the_openstreetmap_attribution', () => {
     createMap(document.createElement('div'), { latitude: 52.4836, longitude: 13.3897 }, 12);
 
