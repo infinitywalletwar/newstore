@@ -52,3 +52,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # A PostgreSQL major can't open the previous major's data directory (it needs pg_upgrade or a dump),
+    # so it is a deliberate move with its own issue, not a weekly PR. 18 -> 19 landed in #174.
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
