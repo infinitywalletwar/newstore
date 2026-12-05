@@ -13,11 +13,15 @@ namespace NewStore.Delivery.Tests;
 internal sealed class RecordingHubContext : IHubContext<TrackingHub>
 {
     private readonly ConcurrentQueue<SentMessage> _sent = new();
+    private int _attempts;
 
     /// <summary>Every send, in the order the handler made them.</summary>
     public IReadOnlyList<SentMessage> Sent => [.. _sent];
 
     public bool Fail { get; set; }
+
+    /// <summary>Every send the handler tried, including the ones that threw.</summary>
+    public int Attempts => Volatile.Read(ref _attempts);
 
     public IHubClients Clients => new RecordingClients(this);
 
@@ -56,6 +60,7 @@ internal sealed class RecordingHubContext : IHubContext<TrackingHub>
     {
         public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref context._attempts);
             if (context.Fail)
             {
                 throw new InvalidOperationException("The send fails on purpose.");

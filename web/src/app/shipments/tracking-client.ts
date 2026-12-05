@@ -1,5 +1,7 @@
-import { Injectable } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
 import { HttpTransportType, HubConnection, HubConnectionBuilder } from '@microsoft/signalr';
+import { firstValueFrom } from 'rxjs';
 import { PositionMessage, ShipmentDetails } from '../api/models';
 
 export interface TrackingHandlers {
@@ -8,6 +10,8 @@ export interface TrackingHandlers {
   connection(state: 'connected' | 'reconnecting'): void;
   /** The hub answered `not-found`: the shipment is missing or not the buyer's. Final, so the client stops. */
   notFound?(): void;
+  /** The session is gone: a connect failed and the gateway answered 401 when asked over HTTP. Final, so the client stops. */
+  signedOut?(): void;
 }
 
 export interface TrackingSubscription {
@@ -26,13 +30,15 @@ export function nextRetryDelay(previousRetryCount: number): number {
 
 @Injectable({ providedIn: 'root' })
 export class TrackingClient {
+  private readonly http = inject(HttpClient);
+
   /**
    * Connects, calls Track, and calls it again after every reconnect. Resolves after the first snapshot, or when the
    * session ended before one. `signal` ends it from outside: a page that is left before the first snapshot has no
    * subscription to stop yet, and without this the retries would never end.
    */
   async track(shipmentId: string, handlers: TrackingHandlers, signal?: AbortSignal): Promise<TrackingSubscription> {
-    const session = new TrackingSession(shipmentId, handlers);
+    const session = new TrackingSession(shipmentId, handlers, () => this.sessionEnded(shipmentId));
     if (signal?.aborted) {
       await session.stop();
       return session;
@@ -41,22 +47,37 @@ export class TrackingClient {
     await session.begin();
     return session;
   }
+
+  /**
+   * Whether the gateway answers 401: the same read the page makes, so the app's `sessionInterceptor` signs the user out as it
+   * does for any API call. Any other answer, or none, is not proof that the session is gone.
+   */
+  private async sessionEnded(shipmentId: string): Promise<boolean> {
+    try {
+      await firstValueFrom(this.http.get(`/api/shipments/${shipmentId}`));
+      return false;
+    } catch (error) {
+      return error instanceof HttpErrorResponse && error.status === 401;
+    }
+  }
 }
 
 /**
  * One tracked shipment. The hub forgets a connection's groups when the connection goes, so every way back to a working
  * connection ends in the same place: start, then `Track`. A failure anywhere on that path drops the connection and
- * tries again, until `stop()`.
+ * tries again, until `stop()` or a final answer: `not-found` from the hub, or a 401 when the session is checked.
  */
 class TrackingSession implements TrackingSubscription {
   private stopped = false;
   private connection?: HubConnection;
   private timer?: ReturnType<typeof setTimeout>;
   private firstSnapshot?: () => void;
+  private checkingSession = false;
 
   constructor(
     private readonly shipmentId: string,
     private readonly handlers: TrackingHandlers,
+    private readonly sessionEnded: () => Promise<boolean>,
   ) {}
 
   begin(): Promise<void> {
@@ -84,7 +105,15 @@ class TrackingSession implements TrackingSubscription {
     // The browser sends the session cookie with the upgrade by itself. A WebSocket can't carry a header anyway.
     const connection = new HubConnectionBuilder()
       .withUrl('/api/hubs/tracking', { transport: HttpTransportType.WebSockets, skipNegotiation: true })
-      .withAutomaticReconnect({ nextRetryDelayInMilliseconds: (context) => nextRetryDelay(context.previousRetryCount) })
+      .withAutomaticReconnect({
+        nextRetryDelayInMilliseconds: (context) => {
+          // Called once when the connection drops (count 0), then after each failed attempt, which may have been a 401.
+          if (context.previousRetryCount > 0) {
+            void this.checkSession();
+          }
+          return nextRetryDelay(context.previousRetryCount);
+        },
+      })
       .build();
     this.connection = connection;
 
@@ -102,9 +131,35 @@ class TrackingSession implements TrackingSubscription {
 
     try {
       await connection.start();
+    } catch {
+      this.drop(connection);
+      void this.checkSession();
+      return;
+    }
+    try {
       await this.subscribe(connection);
     } catch (error) {
       this.fail(connection, error);
+    }
+  }
+
+  /**
+   * A browser hides why a WebSocket upgrade failed, so the gateway's 401 for an ended session looks like a 502 from a stopped
+   * instance. After a failed start the session asks over HTTP, where the status shows, and a 401 ends it for good. The retry
+   * already scheduled goes ahead meanwhile, so an answer that is slow or lost only costs a request.
+   */
+  private async checkSession(): Promise<void> {
+    if (this.checkingSession || this.stopped) {
+      return;
+    }
+    this.checkingSession = true;
+    try {
+      if ((await this.sessionEnded()) && !this.stopped) {
+        await this.stop();
+        this.handlers.signedOut?.();
+      }
+    } finally {
+      this.checkingSession = false;
     }
   }
 

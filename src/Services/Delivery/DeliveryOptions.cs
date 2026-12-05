@@ -33,7 +33,10 @@ public sealed class CourierOptions
     /// <summary>The time between two positions.</summary>
     public TimeSpan TickInterval { get; set; } = TimeSpan.FromSeconds(2);
 
-    /// <summary>How long a courier's claim on a shipment lasts without a renewal.</summary>
+    /// <summary>
+    /// How long a courier's claim on a shipment lasts without a renewal: at least 3 × <see cref="LeaseRenewInterval"/>, and longer
+    /// than <see cref="TickInterval"/> + <see cref="LeaseRenewInterval"/>.
+    /// </summary>
     public TimeSpan Lease { get; set; } = TimeSpan.FromSeconds(30);
 
     public TimeSpan LeaseRenewInterval { get; set; } = TimeSpan.FromSeconds(10);
@@ -78,6 +81,12 @@ public static class DeliveryOptionsExtensions
             .Validate(o => o.LeaseRenewInterval > TimeSpan.Zero, "Delivery:Courier:LeaseRenewInterval must be positive.")
             // Three renewals fit in one lease, so one late or failed renewal doesn't lose the shipment to another courier.
             .Validate(o => o.Lease >= 3 * o.LeaseRenewInterval, "Delivery:Courier:Lease must be at least 3 times Delivery:Courier:LeaseRenewInterval.")
+            // The courier renews only at the start of a tick, at the first one LeaseRenewInterval after the last renewal, so two
+            // renewals can be up to TickInterval + LeaseRenewInterval apart. Chosen over 2 × TickInterval because it is that gap
+            // itself: it holds whichever of the two is longer. What it leaves over must cover a tick's own run (up to
+            // Messaging:ProduceTimeout while Kafka is down), which the defaults (30 s against 2 s + 10 s) do.
+            .Validate(o => o.Lease > o.TickInterval + o.LeaseRenewInterval,
+                "Delivery:Courier:Lease must be longer than Delivery:Courier:TickInterval + Delivery:Courier:LeaseRenewInterval, or leases lapse between renewals.")
             .Validate(o => o.ClaimsPerTick >= 1, "Delivery:Courier:ClaimsPerTick must be at least 1.")
             .Validate(o => o.MaxShipments >= 1, "Delivery:Courier:MaxShipments must be at least 1.")
             .ValidateOnStart();

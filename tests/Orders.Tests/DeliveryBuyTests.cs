@@ -97,12 +97,21 @@ public class DeliveryBuyTests
     [InlineData("ok", -91.0, 13.0, "delivery.latitude")]
     [InlineData("ok", 52.0, 180.5, "delivery.longitude")]
     [InlineData("ok", null, 13.0, "delivery.latitude")]
+    [InlineData("nul", 52.0, 13.0, "delivery.address")]
+    [InlineData("newline", 52.0, 13.0, "delivery.address")]
     public async Task Invalid_delivery_is_400_without_reserving(string address, double? latitude, double longitude, string key)
     {
         _fixture.Inventory.Format = "Dvd";
         var buyer = Guid.NewGuid();
         var edition = Guid.NewGuid();
-        var text = address == "201" ? new string('a', 201) : address;
+        // PostgreSQL can't store a NUL in text, so before the check this one failed the insert after the reservation: a 500.
+        var text = address switch
+        {
+            "201" => new string('a', 201),
+            "nul" => "Alexanderplatz 1\0, 10178 Berlin",
+            "newline" => "Alexanderplatz 1\n10178 Berlin",
+            _ => address,
+        };
 
         var response = await BuyAsync(buyer, edition, new { address = text, latitude, longitude });
 
