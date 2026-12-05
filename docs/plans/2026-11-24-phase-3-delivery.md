@@ -934,11 +934,11 @@ Branch `phase-3/done-3`. Issue #161. Owns the Compose stack. Closes D-1, D-2, D-
   8. Open `my-copies-link`: the copy's `delivery-status` says `Delivered`.
 - **CI `compose-smoke` gains:** `delivery`, `delivery-b` and `delivery-courier` all healthy, in one loop, if Tasks 3 to 5 left any out.
 
-- [ ] **Step 1: The browser test**
+- [x] **Step 1: The browser test**
 
 Write the overlay, the spec, the project and the CI steps. Type-check without a browser: `cd tests/e2e && npm ci && npx tsc --noEmit`. Run it in CI only. Expected: green; if it fails, read the trace and the stack logs the job uploads, and stop and report if the cause is outside this task. Commit: `test(e2e): a buyer watches the courier deliver a DVD`.
 
-- [ ] **Step 2: Docs, pull request**
+- [x] **Step 2: Docs, pull request**
 
 1. **README:** the status line says Phase 3 is done, waiting for the owner's checks; the layout gets `compose.e2e.yaml`, and the e2e line adds "a buyer of a DVD watches the courier deliver it".
 2. **AGENTS.md, Commands:** "`delivery.spec.ts` also runs in Chromium. CI's `e2e` job starts the stack with `compose.e2e.yaml`, which shortens the courier's trip to 30 s; use the overlay for that test only."

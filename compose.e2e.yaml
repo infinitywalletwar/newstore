@@ -1,0 +1,10 @@
+# Overlay for CI's e2e job (tests/e2e/delivery.spec.ts):
+#   docker compose -f compose.yaml -f compose.e2e.yaml up --build --detach --wait --wait-timeout 240
+# It shortens the courier's trip from 5 minutes to 30 seconds: 5 s of preparing and 25 s on the road. With the default tick of 2 s
+# that is LastSeq 15 (ceil(30 / 2)), PickedUp at seq 3 and eleven InTransit positions (seq 4 to 14), so the browser sees the marker
+# move many times in about 22 s. Nothing else changes, and `delivery` and `delivery-b` both run. Never use it as a base stack.
+services:
+  delivery-courier:
+    environment:
+      Delivery__Courier__PrepareTime: "00:00:05"
+      Delivery__Courier__TravelTime: "00:00:25"

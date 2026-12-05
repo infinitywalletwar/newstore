@@ -1,18 +1,32 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, ElementRef, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import * as L from 'leaflet';
+import { retry, throwError, timer } from 'rxjs';
 import { Position, PositionMessage, ShipmentDetails } from '../api/models';
-import { problemTitle } from '../api/problem';
+import { AuthService } from '../auth/auth.service';
 import { createMap } from '../maps/leaflet-map';
 import { SHIPMENT_STEPS, STATUS_LABELS, stepState } from './shipment-status';
-import { TrackingClient, TrackingSubscription } from './tracking-client';
+import { TrackingClient, TrackingSubscription, nextRetryDelay } from './tracking-client';
 
 const START_ZOOM = 12;
+
+/** A missing (or someone else's) shipment, or no session: asking again gives the same answer. */
+function isFinal(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && (error.status === 404 || error.status === 401);
+}
 
 @Component({
   selector: 'app-tracking-page',
   template: `
+    @if (signedOut()) {
+      <p data-testid="tracking-signed-out" role="alert">
+        Your session ended.
+        <button type="button" data-testid="tracking-sign-in" (click)="auth.signIn()">Sign in</button>
+        to keep tracking.
+      </p>
+    }
     @if (shipment(); as s) {
       <h1>Tracking your DVD #{{ s.copyNumber }}</h1>
       <p data-testid="tracking-address">{{ s.address }}</p>
@@ -35,14 +49,15 @@ const START_ZOOM = 12;
       <div #map data-testid="tracking-map" class="map"></div>
     } @else if (notFound()) {
       <p data-testid="tracking-not-found">No such shipment.</p>
-    } @else if (loadError(); as message) {
-      <p class="error" role="alert">{{ message }}</p>
+    } @else if (loadFailing()) {
+      <p class="error" role="alert" data-testid="tracking-load-error">The shipment didn't load. Trying again…</p>
     }
   `,
 })
 export class TrackingPageComponent {
   private readonly http = inject(HttpClient);
   private readonly client = inject(TrackingClient);
+  protected readonly auth = inject(AuthService);
   private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id')!;
   private readonly mapElement = viewChild<ElementRef<HTMLElement>>('map');
   private subscription?: TrackingSubscription;
@@ -56,8 +71,11 @@ export class TrackingPageComponent {
   protected readonly labels = STATUS_LABELS;
   protected readonly shipment = signal<ShipmentDetails | null>(null);
   protected readonly notFound = signal(false);
-  protected readonly loadError = signal<string | null>(null);
+  /** The first read failed and is being retried. */
+  protected readonly loadFailing = signal(false);
   protected readonly reconnecting = signal(false);
+  /** The gateway answered 401: tracking stopped, and the page offers a sign-in that comes back here. */
+  protected readonly signedOut = signal(false);
   /** The path, oldest first, with each seq once. */
   protected readonly path = signal<Position[]>([]);
   protected readonly latest = computed(() => this.path().at(-1) ?? null);
@@ -74,27 +92,44 @@ export class TrackingPageComponent {
       this.map?.remove();
     });
     effect(() => this.draw());
-    this.http.get<ShipmentDetails>(`/api/shipments/${this.id}`).subscribe({
-      next: (details) => this.start(details),
-      error: (error: unknown) => {
-        if (error instanceof HttpErrorResponse && error.status === 404) {
-          this.notFound.set(true);
-        } else {
-          this.loadError.set(problemTitle(error));
-        }
-      },
-    });
+    this.http
+      .get<ShipmentDetails>(`/api/shipments/${this.id}`)
+      .pipe(
+        // The hub's backoff for the first read too: a stopped instance answers 502 for a few seconds (ADR 0023), and a 500 may
+        // pass. A 404 or a 401 won't change by asking again. retryCount is 1 on the first retry, the hub's previousRetryCount 0.
+        retry({
+          delay: (error: unknown, retryCount) => {
+            if (isFinal(error)) {
+              return throwError(() => error);
+            }
+            this.loadFailing.set(true);
+            return timer(nextRetryDelay(retryCount - 1));
+          },
+        }),
+        // Leaving the page cancels the request in flight and the pending retry.
+        takeUntilDestroyed(),
+      )
+      .subscribe({
+        next: (details) => this.start(details),
+        // Only a final answer gets here (everything else is retried), so the "Trying again…" line goes.
+        error: (error: unknown) => {
+          this.loadFailing.set(false);
+          if (error instanceof HttpErrorResponse && error.status === 401) {
+            this.signedOut.set(true);
+          } else if (error instanceof HttpErrorResponse && error.status === 404) {
+            this.notFound.set(true);
+          }
+        },
+      });
   }
 
   protected stateOf(step: (typeof SHIPMENT_STEPS)[number]) {
     return stepState(step, this.status());
   }
 
+  /** Called only while the page is alive: `takeUntilDestroyed` drops an answer that comes after the page was left. */
   private start(details: ShipmentDetails): void {
-    // The page was left while the REST call was on its way.
-    if (this.finished) {
-      return;
-    }
+    this.loadFailing.set(false);
     this.shipment.set(details);
     this.merge(details.path);
     if (this.status() === 'Delivered') {
@@ -112,6 +147,11 @@ export class TrackingPageComponent {
             this.finished = true;
             this.shipment.set(null);
             this.notFound.set(true);
+          },
+          signedOut: () => {
+            this.finished = true;
+            this.reconnecting.set(false);
+            this.signedOut.set(true);
           },
         },
         this.abort.signal,

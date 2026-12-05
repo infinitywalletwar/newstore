@@ -14,7 +14,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'chromium', testMatch: 'checkout.spec.ts', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', testMatch: ['checkout.spec.ts', 'delivery.spec.ts'], use: { ...devices['Desktop Chrome'] } },
     // "Chromium does not have all the codecs that Google Chrome or Microsoft Edge are bundling", and the page says to use the official
     // channel for them (https://playwright.dev/docs/browsers). The video test plays H.264, so it runs in Chrome.
     { name: 'chrome', testMatch: 'video.spec.ts', use: { ...devices['Desktop Chrome'], channel: 'chrome' } },

@@ -10,7 +10,7 @@ COPY src/Shared/ src/Shared/
 COPY src/Services/Delivery/ src/Services/Delivery/
 RUN dotnet publish src/Services/Delivery/NewStore.Delivery.csproj -c Release --no-restore -o /app
 
-# One image for every Delivery container (delivery-migrate, delivery, delivery-b): the command and Delivery:Role pick what runs.
+# One image for every Delivery container (delivery-migrate, delivery, delivery-b, delivery-courier): the command and Delivery:Role pick what runs.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
 WORKDIR /app
 USER $APP_UID

@@ -1,8 +1,11 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { BROWSER_LOCATION } from '../api/browser-location';
 import { Position, PositionMessage, ShipmentDetails, ShipmentStatus } from '../api/models';
+import { AuthService } from '../auth/auth.service';
+import { sessionInterceptor } from '../auth/session.interceptor';
 import { createMap } from '../maps/leaflet-map';
 import { TrackingPageComponent } from './tracking-page.component';
 import { REOPEN_DELAY_MS, TrackingClient } from './tracking-client';
@@ -114,11 +117,16 @@ const q = (f: ComponentFixture<unknown>, id: string) => (f.nativeElement as HTML
 const all = (f: ComponentFixture<unknown>, id: string) => Array.from((f.nativeElement as HTMLElement).querySelectorAll(`[data-testid="${id}"]`)) as HTMLElement[];
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
+/** Where `AuthService.signIn()` sends the browser. */
+const browser = { pathname: '/shipments/s1', search: '', href: '' };
+
+/** The app's `sessionInterceptor` is in, so a 401 signs the user out here as it does in the app. */
 function setup() {
   TestBed.configureTestingModule({
     providers: [
-      provideHttpClient(), provideHttpClientTesting(),
+      provideHttpClient(withInterceptors([sessionInterceptor])), provideHttpClientTesting(),
       { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ id: 's1' }) } } },
+      { provide: BROWSER_LOCATION, useValue: browser },
     ],
   });
   return TestBed.inject(HttpTestingController);
@@ -139,6 +147,7 @@ async function openPage(shipment: ShipmentDetails, snapshot: ShipmentDetails = s
 }
 
 const handlers = () => ({ snapshot: vi.fn(), position: vi.fn(), connection: vi.fn() });
+const unauthorized = { type: 'urn:newstore:problem:unauthorized', title: 'Sign in to use this.' };
 
 describe('tracking', () => {
   beforeEach(() => {
@@ -147,11 +156,13 @@ describe('tracking', () => {
     hub.startFails = 0;
     hub.invokeError = undefined;
     hub.snapshot = details();
+    browser.href = '';
     leaflet.maps.length = leaflet.tiles.length = leaflet.lines.length = leaflet.markers.length = leaflet.circles.length = 0;
   });
   afterEach(() => vi.useRealTimers());
 
   it('Tracking_client_connects_with_websockets_only_and_skips_negotiation', async () => {
+    setup();
     const subscription = await Promise.all([TestBed.inject(TrackingClient).track('s1', handlers()), tick()]).then(([s]) => s);
 
     const builder = hub.connections[0]['builder'];
@@ -162,6 +173,7 @@ describe('tracking', () => {
   });
 
   it('Tracking_client_keeps_reconnecting_until_stopped', async () => {
+    setup();
     const tracked = TestBed.inject(TrackingClient).track('s1', handlers());
     await tick();
     const subscription = await tracked;
@@ -186,12 +198,16 @@ describe('tracking', () => {
 
   it('Tracking_client_retries_when_the_first_connect_fails', async () => {
     hub.startFails = 2;
+    const backend = setup();
     const h = handlers();
     const tracked = TestBed.inject(TrackingClient).track('s1', h);
     await tick();
     expect(hub.connections).toHaveLength(1);
+    // After each failed connect the client asks whether the session is still there. It is, so it goes on retrying.
+    backend.expectOne('/api/shipments/s1').flush(details());
     await tick(REOPEN_DELAY_MS);
     expect(hub.connections).toHaveLength(2);
+    backend.expectOne('/api/shipments/s1').flush(details());
     await tick(REOPEN_DELAY_MS);
     expect(hub.connections).toHaveLength(3);
 
@@ -310,9 +326,9 @@ describe('tracking', () => {
     const request = backend.expectOne('/api/shipments/s1');
 
     f.destroy();
-    request.flush(details());
     await tick(60_000);
 
+    expect(request.cancelled).toBe(true);
     expect(hub.connections).toHaveLength(0);
   });
 
@@ -331,6 +347,7 @@ describe('tracking', () => {
   });
 
   it('Tracking_client_keeps_retrying_a_fault_that_is_not_not_found', async () => {
+    setup();
     hub.invokeError = new Error('Server timeout elapsed');
     const tracked = TestBed.inject(TrackingClient).track('s1', handlers(), undefined);
     await tick(REOPEN_DELAY_MS * 3);
@@ -343,15 +360,152 @@ describe('tracking', () => {
     await (await tracked).stop();
   });
 
+  it('Tracking_client_treats_a_401_after_a_failed_connect_as_final', async () => {
+    hub.startFails = 1000;
+    const backend = setup();
+    const h = { ...handlers(), signedOut: vi.fn() };
+    const tracked = TestBed.inject(TrackingClient).track('s1', h);
+    await tick();
+
+    // The browser doesn't tell a script why an upgrade failed, so the client asks over HTTP, where the status shows.
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick(60_000);
+
+    expect(h.signedOut).toHaveBeenCalledTimes(1);
+    expect(hub.connections).toHaveLength(1);
+    backend.expectNone('/api/shipments/s1');
+    await tracked; // resolves, though no snapshot came
+  });
+
+  it('Tracking_client_asks_about_the_session_when_an_automatic_reconnect_fails', async () => {
+    const backend = setup();
+    const h = { ...handlers(), signedOut: vi.fn() };
+    const tracked = TestBed.inject(TrackingClient).track('s1', h);
+    await tick();
+    await tracked;
+    const connection = hub.connections[0];
+    const policy = connection['builder'].reconnect.nextRetryDelayInMilliseconds;
+
+    // The first call comes when the connection drops: no attempt has failed yet, so there is nothing to ask.
+    policy({ previousRetryCount: 0 });
+    backend.expectNone('/api/shipments/s1');
+    // Every later call follows a failed attempt.
+    policy({ previousRetryCount: 1 });
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick();
+
+    expect(h.signedOut).toHaveBeenCalledTimes(1);
+    expect(connection['stop']).toHaveBeenCalled();
+  });
+
+  it('Tracking_page_offers_sign_in_when_the_session_is_gone', async () => {
+    hub.startFails = 1000;
+    const backend = setup();
+    const auth = TestBed.inject(AuthService);
+    auth.user.set({ isAuthenticated: true, sub: 'u1', name: 'Ann', logoutUrl: '/auth/logout?sid=x' });
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(details());
+    f.detectChanges();
+    await tick();
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick(60_000);
+    f.detectChanges();
+
+    expect(auth.isSignedIn()).toBe(false); // sessionInterceptor saw the 401
+    expect(q(f, 'tracking-connection')).toBeNull();
+    expect(hub.connections).toHaveLength(1);
+    q(f, 'tracking-sign-in')!.click();
+    expect(browser.href).toBe('/auth/login?returnUrl=%2Fshipments%2Fs1');
+  });
+
   it('Tracking_page_shows_not_found_for_a_404', async () => {
     const backend = setup();
     const f = TestBed.createComponent(TrackingPageComponent);
     f.detectChanges();
     backend.expectOne('/api/shipments/s1').flush({ title: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+    await tick(60_000);
     f.detectChanges();
 
     expect(q(f, 'tracking-not-found')).not.toBeNull();
     expect(hub.connections).toHaveLength(0);
+    backend.expectNone('/api/shipments/s1'); // final: no retry
+  });
+
+  it('Tracking_page_retries_the_load_with_the_hub_backoff_until_it_answers', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    const badGateway = { status: 502, statusText: 'Bad Gateway' };
+
+    // A stopped Delivery instance the gateway hasn't marked unhealthy yet: YARP answers 502 (ADR 0023).
+    backend.expectOne('/api/shipments/s1').flush(null, badGateway);
+    await tick();
+    f.detectChanges();
+    expect(q(f, 'tracking-load-error')).not.toBeNull();
+    backend.expectOne('/api/shipments/s1').flush(null, badGateway); // the first retry: at once
+    await tick(999);
+    backend.expectNone('/api/shipments/s1');
+    await tick(1);
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 500, statusText: 'Internal Server Error' }); // after 1 s
+    await tick(1999);
+    backend.expectNone('/api/shipments/s1');
+    await tick(1);
+    backend.expectOne('/api/shipments/s1').flush(details()); // after 2 s
+    f.detectChanges();
+    await tick();
+    f.detectChanges();
+
+    expect(q(f, 'tracking-load-error')).toBeNull();
+    expect(q(f, 'tracking-address')).not.toBeNull();
+    expect(hub.connections).toHaveLength(1);
+    expect(hub.connections[0]['invoke']).toHaveBeenCalledWith('Track', 's1');
+  });
+
+  it('Tracking_page_left_during_the_load_retry_never_connects', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 502, statusText: 'Bad Gateway' });
+    await tick();
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 502, statusText: 'Bad Gateway' });
+
+    f.destroy();
+    await tick(60_000);
+
+    backend.expectNone('/api/shipments/s1');
+    expect(hub.connections).toHaveLength(0);
+  });
+
+  it('Tracking_page_offers_sign_in_when_the_load_is_401', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick(60_000);
+    f.detectChanges();
+
+    expect(q(f, 'tracking-sign-in')).not.toBeNull();
+    backend.expectNone('/api/shipments/s1'); // final: retrying can't sign anyone in
+    expect(hub.connections).toHaveLength(0);
+  });
+
+  it('Tracking_page_drops_the_retry_notice_when_a_retry_ends_in_401', async () => {
+    const backend = setup();
+    const f = TestBed.createComponent(TrackingPageComponent);
+    f.detectChanges();
+    backend.expectOne('/api/shipments/s1').flush(null, { status: 502, statusText: 'Bad Gateway' });
+    await tick();
+    f.detectChanges();
+    expect(q(f, 'tracking-load-error')).not.toBeNull();
+
+    backend.expectOne('/api/shipments/s1').flush(unauthorized, { status: 401, statusText: 'Unauthorized' });
+    await tick();
+    f.detectChanges();
+
+    expect(q(f, 'tracking-sign-in')).not.toBeNull();
+    expect(q(f, 'tracking-load-error')).toBeNull();
+    expect(q(f, 'tracking-not-found')).toBeNull();
   });
 
   it('Map_shows_the_openstreetmap_attribution', () => {

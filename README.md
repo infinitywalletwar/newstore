@@ -4,7 +4,7 @@ newstore is a video platform with a store built in. Creators upload videos, and 
 
 It's a home practice project, not a business. Its purpose is hands-on practice with the skills a senior ASP.NET Core backend developer is expected to have, and a chance to learn new ones.
 
-> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) follows [its plan](docs/plans/2026-11-24-phase-3-delivery.md). To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
+> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); it waits for the owner's checks (the by-hand purchase and tracking, the `docker compose stop delivery` test and the mock interview). To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
 
 ## Goals
 
@@ -286,14 +286,16 @@ newstore/
 │   maps/ (the Leaflet map with OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (the tracking page and the SignalR client); copies/ also shows each DVD's delivery status
 ├── .github/workflows/  ci.yml (every pull request) and nightly.yml (the 1 GB upload, nightly and on demand)
 ├── compose.load.yaml overlay for the k6 load test: a short reservation TTL, FakePay's test endpoints and the k6 service
+├── compose.e2e.yaml  overlay for CI's e2e job: the courier's trip takes 30 s instead of 5 minutes
 ├── tests/            unit, integration, contract and load tests
 │   ├── load/         k6 scripts and how to run them
-│   ├── e2e/          Playwright (CI only): a new buyer buys a copy in Chromium; a creator uploads a video that plays in Chrome, and a broken file fails
+│   ├── e2e/          Playwright (CI only): a new buyer buys a copy in Chromium, and a buyer of a DVD watches the courier deliver it; a creator uploads a video that plays in Chrome, and a broken file fails
 │   ├── Messaging.Tests/  the outbox, relay and consumer against real Kafka and PostgreSQL
 │   ├── Orders.Tests/     buy, pay and the checkout saga against real PostgreSQL and Kafka, with stubs for Inventory and Payments
 │   ├── Media.Tests/      uploads, the worker and downloads against real PostgreSQL, Kafka and Floci (the local S3), with the test playing the browser; `LargeUploadTests` is the 1 GB test, run by the nightly workflow
 │   ├── Delivery.Tests/   shipments from Orders' event and the shipments API against real PostgreSQL and Kafka
 │   │                     the courier: its timeline, its lease, a takeover and the positions on the topic (`PositionsTopic`)
+│   │                     live tracking: the positions handler (`CourierPositionHandlerTests`), the hub (`TrackingHubTests`), and two hosts behind one Redis backplane, with and without Redis and while it is down (`TwoHostTests`)
 │   ├── Gateway.Tests/    sign-in, sessions and routing against real Keycloak and Redis
 │   └── Shared/       NewStore.TestSupport: the app factory, span sink, and the PostgreSQL and Kafka servers every test project uses
 ├── .config/          dotnet-tools.json: the pinned `dotnet-ef` tool
@@ -354,7 +356,7 @@ newstore/
   - Delivery uses a pin on a map instead of address lookup, one warehouse and sped-up couriers.
 - Tools:
   - newstore gets its own GitHub repository.
-  - Docker Compose for daily work. After you pull a change that adds a service, a database role or a realm client, run `docker compose down -v` once. PostgreSQL runs its init scripts only when the data directory is empty ([postgres image](https://hub.docker.com/_/postgres), "Initialization scripts"), and Keycloak's `--import-realm` skips a realm that already exists ("If a realm already exists in the server, the import operation is skipped.", [Keycloak import and export](https://www.keycloak.org/server/importExport)); `compose.yaml` starts Keycloak with `start-dev --import-realm`, so an old volume keeps the old realm. Without it a stack from before the change misses the new database or client ([#136](https://github.com/infinitywalletwar/newstore/issues/136)).
+  - Docker Compose for daily work. After you pull a change that adds a service, a database role or a realm client, run `docker compose down -v` once. The `-v` is for PostgreSQL: it runs its init scripts (`init.sql` creates each service's database and role) only when the data directory is empty ([postgres image](https://hub.docker.com/_/postgres), "Initialization scripts"), and that directory is the named volume `postgres-data`, which `down` removes only with `-v` ("Remove named volumes declared in the "volumes" section of the Compose file", [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/)). Keycloak needs only the `down`: `compose.yaml` gives it no volume (only the realm file, mounted read-only), so `start-dev` keeps the realm in its default database inside the container ("By default, the server uses the `dev-file` database.", [Keycloak databases](https://www.keycloak.org/server/db)), and `down` removes the container. A Keycloak container that is still there keeps the old realm, because `--import-realm` skips a realm that already exists ("If a realm already exists in the server, the import operation is skipped.", [Keycloak import and export](https://www.keycloak.org/server/importExport)), and `docker compose up` alone recreates a container only when "the service's configuration or image was changed after the container's creation" ([docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)), which a new realm file is not. Without it a stack from before the change misses the new database or client ([#136](https://github.com/infinitywalletwar/newstore/issues/136)).
   - The gateway serves the Angular app until Nginx arrives in Phase 4.
   - Playwright runs on the host, against the Compose stack, in its own CI job.
   - k6 gets user tokens through the password grant, which RFC 9700 forbids for real clients, so the load test creates that client itself and no other client allows the grant.

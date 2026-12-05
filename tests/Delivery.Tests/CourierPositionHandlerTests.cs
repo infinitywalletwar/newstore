@@ -218,4 +218,33 @@ public sealed class CourierPositionHandlerTests(HandlerFixture delivery) : IClas
         Assert.Contains(delivery.Logs.Snapshot(), l =>
             l.Category == typeof(CourierPositionHandler).FullName && l.Level == LogLevel.Warning && l.Exception is not null);
     }
+    [Fact]
+    public async Task Sends_stop_at_the_first_failure_in_a_batch()
+    {
+        // While Redis is down each send waits for its own timeout (about 5 s, measured by the final review), so trying every
+        // position of a batch would hold the batch for minutes. One failure is enough to know: the rest are skipped and logged once.
+        var shipment = await delivery.CreateShipmentAsync();
+        var other = await delivery.CreateShipmentAsync();
+        var start = Start;
+        var attemptsBefore = delivery.Hub.Attempts;
+        delivery.Hub.Fail = true;
+        try
+        {
+            await Positions.HandleAsync(delivery,
+                Positions.At(shipment.Id, 0, start), Positions.At(shipment.Id, 1, start), Positions.At(other.Id, 0, start));
+        }
+        finally
+        {
+            delivery.Hub.Fail = false;
+        }
+
+        Assert.Equal(1, delivery.Hub.Attempts - attemptsBefore);
+        Assert.Equal([0, 1], await Positions.StoredSeqsAsync(delivery, shipment.Id));
+        Assert.Equal([0], await Positions.StoredSeqsAsync(delivery, other.Id));
+        var warning = Assert.Single(delivery.Logs.Snapshot(), l =>
+            l.Category == typeof(CourierPositionHandler).FullName && l.Level == LogLevel.Warning
+            && (l.Message.Contains(shipment.Id.ToString()) || l.Message.Contains(other.Id.ToString())));
+        Assert.Contains("3 of 3", warning.Message);
+        Assert.NotNull(warning.Exception);
+    }
 }

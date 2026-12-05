@@ -121,6 +121,12 @@ public static class OrderEndpoints
         {
             errors["delivery.address"] = [$"The address must have 1 to {MaxAddressLength} characters."];
         }
+        // Checked before the reservation: PostgreSQL refuses a NUL in text, so it would fail the insert after the copy was reserved.
+        // The address is one line on the checkout form, so no control character belongs in it.
+        else if (delivery.Address!.Any(char.IsControl))
+        {
+            errors["delivery.address"] = ["The address must not contain control characters."];
+        }
 
         if (delivery.Latitude is not (>= -90 and <= 90))
         {
