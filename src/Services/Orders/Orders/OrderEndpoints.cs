@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 
 using Microsoft.EntityFrameworkCore;
@@ -104,6 +105,8 @@ public static class OrderEndpoints
             CreatedAt = now,
             UpdatedAt = now,
         };
+        // The request span carries the order, so this Buy click's trace and the Pay click's are found from one order (ADR 0026).
+        Activity.Current?.SetTag("order.id", order.Id.ToString());
         db.Orders.Add(order);
         // Not the request's token: Inventory already holds the copy, and a buyer who closed the tab must not leave a reservation
         // without an order. What still leaks is a crash between the two calls (ADR 0017).
@@ -176,6 +179,8 @@ public static class OrderEndpoints
         {
             return Problems.NotFound("Order");
         }
+
+        Activity.Current?.SetTag("order.id", order.Id.ToString());
 
         if (order.Status != OrderStatus.Reserved)
         {

@@ -568,7 +568,7 @@ Run `dotnet test --project tests/Payments.Tests --filter-class "*CallbackTraceTe
 
 `ASPNETCORE_ENVIRONMENT=Development dotnet ef migrations add TraceParent --project src/Services/Payments`. Check that it adds one nullable column and nothing else. Expected: Payments.Tests pass. Commit: `feat(payments): the provider's callback continues the Pay click's trace`.
 
-- [ ] **Step 3: Failing tests in Orders, then code**
+- [x] **Step 3: Failing tests in Orders, then code**
 
 `TraceTagTests`, on `OrdersFixture`:
 - `Buy_and_pay_spans_carry_the_order_id`: after a buy and a pay, the request spans of `POST /orders` and `POST /orders/{id}/pay` have the tag `order.id` with the order's id.

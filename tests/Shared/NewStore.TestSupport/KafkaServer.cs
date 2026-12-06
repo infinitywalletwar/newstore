@@ -40,9 +40,11 @@ public class KafkaServer : IAsyncLifetime
     /// <summary>
     /// Publishes <paramref name="event"/> the way the outbox relay does: the JSON payload, and the <c>message-id</c>, <c>type</c> and
     /// <c>occurred-at</c> headers, so a service's consumer accepts it. Publishing the same event twice sends the same message id
-    /// twice, which is how a test makes Kafka deliver a duplicate.
+    /// twice, which is how a test makes Kafka deliver a duplicate. With <paramref name="traceParent"/> the message also carries a
+    /// <c>traceparent</c> header, as one the relay published inside a trace does.
     /// </summary>
-    public async Task PublishAsync<TEvent>(string topic, string key, TEvent @event, CancellationToken cancellationToken)
+    public async Task PublishAsync<TEvent>(
+        string topic, string key, TEvent @event, CancellationToken cancellationToken, string? traceParent = null)
         where TEvent : IIntegrationEvent
     {
         ArgumentNullException.ThrowIfNull(@event);
@@ -59,6 +61,11 @@ public class KafkaServer : IAsyncLifetime
         message.Headers.Add(
             MessageHeaders.OccurredAt,
             System.Text.Encoding.UTF8.GetBytes(@event.OccurredAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
+        if (traceParent is not null)
+        {
+            message.Headers.Add(MessageHeaders.TraceParent, System.Text.Encoding.UTF8.GetBytes(traceParent));
+        }
+
         await producer.ProduceAsync(topic, message, cancellationToken);
     }
 }
