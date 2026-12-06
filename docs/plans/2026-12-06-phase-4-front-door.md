@@ -495,11 +495,11 @@ Branch `phase-4/telemetry-stores`. Owns the Compose stack in wave A. Read: topic
 - **The dashboards provider:** one provider, `newstore`, of type `file`, `options.path: /etc/grafana/dashboards`, `disableDeletion: true`, `allowUiUpdates: false`.
 - **`otel-collector`** keeps its image and limit and gains `depends_on` the three stores (`service_started`).
 
-- [ ] **Step 1: The files, checked without the stack**
+- [x] **Step 1: The files, checked without the stack**
 
 Write the files. Run `docker compose config --quiet`. Expected: it passes. Run the collector's own check: `docker run --rm -v "$PWD/deploy/compose/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro" otel/opentelemetry-collector-contrib:0.166.0 validate --config=/etc/otelcol-contrib/config.yaml`. Expected: exit 0.
 
-- [ ] **Step 2: The stack**
+- [x] **Step 2: The stack**
 
 `docker compose up -d --wait`. Expected:
 - `curl -s http://localhost:3200/ready`, `http://localhost:3100/ready` and `http://localhost:9090/-/ready` answer 200, and `curl -s http://localhost:3000/api/health` has `"database":"ok"`;
@@ -509,7 +509,7 @@ Write the files. Run `docker compose config --quiet`. Expected: it passes. Run t
 
 Commit: `feat(stack): Tempo, Loki, Prometheus and Grafana behind the collector`.
 
-- [ ] **Step 3: A store is stopped (Review Focus 5)**
+- [x] **Step 3: A store is stopped (Review Focus 5)**
 
 `docker compose stop tempo loki prometheus`, then call `http://localhost:8101/health/ready` and `http://localhost:8100/api/videos?q=sourdough`. Expected: both answer 200. `docker compose start tempo loki prometheus`. Put the result in the walkthrough.
 

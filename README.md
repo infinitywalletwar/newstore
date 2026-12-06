@@ -301,7 +301,7 @@ newstore/
 │   ├── Gateway.Tests/    sign-in, sessions and routing against real Keycloak and Redis
 │   └── Shared/       NewStore.TestSupport: the app factory, span sink, and the PostgreSQL and Kafka servers every test project uses
 ├── .config/          dotnet-tools.json: the pinned `dotnet-ef` tool
-├── deploy/           files Compose mounts, Helm charts and Terraform
+├── deploy/           files Compose mounts (the collector's, Tempo's, Loki's, Prometheus's and Grafana's configuration), Helm charts and Terraform
 └── docs/
     ├── getting-started.md   how to start or resume a phase in a fresh session
     ├── adr/
