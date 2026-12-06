@@ -41,7 +41,7 @@ public sealed class ForwardedHeadersTests(GatewayKeycloak keycloak)
     {
         await using var gateway = await StartAsync(Proxy);
 
-        // The first entry is whatever the client wrote before the proxy appended the address it saw.
+        // As from a proxy that appends: the first entry is whatever the client wrote, the last is the address the proxy saw.
         var forwarded = await CallAsync(gateway, remote: Proxy, forwardedFor: "198.51.100.1, 203.0.113.7");
 
         Assert.Equal("203.0.113.7", Header(forwarded, "X-Forwarded-For"));

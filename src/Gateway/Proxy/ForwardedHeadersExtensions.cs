@@ -40,8 +40,8 @@ public static class ForwardedHeadersExtensions
                 }
             }
 
-            // ForwardLimit keeps its default, 1: only the rightmost X-Forwarded-For entry, the one the proxy appended, is used.
-            // Entries left of it were written by the client.
+            // ForwardLimit keeps its default, 1: only the rightmost X-Forwarded-For entry, the one the trusted proxy wrote, is used.
+            // Anything left of it reached the proxy in the client's own request.
         });
         return builder;
     }
