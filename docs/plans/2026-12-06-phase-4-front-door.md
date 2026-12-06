@@ -611,11 +611,11 @@ Branch `phase-4/nginx-front-door`. Owns the Compose stack in wave B. Read: topic
 - **Playwright:** `baseURL: 'https://localhost:8443'` and `ignoreHTTPSErrors: true` ("Whether to ignore HTTPS errors when sending network requests", [TestOptions](https://playwright.dev/docs/api/class-testoptions)).
 - **CI gets the certificate** with `docker compose cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt` and passes `--cacert localhost.crt` to every `curl` of the front door.
 
-- [ ] **Step 1: The gateway stops serving the app**
+- [x] **Step 1: The gateway stops serving the app**
 
 In `ProxyTests`, `Unknown_non_api_path_serves_the_app` becomes `Unknown_non_api_path_is_a_404_problem` (`GET /videos/123` answers 404 `application/problem+json`). Run it: it fails. Remove the two lines, the placeholder page and the Dockerfile stage. Expected: Gateway.Tests pass; `docker compose build gateway` succeeds. Commit: `refactor(gateway): the gateway no longer serves the app`.
 
-- [ ] **Step 2: The image**
+- [x] **Step 2: The image**
 
 Write the six files. `docker compose build nginx`. Check the configuration without the stack: `docker run --rm --add-host gateway:127.0.0.1 --add-host otel-collector:127.0.0.1 --tmpfs /etc/nginx/certs newstore/web:local nginx -t`. Expected: "syntax is ok" and "test is successful", after the script's line "made a self-signed certificate for localhost". Commit: `feat(web): an Nginx image with the app, a certificate of its own and the OpenTelemetry module`.
 
