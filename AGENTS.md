@@ -71,6 +71,14 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
   - A SignalR hub is mapped under `/hubs/` in its service, accepts WebSockets only, and sets `CloseOnAuthenticationExpiration`. The gateway routes it as `/api/hubs/...`.
   - A browser client connects with WebSockets only and `skipNegotiation`, so instances behind the gateway need no sticky sessions. It calls its subscribe method again after every reconnect, because SignalR doesn't keep group membership across one, and it drops a message it has already shown by its sequence number.
   - A browser can't add `X-CSRF` to a WebSocket, so the gateway accepts a cookie-authenticated WebSocket upgrade under `/api/hubs/` by its `Origin` instead, which must be one of `Gateway:PublicOrigins`. Every other cookie request still needs `X-CSRF: 1`.
+- The front door and telemetry (Phase 4; its plan builds these, and each rule holds from the task that adds it):
+  - A browser reaches the app only through Nginx, at `https://localhost:8443` (ADR 0024). Nginx does what needs no knowledge of the user; anything that needs the session, the token or the route table belongs in the gateway.
+  - The gateway believes `X-Forwarded-For` and `X-Forwarded-Proto` only from the addresses in `Gateway:TrustedProxies`. Never set `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, and never leave both of the middleware's known lists empty: that trusts every sender.
+  - The trace id is the correlation id. Nginx starts the trace and returns it as `X-Trace-Id`; no service makes, reads or logs an id of its own.
+  - A trace that must survive a wait is continued from a stored `traceparent`, as the outbox row and Payments' payment attempt do (ADR 0026). The span that continues it links to the request that woke it.
+  - A new gateway route for a scarce or costly action names a rate limiter policy. The client key is the user's `sub` or the address the trusted proxy reported, never a value from a header the client controls (ADR 0025).
+  - A metric's tags are small fixed sets (a status, an outcome, a topic). An id (an order, a user, a trace) goes on a span, never on a metric. A duration is a histogram in seconds that declares its buckets.
+  - Services send telemetry only to the collector (ADR 0003). Its configuration decides where each signal goes, and it reads consumer lag from Kafka itself, so a new service or consumer group needs no monitoring change (ADR 0027).
 - A service validates tokens with `AddNewStoreAuth` and calls another service only through `AddServiceClient` (ADR 0012).
 - Each service enforces its own permissions with authorization policies, in addition to the gateway's token check.
 - Record any choice with a real trade-off as a decision record in `docs/adr/`. Check each claim about an alternative against its documentation before writing it, and link the page.
@@ -115,7 +123,8 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
 ## Local stack
 
 - Every container image runs on arm64, because the owner's Mac is Apple Silicon. Pin exact image tags in `compose.yaml`.
-- Every Compose service has a memory limit, and the whole stack stays under 12 GB.
+- Every Compose service has a memory limit, and the whole stack stays under 12 GB. Phase 4 takes the limits from 10 GiB to 11.44 GiB, so a later service needs room made for it first.
+- After you change a file that Compose mounts into a container (the collector's, Nginx's or a store's configuration, a dashboard), restart that service: `docker compose up -d` does not recreate a container for a changed file.
 - Every .NET service in `compose.yaml` sets `init: true`, so Docker's init ([`docker-init`, backed by tini](https://docs.docker.com/reference/cli/docker/container/run/#init)) is PID 1 and `dotnet` is not. On the Mac's arm64, a .NET 10 process that is PID 1 doesn't exit after an unhandled exception: it spins at about 100% CPU, and `docker compose up --wait` hangs on a failed migrate job ([dotnet/runtime#118049](https://github.com/dotnet/runtime/issues/118049), fixed for .NET 12 in [dotnet/runtime#137998](https://github.com/dotnet/runtime/pull/137998); #136). With the init, the process exits with code 134 and `up --wait` names the job.
 - Local-only credentials appear only in `compose.yaml`, `deploy/compose/` and `appsettings.Development.json`: `postgres/postgres`, one `<service>/<service>` role per service, `admin/admin` for Keycloak, `test`/`test` for Floci, and the realm's client secrets (each equals its client id) and sample users (username and password are the channel slug). The FakePay key and secret are local-only too. Compose publishes every port on 127.0.0.1 only, so these credentials stay on the Mac.
 - Media's local credentials: the database role `media/media` and the Keycloak client secret `media`.
