@@ -59,7 +59,17 @@ sequenceDiagram
 
 An order goes to Delivery through the outbox, because losing it would lose a parcel. A position goes straight to a Kafka stream, because the next one replaces it a second later (ADR 0022). Delivery consumes positions in batches and stores them idempotently by `(shipment_id, seq)`. Any instance can then push a position to any browser, because SignalR's groups go through Redis. The gateway proxies WebSockets with `skipNegotiation`, so there are no sticky sessions, and it checks `Origin` on the upgrade instead of `X-CSRF` (ADR 0023). After a reconnect the browser calls `Track` again, gets a snapshot, and drops anything with a lower `seq`. A courier is a lease: if one stops, another takes the trip over and its `seq` repeats, which the stores ignore.
 
-<!-- Round 13 (the Phase 3 mock interview) is in progress; its table goes here when it ends. -->
+The Phase 3 mock interview ran on 2026-12-05 and 2026-12-06, as round 13 (`roadmap/mock-interviews-log.md`):
+
+| Question | Result |
+|---|---|
+| Q1. A WebSocket opened from another site while signed in by cookie, and the REST defence, re-asked from rounds 10 and 11 | Half on each part. CORS doesn't apply to WebSockets ✓; the `Origin` check and the `X-CSRF` header weren't named. |
+| Q2. A browser on Delivery A, a position read by Delivery B, then Redis goes down | Didn't know. |
+| Q3. Why there are no sticky sessions, and what long polling without `skipNegotiation` breaks | Didn't know. |
+| Q4. A reconnect to the other instance that missed `seq` 41 to 45 | Skipped. |
+| Q5. Why an order goes through the outbox and a position doesn't, and a repeated position | Why ✓. The idempotency key has to be deterministic, `(shipment_id, seq)`; the guard `last_seq < seq` that stops a status going back wasn't named. |
+
+Between Q1 and Q4 the round turned into a long session on SameSite, CSRF, CORS and service-to-service tokens, with a cheat sheet. The next round re-asks Q2, Q3, Q5's second half and the `X-CSRF` header.
 
 ## Retro
 
