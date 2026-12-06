@@ -513,7 +513,7 @@ Commit: `feat(stack): Tempo, Loki, Prometheus and Grafana behind the collector`.
 
 `docker compose stop tempo loki prometheus`, then call `http://localhost:8101/health/ready` and `http://localhost:8100/api/videos?q=sourdough`. Expected: both answer 200. `docker compose start tempo loki prometheus`. Put the result in the walkthrough.
 
-- [ ] **Step 4: Measure, CI, ADR, pull request**
+- [x] **Step 4: Measure, CI, ADR, pull request**
 
 1. `docker stats --no-stream` for the five new and changed services after the load of step 2. Each must be under 70% of its limit; otherwise stop and report. The numbers go in ADR 0027.
 2. **CI `compose-smoke`:** after "Run the last-copy load test", three steps with a 90 s retry each, through Grafana: a trace of `orders` exists, Loki has a line of `orders`, Prometheus has the request histogram of `orders`; and one step that all three data sources are healthy.
