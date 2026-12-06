@@ -639,13 +639,13 @@ Make the Compose, realm, `proxy.conf.json`, `package.json`, Playwright and `chec
 
 Delete `localhost.crt`. Commit: `feat(stack): Nginx is the front door, over HTTPS`.
 
-- [ ] **Step 5: CI**
+- [x] **Step 5: CI**
 
 - **`compose-smoke`:** "Gateway forwards a search", "answers 401 to an anonymous upload", "forwards the warehouse" and "answers 401 to an anonymous upgrade" go through `https://localhost:8443` with the certificate; "Gateway is ready" stays on 8100. New steps: the front door is healthy; it serves the app and an app route; the search has `X-Trace-Id`; the 413 problem.
 - **`e2e`:** a step that the front door is healthy, before the browser tests.
 - Push, and read CI: `e2e` proves the sign-in, FakePay's return and the video upload and playback from an HTTPS page. If the flow breaks at the return from Keycloak or FakePay, follow ADR 0015's fallback (`Lax`) and record it; if the video test fails on a blocked request to `http://localhost:4566`, stop and report: the design's mixed-content reading was wrong for Chrome.
 
-- [ ] **Step 6: ADR 0024, docs, pull request**
+- [x] **Step 6: ADR 0024, docs, pull request**
 
 1. **ADR 0024, Nginx is the front door.** Context: the README's Front door line and ADR 0015's "until Phase 4". Decision: the table of who does what (the design's decision 2), HTTPS with the self-made certificate, the trace's start, the three settings found by measurement (Found while writing this plan), no HSTS and why, no HTTP/2 and why, which services stay on HTTP and why. Alternatives: the gateway alone with Kestrel's TLS; mkcert; `dotnet dev-certs`; a committed key; Nginx routing to the services; `auth_request`. Each claim cites the page this plan cites. Consequences: one more container and an image to build; a browser warning the owner accepts once per certificate; `down -v` makes a new certificate; the gateway's port 8100 is for tools.
 2. **ADR 0015:** in the dated Phase 4 section, the result of the cross-site `Strict` check, with the CI run.
