@@ -42,6 +42,7 @@ builder.AddMessaging<PaymentsDbContext>(m => m
     .AddIgnoredType<ShipmentRequested>(OrderEvents.Topic));   // Orders' request to Delivery, on the same topic
 
 builder.Services.AddScoped<PaymentService>();
+builder.Services.AddSingleton<PaymentsMetrics>();
 
 // The provider's two clients, each with its own resilience pipeline.
 builder.Services.AddFakePayProvider();
