@@ -67,7 +67,7 @@ The owner skipped their part of this retro on 2026-12-06.
 
 ### What the sprint built (Claude)
 
-The phase took from 2026-11-25 to 2026-12-05, and the owner's check on the Mac came on 2026-12-06. Then came a round of fixes after Dependabot's merges.
+The phase took from 2026-11-25 to 2026-12-05, and the owner's check on the Mac came on 2026-12-06. Then came a round of fixes after Dependabot's merges. CI on `main` is green after the last merge (0935d3e).
 
 | Pull request | Issue | What |
 |---|---|---|
