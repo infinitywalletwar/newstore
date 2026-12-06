@@ -35,7 +35,7 @@ public static class RateLimitingExtensions
             if (!settings.Enabled)
             {
                 // The two checkout routes name the policy, so it stays registered; it just never refuses.
-                limiter.AddPolicy(RateLimitPolicies.Checkout, context => RateLimitPartition.GetNoLimiter(ClientKey(context)));
+                limiter.AddPolicy(RateLimitPolicies.Checkout, context => RateLimitPartition.GetNoLimiter("off"));
                 return;
             }
 

@@ -152,7 +152,11 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
 
         Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.OrbitalKitchenId, $"/api/orders/{OrderId}/pay")).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders")).StatusCode);
+        var refused = await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders");
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("urn:newstore:problem:too-many-requests", await ProblemTypeAsync(refused));
+        // The sliding window's lease has no RetryAfter metadata (the token bucket's does), so the refusal has no Retry-After header.
+        Assert.Null(refused.Headers.RetryAfter);
 
         // The window is for the buying routes only: a read of the user's own copies still passes.
         Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies")).StatusCode);
@@ -214,17 +218,23 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
         Assert.Empty(gateway.Stub.Requests);
     }
 
-    [Fact]
-    public async Task Bad_limits_fail_startup()
+    [Theory]
+    [InlineData("General:TokenLimit", "0", "Gateway:RateLimiting:General:TokenLimit must be at least 1.")]
+    [InlineData("General:TokensPerPeriod", "0", "Gateway:RateLimiting:General:TokensPerPeriod must be at least 1.")]
+    [InlineData("General:ReplenishmentPeriod", "00:00:00", "Gateway:RateLimiting:General:ReplenishmentPeriod must be positive.")]
+    [InlineData("Checkout:PermitLimit", "0", "Gateway:RateLimiting:Checkout:PermitLimit must be at least 1.")]
+    [InlineData("Checkout:Window", "00:00:00", "Gateway:RateLimiting:Checkout:Window must be positive.")]
+    [InlineData("Checkout:SegmentsPerWindow", "0", "Gateway:RateLimiting:Checkout:SegmentsPerWindow must be at least 1.")]
+    public async Task Bad_limits_fail_startup(string setting, string value, string message)
     {
         // No harness: the start fails before anything connects to Redis, so a closed port will do.
         await using var app = new GatewayApp(keycloak, redisConnectionString: "127.0.0.1:1");
-        app.Settings["Gateway:RateLimiting:General:TokenLimit"] = "0";
+        app.Settings[$"Gateway:RateLimiting:{setting}"] = value;
 
         var error = await Assert.ThrowsAsync<OptionsValidationException>(
             () => Task.Run(() => _ = app.Services, Ct));
 
-        Assert.Contains("Gateway:RateLimiting:General:TokenLimit must be at least 1.", error.Failures);
+        Assert.Contains(message, error.Failures);
     }
 
     /// <summary>
