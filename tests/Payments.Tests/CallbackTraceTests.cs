@@ -28,7 +28,10 @@ public class CallbackTraceTests(PaymentsFixture fixture)
     /// </summary>
     private string NewPayTraceId() => fixture.TraceIdPrefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
 
-    /// <summary>Trace W, the provider's webhook. It needs no prefix: the test reads it only from a link and from the outbox row.</summary>
+    /// <summary>
+    /// Trace W, the provider's webhook, where a test reads it only from a link or an outbox row: no prefix needed. The fallback tests
+    /// look for spans in W, so they use <see cref="NewPayTraceId"/> for it instead.
+    /// </summary>
     private static string NewWebhookTraceId() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
 
     private static string TraceParent(string traceId) => $"00-{traceId}-{CallerSpanId}-01";
@@ -167,24 +170,26 @@ public class CallbackTraceTests(PaymentsFixture fixture)
     public async Task Attempt_without_a_stored_trace_keeps_the_webhooks_own_trace()
     {
         var attempt = await InsertAttemptAsync(traceParent: null);
-        var webhookTrace = NewWebhookTraceId();
 
-        var response = await DeliverAsync(attempt, TestWebhooks.Completed, webhookTrace);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(PaymentStatus.Succeeded, (await fixture.GetAttemptAsync(attempt.Id)).Status);
-        var row = await OutboxRowAsync<PaymentSucceeded>(attempt.OrderId);
-        Assert.StartsWith($"00-{webhookTrace}-", row.TraceParent, StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            fixture.ExportedSpans.Snapshot(),
-            s => s.OperationName == "payment callback" && s.GetTagItem("order.id") as string == attempt.OrderId.ToString());
+        await AssertTheWebhookStaysInItsOwnTraceAsync(attempt);
     }
 
     [Fact]
     public async Task Unparseable_stored_trace_is_ignored()
     {
         var attempt = await InsertAttemptAsync(traceParent: "not-a-trace");
-        var webhookTrace = NewWebhookTraceId();
+
+        await AssertTheWebhookStaysInItsOwnTraceAsync(attempt);
+    }
+
+    /// <summary>
+    /// The fallback for an attempt without a usable stored trace: the webhook succeeds, no <c>payment callback</c> span starts, and
+    /// the outbox row is in the webhook's own trace W. Here W carries the factory's prefix, so the factory collects W's spans: a
+    /// callback span started by mistake under the webhook's request (the default parent of <c>StartActivity</c>) would be seen.
+    /// </summary>
+    private async Task AssertTheWebhookStaysInItsOwnTraceAsync(PaymentAttempt attempt)
+    {
+        var webhookTrace = NewPayTraceId();
 
         var response = await DeliverAsync(attempt, TestWebhooks.Completed, webhookTrace);
 
@@ -192,9 +197,14 @@ public class CallbackTraceTests(PaymentsFixture fixture)
         Assert.Equal(PaymentStatus.Succeeded, (await fixture.GetAttemptAsync(attempt.Id)).Status);
         var row = await OutboxRowAsync<PaymentSucceeded>(attempt.OrderId);
         Assert.StartsWith($"00-{webhookTrace}-", row.TraceParent, StringComparison.Ordinal);
+
+        // The webhook's own request span is collected, so W is a trace the factory sees. It ends after the response, later than a
+        // callback span would, so once it is here a callback span would be too.
+        await fixture.WaitForSpanAsync(s => s.Kind == ActivityKind.Server && s.TraceId.ToHexString() == webhookTrace);
         Assert.DoesNotContain(
             fixture.ExportedSpans.Snapshot(),
-            s => s.OperationName == "payment callback" && s.GetTagItem("order.id") as string == attempt.OrderId.ToString());
+            s => s.OperationName == "payment callback"
+                && (s.TraceId.ToHexString() == webhookTrace || s.GetTagItem("order.id") as string == attempt.OrderId.ToString()));
     }
 
     [Fact]
