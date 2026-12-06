@@ -550,7 +550,7 @@ Branch `phase-4/purchase-trace`. No Compose stack. Advances the done-when. Read:
 - **`WebhookEndpoint.HandleAsync`** starts it right after the attempt is found, and disposes it after the commit, so the guarded move, the outbox row and the commit are inside it. A duplicate webhook and an unknown session return before it starts.
 - **`order.id`:** `Activity.Current?.SetTag("order.id", order.Id.ToString())` in `BuyAsync` once the order has an id, in `PayAsync`, and in each of the three saga handlers.
 
-- [ ] **Step 1: Failing tests in Payments**
+- [x] **Step 1: Failing tests in Payments**
 
 `CallbackTraceTests`, on `PaymentsFixture`, with `TestWebhooks` for the signed deliveries. `T` and `W` are two fixed trace ids.
 - `Payment_attempt_remembers_the_trace_of_the_request_that_created_it`: `POST /payments` with `traceparent: 00-T-<span>-01`. The row's `trace_parent` starts with `00-T-`, and its span id is not the one sent (it is the request's own span).
@@ -564,7 +564,7 @@ Branch `phase-4/purchase-trace`. No Compose stack. Advances the done-when. Read:
 
 Run `dotnet test --project tests/Payments.Tests --filter-class "*CallbackTraceTests"`. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement, generate the migration, run**
+- [x] **Step 2: Implement, generate the migration, run**
 
 `ASPNETCORE_ENVIRONMENT=Development dotnet ef migrations add TraceParent --project src/Services/Payments`. Check that it adds one nullable column and nothing else. Expected: Payments.Tests pass. Commit: `feat(payments): the provider's callback continues the Pay click's trace`.
 

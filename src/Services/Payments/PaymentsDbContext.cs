@@ -19,6 +19,9 @@ public class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : Db
             attempt.Property(a => a.Amount).HasColumnType("numeric(10,2)");
             attempt.Property(a => a.Status).HasConversion<string>().HasMaxLength(16);
 
+            // A W3C traceparent is always 55 characters: 00-<32 hex trace id>-<16 hex span id>-<2 hex flags>.
+            attempt.Property(a => a.TraceParent).HasMaxLength(55);
+
             // xmin is a system column: no migration column, but EF puts it in the WHERE of every UPDATE.
             attempt.Property(a => a.Version).IsRowVersion();
 
