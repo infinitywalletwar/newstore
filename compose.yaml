@@ -104,8 +104,9 @@ services:
     image: grafana/loki:3.7.11
     command: ["-config.file=/etc/loki/config.yaml"]
     environment:
-      # Loki is a Go program: without a soft limit its heap grows towards the container's limit under CI's log flood, and the
-      # container disappeared in CI (#187). GOMEMLIMIT makes the garbage collector work harder as the heap nears 300 MiB.
+      # Loki is a Go program, and under CI's log flood it came close to its container limit (254.9 MiB of 256) and then
+      # disappeared in CI (#187; an OOM kill is the suspect, not observed). "The GOMEMLIMIT variable sets a soft memory limit
+      # for the runtime": https://pkg.go.dev/runtime (Environment Variables). It stays below the container's 384m.
       GOMEMLIMIT: 300MiB
     volumes:
       - ./deploy/compose/loki/loki.yaml:/etc/loki/config.yaml:ro
