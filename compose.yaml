@@ -83,7 +83,72 @@ services:
     volumes:
       - ./deploy/compose/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
     ports: ["127.0.0.1:4317:4317", "127.0.0.1:4318:4318"]
+    depends_on:
+      tempo: { condition: service_started }
+      loki: { condition: service_started }
+      prometheus: { condition: service_started }
     deploy: { resources: { limits: { memory: 256m } } }
+
+  # The telemetry stores (ADR 0027). The collector sends each signal to its store over OTLP. None has a health check: the
+  # images have no shell tool for one, so each counts as ready once it runs, and CI asks /ready (ADR 0003 does the same).
+  tempo:
+    image: grafana/tempo:3.1.1
+    command: ["-target=all", "-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./deploy/compose/tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports: ["127.0.0.1:3200:3200"]
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    environment:
+      # Loki is a Go program, and under CI's log flood it came close to its container limit (254.9 MiB of 256) and then
+      # disappeared in CI (#187; an OOM kill is the suspect, not observed). "The GOMEMLIMIT variable sets a soft memory limit
+      # for the runtime": https://pkg.go.dev/runtime (Environment Variables). It stays below the container's 384m.
+      GOMEMLIMIT: 300MiB
+    volumes:
+      - ./deploy/compose/loki/loki.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    ports: ["127.0.0.1:3100:3100"]
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-otlp-receiver
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./deploy/compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    deploy: { resources: { limits: { memory: 256m } } }
+
+  # Grafana reads the three stores. Everything comes from files, so there is nothing to click: anonymous access as Admin is a
+  # local-only credential (published on 127.0.0.1 only). GF_PLUGINS_PREINSTALL_DISABLED stops it installing ~15 plugin backends
+  # (615-658 MiB idle, OOM-killed at 256m, against 237-255 MiB without them).
+  grafana:
+    image: grafana/grafana:13.2.7
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./deploy/compose/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/compose/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      tempo: { condition: service_started }
+      loki: { condition: service_started }
+      prometheus: { condition: service_started }
+    deploy: { resources: { limits: { memory: 512m } } }
 
   # The local S3 (ADR 0018). Signature checks are on, so a presigned URL is verified as AWS would verify it. The credentials are
   # Floci's own: access key test, secret test.
@@ -649,3 +714,7 @@ services:
 volumes:
   postgres-data:
   floci-data:
+  tempo-data:
+  loki-data:
+  prometheus-data:
+  grafana-data:

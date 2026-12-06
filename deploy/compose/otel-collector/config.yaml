@@ -5,13 +5,15 @@ receivers:
         endpoint: 0.0.0.0:4317   # the default is localhost, which other containers can't reach
       http:
         endpoint: 0.0.0.0:4318
+processors:
+  memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }   # 256m container, so it refuses data before the OOM killer acts
+  batch: {}
 exporters:
-  debug/traces:
-    verbosity: detailed
-  debug:
-    verbosity: basic
+  otlp_grpc/tempo: { endpoint: tempo:4317, tls: { insecure: true } }
+  otlp_http/loki: { endpoint: http://loki:3100/otlp }
+  otlp_http/prometheus: { endpoint: http://prometheus:9090/api/v1/otlp }
 service:
   pipelines:
-    traces:  { receivers: [otlp], exporters: [debug/traces] }
-    metrics: { receivers: [otlp], exporters: [debug] }
-    logs:    { receivers: [otlp], exporters: [debug] }
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/prometheus] }
+    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/loki] }

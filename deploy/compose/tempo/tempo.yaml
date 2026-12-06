@@ -1,0 +1,36 @@
+# Tempo 3.1.1 as one binary on local disk (ADR 0027). The shape follows Tempo's own single-binary example:
+# https://github.com/grafana/tempo/tree/v3.1.1/example/docker-compose/single-binary
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317   # the default is localhost, which the collector can't reach
+
+# Tempo 3 has no `compactor` block: the backend scheduler plans compaction and retention, and the backend worker runs them.
+# Both name the same block retention (the default is 336h). The keys are from the configuration page's
+# "Backend scheduler" and "Backend worker" sections: https://grafana.com/docs/tempo/latest/configuration/
+backend_scheduler:
+  provider:
+    compaction:
+      compaction:
+        block_retention: 168h
+
+backend_worker:
+  compaction:
+    block_retention: 168h
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+usage_report:
+  reporting_enabled: false

@@ -91,6 +91,47 @@ jobs:
           # ranged 2.3 to 5.6 s on the same code (#102), so it is looser than the steady load's, the rule.
           P99_MS: "3500"
           BURST_P99_MS: "8000"
+      - name: Tempo has a trace of orders, through Grafana
+        # The load test made Orders work, and a batch of spans reaches Tempo within seconds. Retry for up to 90 s.
+        run: |
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/tempo/api/search \
+                 --data-urlencode 'q={ resource.service.name = "orders" }' | jq -e '.traces | length > 0' > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Tempo has no trace of orders after 90 s" >&2
+          exit 1
+      - name: Loki has a line of orders, through Grafana
+        run: |
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/loki/loki/api/v1/query_range \
+                 --data-urlencode 'query={service_name="orders"}' --data-urlencode limit=1 | jq -e '.data.result | length > 0' > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Loki has no line of orders after 90 s" >&2
+          exit 1
+      - name: Prometheus has the request histogram of orders, through Grafana
+        # A .NET service exports metrics every 60 s by default, so the first sample can take that long.
+        run: |
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
+                 --data-urlencode 'query=http_server_request_duration_seconds_count{job="orders"}' | jq -e '.data.result | length > 0' > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Prometheus has no request histogram of orders after 90 s" >&2
+          exit 1
+      - name: Grafana's three data sources are healthy
+        run: |
+          for id in prometheus loki tempo; do
+            curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
+              "http://localhost:3000/api/datasources/uid/$id/health" | jq -e '.status == "OK"'
+          done
       - name: Catalog finds the seeded video
         run: curl --fail --silent --show-error 'http://localhost:8101/videos?q=sourdough' | grep -q '"total":1'
       - name: Gateway forwards a search to Catalog

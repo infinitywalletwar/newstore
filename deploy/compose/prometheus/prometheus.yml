@@ -1,0 +1,5 @@
+# Prometheus v3.16.0 receives OTLP (--web.enable-otlp-receiver) and scrapes nothing (ADR 0027).
+# https://prometheus.io/docs/guides/opentelemetry/ suggests a 30 m out-of-order window for pushed samples.
+storage:
+  tsdb:
+    out_of_order_time_window: 30m

@@ -1,0 +1,45 @@
+# Loki 3.7.11, one process, filesystem storage (ADR 0027). It follows Loki's local configuration:
+# https://github.com/grafana/loki/blob/v3.7.11/cmd/loki/loki-local-config.yaml
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2020-10-24
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  allow_structured_metadata: true   # OTLP attributes other than service.name arrive as structured metadata
+  retention_period: 168h
+  # The default, 64KB, rejected Inventory's batches under the load test ("structured metadata too large", HTTP 400, which the
+  # collector does not retry): EF Core's command logs carry the SQL as structured metadata.
+  # https://grafana.com/docs/loki/latest/configure/ (limits_config)
+  max_structured_metadata_size: 256KB
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+analytics:
+  reporting_enabled: false
