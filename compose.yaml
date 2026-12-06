@@ -313,6 +313,8 @@ services:
       # Where a browser loads the app: the gateway itself, and `npm start` on 4200. The hub's WebSocket must come from one of them.
       Gateway__PublicOrigins__0: http://localhost:8100
       Gateway__PublicOrigins__1: http://localhost:4200
+      # The Phase 1b cookies over plain HTTP, until Nginx ends TLS in front of the gateway (Phase 4, Task 4).
+      Gateway__SecureCookies: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: gateway
     ports: ["127.0.0.1:8100:8080"]

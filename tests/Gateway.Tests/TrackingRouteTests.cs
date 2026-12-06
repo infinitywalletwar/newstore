@@ -181,8 +181,8 @@ public sealed class TrackingRouteTests(GatewayKeycloak keycloak)
     }
 
     [Theory]
-    [InlineData("http://localhost/")]
-    [InlineData("HTTP://LOCALHOST")]
+    [InlineData("https://localhost/")]
+    [InlineData("HTTPS://LOCALHOST")]
     public async Task Hub_upgrade_origin_matches_without_a_trailing_slash_and_ignoring_case(string origin)
     {
         await using var gateway = await GatewayHarness.StartAsync(keycloak);
@@ -196,9 +196,9 @@ public sealed class TrackingRouteTests(GatewayKeycloak keycloak)
     }
 
     [Theory]
-    [InlineData("http://localhost.evil.test")]
-    [InlineData("http://localhost:8100.evil.test")]
-    [InlineData("https://localhost")]
+    [InlineData("https://localhost.evil.test")]
+    [InlineData("https://localhost:8100.evil.test")]
+    [InlineData("http://localhost")]
     public async Task Hub_upgrade_from_a_look_alike_origin_is_403_csrf(string origin)
     {
         // The whole origin must match: a host that starts like ours, or another scheme, is another origin.

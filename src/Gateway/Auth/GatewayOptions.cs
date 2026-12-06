@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace NewStore.Gateway.Auth;
 
 /// <summary>Bound from the "Gateway" section and checked when the gateway starts.</summary>
@@ -12,6 +14,19 @@ public sealed class GatewayOptions
     public List<string> PublicOrigins { get; set; } = [];
 
     public DestinationHealthCheckOptions DestinationHealthChecks { get; set; } = new();
+
+    /// <summary>
+    /// True when the browser reaches the gateway over HTTPS (through Nginx): the session cookie is <c>__Host-newstore-session</c> with
+    /// <c>Secure</c>, and the OpenID Connect handler keeps its defaults (<c>SameSite=None</c>, <c>Secure</c>, <c>form_post</c>). False
+    /// only for plain HTTP (<c>dotnet run</c>, and Compose until Nginx ends TLS): the Phase 1b cookies (ADR 0015).
+    /// </summary>
+    public bool SecureCookies { get; set; } = true;
+
+    /// <summary>
+    /// The addresses whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> the gateway believes, such as Nginx's
+    /// <c>172.31.250.10</c>. Each must be an IP address written out in full. Empty means the gateway adds no forwarded-headers middleware at all.
+    /// </summary>
+    public List<string> TrustedProxies { get; set; } = [];
 }
 
 /// <summary>YARP's active health check of a cluster with more than one destination: Delivery's.</summary>
@@ -37,6 +52,8 @@ public static class GatewayOptionsExtensions
             .Validate(o => o.PublicOrigins.All(IsOrigin),
                 "Each of Gateway:PublicOrigins must be an absolute http or https origin without a path, such as http://localhost:8100.")
             .Validate(o => o.DestinationHealthChecks.Interval > TimeSpan.Zero, "Gateway:DestinationHealthChecks:Interval must be positive.")
+            .Validate(o => o.TrustedProxies.All(IsIpAddress),
+                "Gateway:TrustedProxies must be IP addresses, such as 172.31.250.10.")
             .ValidateOnStart();
 
         return builder.Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>() ?? new GatewayOptions();
@@ -53,4 +70,12 @@ public static class GatewayOptionsExtensions
         && uri.AbsolutePath == "/"
         && uri.Query.Length == 0
         && uri.Fragment.Length == 0;
+
+    /// <summary>
+    /// An address written out in full. <c>IPAddress.TryParse</c> also accepts shorthands such as <c>172.31.250</c> (read as
+    /// 172.31.0.250) and <c>10</c> (0.0.0.10), so a typo would trust the wrong address; the parsed value must print back as written.
+    /// Hex digits of an IPv6 address may be in either case.
+    /// </summary>
+    private static bool IsIpAddress(string value) =>
+        IPAddress.TryParse(value, out var address) && string.Equals(address.ToString(), value, StringComparison.OrdinalIgnoreCase);
 }

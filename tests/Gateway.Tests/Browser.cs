@@ -6,7 +6,8 @@ namespace NewStore.Gateway.Tests;
 /// <summary>
 /// Plays the browser: one cookie container for the gateway and Keycloak, and redirects followed by hand. Gateway URLs go to the
 /// test server and everything else goes to the network. <c>System.Net.CookieContainer</c> does not model SameSite, so the raw
-/// <c>Set-Cookie</c> headers are kept in <see cref="GatewaySetCookies"/> for a test to read.
+/// <c>Set-Cookie</c> headers are kept in <see cref="GatewaySetCookies"/> for a test to read. It also submits the page that
+/// Keycloak answers with in <c>form_post</c> mode, as a browser's script would.
 /// </summary>
 internal sealed partial class Browser
 {
@@ -20,10 +21,16 @@ internal sealed partial class Browser
 
     public List<string> GatewaySetCookies { get; } = [];
 
+    /// <summary>Every URL the browser requested, gateway or Keycloak, in order. A test searches it for what must not be in a URL.</summary>
+    public List<string> RequestedUrls { get; } = [];
+
     /// <summary>Every header and body the gateway sent, as text. A test searches it for something that must never leave the server.</summary>
     public List<string> GatewayTranscript { get; } = [];
 
-    public CookieCollection GatewayCookies => _cookies.GetCookies(new Uri(GatewayKeycloak.GatewayOrigin));
+    public CookieCollection GatewayCookies => _cookies.GetCookies(GatewayOrigin);
+
+    /// <summary>The gateway's address, taken from the test server's client: https://localhost, or http://localhost in plain mode.</summary>
+    private Uri GatewayOrigin => Gateway.BaseAddress!;
 
     /// <summary>
     /// Sends the cookies the browser holds for the URL. <paramref name="csrf"/> adds the header the app's own calls carry, and
@@ -32,7 +39,7 @@ internal sealed partial class Browser
     public async Task<HttpResponseMessage> SendAsync(
         HttpMethod method, string url, bool csrf = false, HttpContent? content = null, IReadOnlyDictionary<string, string>? headers = null)
     {
-        var uri = new Uri(new Uri(GatewayKeycloak.GatewayOrigin), url);
+        var uri = new Uri(GatewayOrigin, url);
         using var request = new HttpRequestMessage(method, uri) { Content = content };
         if (_cookies.GetCookieHeader(uri) is { Length: > 0 } cookieHeader)
         {
@@ -49,6 +56,7 @@ internal sealed partial class Browser
             request.Headers.Add(name, value);
         }
 
+        RequestedUrls.Add(uri.ToString());
         var toGateway = uri.Host == "localhost";
         var response = await (toGateway ? Gateway : Network).SendAsync(request, TestContext.Current.CancellationToken);
         if (response.Headers.TryGetValues("Set-Cookie", out var setCookies))
@@ -92,7 +100,8 @@ internal sealed partial class Browser
 
     /// <summary>
     /// The sign-in a person does: <c>/auth/login</c> to Keycloak's form, the form posted with the user's name and password, and the
-    /// redirects back to the gateway. Returns the gateway's last response.
+    /// way back to the gateway: redirects, or in <c>form_post</c> mode Keycloak's page that posts the code to <c>/signin-oidc</c>.
+    /// Returns the gateway's last response.
     /// </summary>
     public async Task<HttpResponseMessage> SignInAsync(string username, string returnUrl = "/")
     {
@@ -110,13 +119,45 @@ internal sealed partial class Browser
             ["password"] = RealmFile.UserPassword(username),
         });
         var posted = await SendAsync(HttpMethod.Post, action, content: credentials);
+        if (posted.StatusCode == HttpStatusCode.OK)
+        {
+            posted = await SubmitFormPostAsync(posted);
+        }
+
         Assert.Equal(HttpStatusCode.Found, posted.StatusCode);
-        return await FollowAsync(posted, new Uri(action));
+        return await FollowAsync(posted, posted.RequestMessage!.RequestUri!);
     }
+
+    /// <summary>
+    /// Keycloak's answer in <c>form_post</c> mode: a page whose script posts a form of hidden fields (the code and the state) to the
+    /// gateway's <c>/signin-oidc</c>. Posts those fields there, as the page's script would, and returns the gateway's response.
+    /// </summary>
+    private async Task<HttpResponseMessage> SubmitFormPostAsync(HttpResponseMessage page)
+    {
+        var html = await page.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var action = WebUtility.HtmlDecode(FormAction().Match(html).Groups[1].Value);
+        Assert.True(Uri.TryCreate(action, UriKind.Absolute, out var target)
+            && target.GetLeftPart(UriPartial.Path) == new Uri(GatewayOrigin, "/signin-oidc").ToString(),
+            $"Expected a form that posts to the gateway's /signin-oidc, got: {html}");
+
+        var fields = HiddenInput().Matches(html).ToDictionary(
+            input => WebUtility.HtmlDecode(Attribute(input.Value, "name")),
+            input => WebUtility.HtmlDecode(Attribute(input.Value, "value")));
+        return await SendAsync(HttpMethod.Post, action, content: new FormUrlEncodedContent(fields));
+    }
+
+    private static string Attribute(string tag, string name) =>
+        Regex.Match(tag, $"\\b{name}=\"([^\"]*)\"", RegexOptions.IgnoreCase).Groups[1].Value;
 
     [GeneratedRegex(";\\s*Secure", RegexOptions.IgnoreCase)]
     private static partial Regex SecureFlag();
 
     [GeneratedRegex("<form[^>]*id=\"kc-form-login\"[^>]*action=\"([^\"]*)\"")]
     private static partial Regex LoginFormAction();
+
+    [GeneratedRegex("<form[^>]*\\baction=\"([^\"]*)\"", RegexOptions.IgnoreCase)]
+    private static partial Regex FormAction();
+
+    [GeneratedRegex("<input[^>]*\\btype=\"hidden\"[^>]*>", RegexOptions.IgnoreCase)]
+    private static partial Regex HiddenInput();
 }

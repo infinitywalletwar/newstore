@@ -434,7 +434,7 @@ Branch `phase-4/gateway-behind-proxy`. No Compose stack. Read: topic 01 (reverse
 - **`RemoteAddressFilter`** (tests): an `IStartupFilter` that runs first and sets `Connection.RemoteIpAddress` from the header `X-Test-Remote-Addr` when a request has one. Task 5's tests use it too.
 - **`Browser`:** after Keycloak's login it may receive a 200 HTML page with a form whose `action` is the gateway's `/signin-oidc`; it posts the form's hidden fields there (`application/x-www-form-urlencoded`) and carries on. It records every URL it requested in `RequestedUrls`.
 
-- [ ] **Step 1: Failing tests for forwarded headers**
+- [x] **Step 1: Failing tests for forwarded headers**
 
 `ForwardedHeadersTests`, on `GatewayHarness` with `Gateway:TrustedProxies:0 = 10.0.0.5` and `RemoteAddressFilter`, a startup filter (added through `GatewayApp.TestServices`) that sets `Connection.RemoteIpAddress` from the test header `X-Test-Remote-Addr`. Each test calls the anonymous route `GET /api/videos` and reads the request the stub received.
 - `Trusted_proxy_sets_the_scheme_and_the_client_address`: remote `10.0.0.5`, `X-Forwarded-Proto: https`, `X-Forwarded-For: 203.0.113.7`. The stub's request has `X-Forwarded-Proto: https` and `X-Forwarded-For: 203.0.113.7`.
@@ -446,11 +446,11 @@ Branch `phase-4/gateway-behind-proxy`. No Compose stack. Read: topic 01 (reverse
 
 Run `dotnet test --project tests/Gateway.Tests --filter-class "*ForwardedHeadersTests"`. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement forwarded headers, run**
+- [x] **Step 2: Implement forwarded headers, run**
 
 Expected: the six pass. Commit: `feat(gateway): trust one proxy for the scheme and the client address`.
 
-- [ ] **Step 3: Failing tests for the cookies**
+- [x] **Step 3: Failing tests for the cookies**
 
 In `SignInTests` (the harness now runs the secure mode on `https://localhost`):
 - `Sign_in_sets_only_an_httponly_session_cookie` changes its expectations: the one cookie is `__Host-newstore-session`; its `Set-Cookie` has `secure`, `httponly`, `samesite=strict`, `path=/` and no `domain=`; the correlation and nonce cookies have `samesite=none` and `secure`.
@@ -463,11 +463,11 @@ In `SignInTests` (the harness now runs the secure mode on `https://localhost`):
 
 Expected: they fail.
 
-- [ ] **Step 4: Implement, run everything**
+- [x] **Step 4: Implement, run everything**
 
 Expected: `dotnet test --project tests/Gateway.Tests` passes. `docker compose config --quiet` passes with the new line. Commit: `feat(gateway): a __Host- session cookie and form_post when the front door is HTTPS`.
 
-- [ ] **Step 5: ADR 0015, pull request**
+- [x] **Step 5: ADR 0015, pull request**
 
 1. **ADR 0015:** a dated section, "2026-12, Phase 4": the setting, the two modes, what closed (the MUST for `Secure`, the `__Host-` prefix, the open question on `form_post`), and that the cross-site check of `Strict` is Task 4's browser run. Its "until Phase 4" sentences stay as history.
 2. **Walkthrough diagram:** a sequence diagram of one request through Nginx to the gateway with the two headers, with the untrusted case beside it; and a before and after of the sign-in's return (a `GET` with `?code=` against a `POST` with the code in the body). Interview questions:
