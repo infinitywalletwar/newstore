@@ -67,11 +67,11 @@ Found while writing this plan, and checked:
   |---|---|---|---|---|
   | `nginx` | `newstore/web:local`, built from `web/Dockerfile` on `nginx:1.30.8-alpine-otel` | 64m | 8443 | `nginx-certs` at `/etc/nginx/certs` |
   | `tempo` | `grafana/tempo:3.1.1` | 384m | 3200 | `tempo-data` at `/var/tempo` |
-  | `loki` | `grafana/loki:3.7.11` | 256m | 3100 | `loki-data` at `/loki` |
+  | `loki` | `grafana/loki:3.7.11` | 384m | 3100 | `loki-data` at `/loki` |
   | `prometheus` | `prom/prometheus:v3.16.0` | 256m | 9090 | `prometheus-data` at `/prometheus` |
   | `grafana` | `grafana/grafana:13.2.7` | 512m | 3000 | `grafana-data` at `/var/lib/grafana` |
 
-  Every port is published on 127.0.0.1 only. The long-lived services' limits come to **11,712 MiB (11.44 GiB)**: 10,240 MiB today (the 17 services of `compose.yaml`; one-shot jobs are not counted) plus 1,472 MiB. A task that measures more raises a limit only with the main session, and never past 12 GB in all.
+  Every port is published on 127.0.0.1 only. The long-lived services' limits come to **11,840 MiB (11.56 GiB)**: 10,240 MiB today (the 17 services of `compose.yaml`; one-shot jobs are not counted) plus 1,600 MiB. A task that measures more raises a limit only with the main session, and never past 12 GB in all.
 - **The Compose network:** the `default` network gets the subnet `172.31.250.0/24`, and `nginx` the address `172.31.250.10`. Nothing else gets a fixed address.
 - **ADR numbers,** assigned here: 0024 Task 4 (Nginx is the front door), 0025 Task 5 (rate limits), 0026 Task 3 (a purchase's trace crosses the callback), 0027 Task 2 (the telemetry stores).
 - **Problems** keep the rule: `type` is `urn:newstore:problem:<slug>`. New slugs: `too-many-requests` (the gateway, 429, title "Too many requests. Try again in a moment."), `too-large` (Nginx, 413, "The request is too large.") and `unavailable` (Nginx, 503 for a gateway it cannot reach, "The service is not available. Try again in a moment.").
@@ -517,7 +517,7 @@ Commit: `feat(stack): Tempo, Loki, Prometheus and Grafana behind the collector`.
 
 1. `docker stats --no-stream` for the five new and changed services after the load of step 2. Each must be under 70% of its limit; otherwise stop and report. The numbers go in ADR 0027.
 2. **CI `compose-smoke`:** after "Run the last-copy load test", three steps with a 90 s retry each, through Grafana: a trace of `orders` exists, Loki has a line of `orders`, Prometheus has the request histogram of `orders`; and one step that all three data sources are healthy.
-3. **ADR 0027:** Context (ADR 0003 left the stores open). Decision: four containers, OTLP to each, the versions, Grafana from files. Alternatives, each with the page it rests on: `grafana/otel-lgtm` ("bundles the OpenTelemetry Collector, Prometheus (metrics), Tempo (traces), Loki (logs), Pyroscope (profiles), and Grafana into a single container", "intended for development, demo, and testing environments", [README](https://github.com/grafana/docker-otel-lgtm/blob/v0.42.0/README.md)); the collector's Prometheus exporter with scraping; Grafana 12.4; Mimir. Consequences: 1,408 MiB more of limits before Nginx, the measured numbers, `GF_PLUGINS_PREINSTALL_DISABLED` and what it removes, anonymous Admin as a local-only credential, what `down -v` now also deletes.
+3. **ADR 0027:** Context (ADR 0003 left the stores open). Decision: four containers, OTLP to each, the versions, Grafana from files. Alternatives, each with the page it rests on: `grafana/otel-lgtm` ("bundles the OpenTelemetry Collector, Prometheus (metrics), Tempo (traces), Loki (logs), Pyroscope (profiles), and Grafana into a single container", "intended for development, demo, and testing environments", [README](https://github.com/grafana/docker-otel-lgtm/blob/v0.42.0/README.md)); the collector's Prometheus exporter with scraping; Grafana 12.4; Mimir. Consequences: 1,536 MiB more of limits before Nginx, the measured numbers, `GF_PLUGINS_PREINSTALL_DISABLED` and what it removes, anonymous Admin as a local-only credential, what `down -v` now also deletes.
 4. **ADR 0003:** a dated note: the `debug` exporters are gone; the image stays `contrib` for the Kafka receiver of Task 7.
 5. **AGENTS.md:** the ports table gains 3000, 3100, 3200 and 9090; Commands gains "Grafana: http://localhost:3000, no sign-in" and "after you change a mounted configuration file, restart that service: `up -d` does not".
 6. **Walkthrough diagram:** the telemetry path as a flowchart, before (collector to `debug`) and after. Interview questions:
