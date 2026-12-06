@@ -59,6 +59,23 @@ public static class CourierTestData
         fixture.QueryAsync(db => db.Shipments.AsNoTracking().SingleAsync(s => s.Id == id, TestContext.Current.CancellationToken));
 
     /// <summary>
+    /// Ticks <paramref name="runner"/> at the same clock time until it has claimed <paramref name="shipmentId"/>: it holds the trip,
+    /// or it already delivered it in that tick (a takeover at the last seq finishes at once). A claim's FOR UPDATE SKIP LOCKED
+    /// passes over a row that another transaction has locked, and the app's own stream handler locks a shipment's row while it
+    /// stores that trip's positions (the insert's foreign-key check, then the status update). So a single tick can find nothing
+    /// (CI on 2026-12-06), just as a real courier's tick can; the real one claims the trip on its next tick, which this repeats
+    /// without moving the clock, so the seq it sends stays the same. Only <paramref name="runner"/> may be ticking.
+    /// </summary>
+    public static Task TickUntilClaimedAsync(this DeliveryFixture fixture, CourierRunner runner, Guid shipmentId) =>
+        DeliveryFixture.WaitAsync(
+            async () =>
+            {
+                await runner.TickAsync(TestContext.Current.CancellationToken);
+                return runner.Held.Contains(shipmentId) || (await fixture.RowAsync(shipmentId)).CourierFinishedAt is not null;
+            },
+            $"courier {runner.CourierId} claims {shipmentId}");
+
+    /// <summary>
     /// The message any courier must send for <paramref name="seq"/> of <paramref name="shipment"/>'s trip: the timeline's point,
     /// mapped the way the courier maps it.
     /// </summary>

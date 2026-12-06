@@ -47,7 +47,7 @@ public sealed class CourierTests(CourierFixture courier) : IClassFixture<Courier
 
         // a dies without releasing. Past its lease (t = 13 s) b claims the trip, knowing nothing of what a sent.
         courier.Clock.Advance(courier.Courier.Lease);
-        await b.TickAsync(Ct);
+        await courier.TickUntilClaimedAsync(b, shipment.Id);
 
         var row = await courier.RowAsync(shipment.Id);
         var last = CourierTimeline.LastSeq(courier.Courier);
@@ -88,7 +88,7 @@ public sealed class CourierTests(CourierFixture courier) : IClassFixture<Courier
 
         // t = 5 s: still seq 2's tick, and the released lease (locked until 4 s) is open to b's claim.
         courier.Clock.Advance(tick / 2);
-        await b.TickAsync(Ct);
+        await courier.TickUntilClaimedAsync(b, shipment.Id);
         Assert.Contains(shipment.Id, b.Held);
 
         var positions = await _topic.WaitForAsync(shipment.Id, ps => ps.Count(p => p.Seq == 2) == 2, "seq 2 from both couriers");
