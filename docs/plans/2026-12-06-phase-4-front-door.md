@@ -577,7 +577,7 @@ Run `dotnet test --project tests/Payments.Tests --filter-class "*CallbackTraceTe
 
 Expected: they pass after the change. Commit: `feat(orders): the order id on the spans of a purchase`.
 
-- [ ] **Step 4: ADR 0026, pull request**
+- [x] **Step 4: ADR 0026, pull request**
 
 1. **ADR 0026, a purchase's trace crosses the callback.** Context: three traces per purchase today; the buyer pays on the provider's page, which carries no trace of ours. Decision: store the `traceparent` with the attempt, continue it at the callback as the parent, link to the webhook's request; what "one purchase" and "every service" mean (Global Constraints). Alternatives: the provider echoes our `traceparent` (FakePay could, Stripe will not); a link only (two traces; the done-when asks for one); joining the Buy click too (two requests of one person are two traces; the `order.id` tag finds the pair); tracing Inventory's snapshot sweep into the purchase. Consequences: a trace can stay open for as long as the payment session (30 minutes); a personal trace id sits in Payments' database, with no more meaning than the outbox's; the callback span has a parent that ended long ago, which a trace view shows as a gap.
 2. **Walkthrough, deep (it extends the outbox's trick).** Diagram: the sequence diagram of this plan's File Structure, with the three old traces marked on it and the one new trace beside it. Suggest one change for the owner: remove the link in `StartCallback`, run `Callback_span_continues_the_pay_trace_and_links_to_the_webhook`, and read which assertion fails. Interview questions:
