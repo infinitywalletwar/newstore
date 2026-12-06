@@ -550,7 +550,7 @@ Branch `phase-4/purchase-trace`. No Compose stack. Advances the done-when. Read:
 - **`WebhookEndpoint.HandleAsync`** starts it right after the attempt is found, and disposes it after the commit, so the guarded move, the outbox row and the commit are inside it. A duplicate webhook and an unknown session return before it starts.
 - **`order.id`:** `Activity.Current?.SetTag("order.id", order.Id.ToString())` in `BuyAsync` once the order has an id, in `PayAsync`, and in each of the three saga handlers.
 
-- [ ] **Step 1: Failing tests in Payments**
+- [x] **Step 1: Failing tests in Payments**
 
 `CallbackTraceTests`, on `PaymentsFixture`, with `TestWebhooks` for the signed deliveries. `T` and `W` are two fixed trace ids.
 - `Payment_attempt_remembers_the_trace_of_the_request_that_created_it`: `POST /payments` with `traceparent: 00-T-<span>-01`. The row's `trace_parent` starts with `00-T-`, and its span id is not the one sent (it is the request's own span).
@@ -564,11 +564,11 @@ Branch `phase-4/purchase-trace`. No Compose stack. Advances the done-when. Read:
 
 Run `dotnet test --project tests/Payments.Tests --filter-class "*CallbackTraceTests"`. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement, generate the migration, run**
+- [x] **Step 2: Implement, generate the migration, run**
 
 `ASPNETCORE_ENVIRONMENT=Development dotnet ef migrations add TraceParent --project src/Services/Payments`. Check that it adds one nullable column and nothing else. Expected: Payments.Tests pass. Commit: `feat(payments): the provider's callback continues the Pay click's trace`.
 
-- [ ] **Step 3: Failing tests in Orders, then code**
+- [x] **Step 3: Failing tests in Orders, then code**
 
 `TraceTagTests`, on `OrdersFixture`:
 - `Buy_and_pay_spans_carry_the_order_id`: after a buy and a pay, the request spans of `POST /orders` and `POST /orders/{id}/pay` have the tag `order.id` with the order's id.
@@ -577,7 +577,7 @@ Run `dotnet test --project tests/Payments.Tests --filter-class "*CallbackTraceTe
 
 Expected: they pass after the change. Commit: `feat(orders): the order id on the spans of a purchase`.
 
-- [ ] **Step 4: ADR 0026, pull request**
+- [x] **Step 4: ADR 0026, pull request**
 
 1. **ADR 0026, a purchase's trace crosses the callback.** Context: three traces per purchase today; the buyer pays on the provider's page, which carries no trace of ours. Decision: store the `traceparent` with the attempt, continue it at the callback as the parent, link to the webhook's request; what "one purchase" and "every service" mean (Global Constraints). Alternatives: the provider echoes our `traceparent` (FakePay could, Stripe will not); a link only (two traces; the done-when asks for one); joining the Buy click too (two requests of one person are two traces; the `order.id` tag finds the pair); tracing Inventory's snapshot sweep into the purchase. Consequences: a trace can stay open for as long as the payment session (30 minutes); a personal trace id sits in Payments' database, with no more meaning than the outbox's; the callback span has a parent that ended long ago, which a trace view shows as a gap.
 2. **Walkthrough, deep (it extends the outbox's trick).** Diagram: the sequence diagram of this plan's File Structure, with the three old traces marked on it and the one new trace beside it. Suggest one change for the owner: remove the link in `StartCallback`, run `Callback_span_continues_the_pay_trace_and_links_to_the_webhook`, and read which assertion fails. Interview questions:

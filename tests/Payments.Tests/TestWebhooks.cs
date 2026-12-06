@@ -23,8 +23,13 @@ internal static class TestWebhooks
         return $"t={timestamp},v1={Convert.ToHexStringLower(mac)}";
     }
 
+    /// <summary>
+    /// Delivers a signed webhook. With <paramref name="traceParent"/> the delivery carries that <c>traceparent</c> instead of the
+    /// client's, as a provider that traces its own calls would.
+    /// </summary>
     public static async Task<HttpResponseMessage> PostAsync(
-        HttpClient client, string eventId, string type, string sessionId, DateTimeOffset? at = null, string secret = Secret)
+        HttpClient client, string eventId, string type, string sessionId, DateTimeOffset? at = null, string secret = Secret,
+        string? traceParent = null)
     {
         var body = Body(eventId, type, sessionId);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/webhooks/fakepay")
@@ -32,6 +37,12 @@ internal static class TestWebhooks
             Content = new StringContent(body, Encoding.UTF8, "application/json"),
         };
         request.Headers.Add("FakePay-Signature", Sign(body, at ?? DateTimeOffset.UtcNow, secret));
+        if (traceParent is not null)
+        {
+            // A header on the request wins over the client's default one of the same name.
+            request.Headers.Add("traceparent", traceParent);
+        }
+
         return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 

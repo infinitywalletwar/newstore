@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 
 using NewStore.Contracts.Payments;
@@ -59,6 +60,11 @@ public static partial class WebhookEndpoint
             UnknownSession(logger, providerEvent.EventId, providerEvent.SessionId);
             return Results.Ok();
         }
+
+        // From here on the work belongs to the purchase: continue the Pay click's trace (ADR 0026). A duplicate and an unknown
+        // session returned above, so they start no span. Disposed when the method returns, after the commit, so the guarded move,
+        // the outbox row (which stores this span as its traceparent) and the commit are inside it.
+        using var callback = PaymentsTelemetry.StartCallback(attempt, request.HttpContext.Features.Get<IHttpActivityFeature>()?.Activity);
 
         var (target, reason) = providerEvent.Type == ProviderEventType.SessionCompleted
             ? (PaymentStatus.Succeeded, (string?)null)

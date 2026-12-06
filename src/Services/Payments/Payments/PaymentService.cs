@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using Microsoft.EntityFrameworkCore;
 
 using NewStore.Payments.Provider;
@@ -15,12 +17,14 @@ public sealed class PaymentService(PaymentsDbContext db, IPaymentProvider provid
     public async Task<(PaymentAttempt Attempt, bool Created)> CreateAsync(Guid orderId, decimal amount, string returnUrl, CancellationToken ct)
     {
         // The unique index on order_id decides which of several parallel calls inserts. The others insert nothing and no error is raised
-        // (ON CONFLICT DO NOTHING), then read the winner's row.
+        // (ON CONFLICT DO NOTHING), then read the winner's row, so the attempt keeps the trace of the call that created it.
         var now = time.GetUtcNow();
+        // The Pay click's trace, kept for the provider's webhook (ADR 0026). Read as Outbox.Enqueue reads it: only a W3C id is a traceparent.
+        var traceParent = Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;
         var inserted = await db.Database.ExecuteSqlAsync(
             $"""
-            INSERT INTO payment_attempts (id, order_id, amount, status, created_at, updated_at)
-            VALUES ({Guid.CreateVersion7()}, {orderId}, {amount}, {nameof(PaymentStatus.Created)}, {now}, {now})
+            INSERT INTO payment_attempts (id, order_id, amount, status, created_at, updated_at, trace_parent)
+            VALUES ({Guid.CreateVersion7()}, {orderId}, {amount}, {nameof(PaymentStatus.Created)}, {now}, {now}, {traceParent})
             ON CONFLICT (order_id) DO NOTHING
             """,
             ct);

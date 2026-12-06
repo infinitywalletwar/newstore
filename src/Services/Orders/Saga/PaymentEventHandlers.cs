@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using Microsoft.EntityFrameworkCore;
 
 using NewStore.Contracts.Orders;
@@ -18,6 +20,12 @@ internal static class SagaOrders
         await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, ct)
             // Retrying cannot make an unknown order appear: the message is dead-lettered.
             ?? throw new InvalidOperationException($"A payment event names the unknown order {orderId}.");
+
+    /// <summary>
+    /// Puts the order's id on the current span, the consumer's <c>process</c> span: the handler runs inside it, and no other span
+    /// of ours is open between the two. Called by each handler once the order is loaded (ADR 0026).
+    /// </summary>
+    public static void Tag(Order order) => Activity.Current?.SetTag("order.id", order.Id.ToString());
 }
 
 /// <summary>The money arrived: take the copy, or give the money back.</summary>
@@ -29,6 +37,7 @@ public sealed class PaymentSucceededHandler(
     {
         ArgumentNullException.ThrowIfNull(integrationEvent);
         var order = await SagaOrders.LoadAsync(db, integrationEvent.OrderId, cancellationToken);
+        SagaOrders.Tag(order);
         var now = time.GetUtcNowToMicrosecond();
 
         switch (order.Status)
@@ -120,6 +129,7 @@ public sealed class PaymentFailedHandler(OrdersDbContext db, InventoryClient inv
     {
         ArgumentNullException.ThrowIfNull(integrationEvent);
         var order = await SagaOrders.LoadAsync(db, integrationEvent.OrderId, cancellationToken);
+        SagaOrders.Tag(order);
 
         if (order.Status is OrderStatus.Reserved or OrderStatus.Paying)
         {
@@ -137,6 +147,7 @@ public sealed class PaymentRefundedHandler(OrdersDbContext db, TimeProvider time
     {
         ArgumentNullException.ThrowIfNull(integrationEvent);
         var order = await SagaOrders.LoadAsync(db, integrationEvent.OrderId, cancellationToken);
+        SagaOrders.Tag(order);
 
         if (order.Status == OrderStatus.Refunding)
         {
