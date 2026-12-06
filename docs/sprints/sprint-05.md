@@ -63,17 +63,7 @@ An order goes to Delivery through the outbox, because losing it would lose a par
 
 ## Retro
 
-### What I learned
-
-<!-- The owner's part. -->
-
-### What was hard
-
-<!-- The owner's part. -->
-
-### Open questions
-
-<!-- The owner's part. -->
+The owner skipped their part of this retro on 2026-12-06.
 
 ### What the sprint built (Claude)
 
