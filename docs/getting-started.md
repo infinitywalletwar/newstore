@@ -9,6 +9,7 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | 1b Checkout (done 2026-11-13; mock interview to come) | [`2026-11-09-phase-1b-checkout.md`](plans/2026-11-09-phase-1b-checkout.md) | [`sprint-03.md`](sprints/sprint-03.md) |
 | 2 Video pipeline (done 2026-11-15; the owner's checks and mock interview to come) | [`2026-11-14-phase-2-video-pipeline.md`](plans/2026-11-14-phase-2-video-pipeline.md) | [`sprint-04.md`](sprints/sprint-04.md) |
 | 3 Delivery tracking (done 2026-12-05; the owner's checks and mock interview to come) | [`2026-11-24-phase-3-delivery.md`](plans/2026-11-24-phase-3-delivery.md) | [`sprint-05.md`](sprints/sprint-05.md) |
+| 4 Front door and monitoring (planned 2026-12-06) | [`2026-12-06-phase-4-front-door.md`](plans/2026-12-06-phase-4-front-door.md) | [`sprint-06.md`](sprints/sprint-06.md) |
 
 ## Already decided
 
@@ -33,7 +34,9 @@ If gh is missing a scope, Claude runs `gh auth refresh -h github.com -s <scope>`
 
 The roadmap's learning loop says to read the stage's topics before the phase starts. They're in `~/Dev/stdy/roadmap/`. If you'd rather read as you go, read each task's topics before you review its pull request.
 
-**Phase 3** reads Stage 3 topics 01 to 03: Real-time on the web and SignalR, Scaling SignalR, and High-frequency events: a stream versus an event (`stage-3-delivery-tracking/`). Its tasks also point back to Stage 1's saga and idempotent-consumer topics and Stage 2's lease.
+**Phase 4** reads Stage 4 topics 01, 02, 04 and 05: Reverse proxy and API gateway, Rate limiting, OpenTelemetry across async boundaries, and Metrics, logs and Grafana (`stage-4-front-door-and-monitoring/`; they are written while wave A runs). Topic 03, Caching with HybridCache, was read for Phase 1a. `proxy-chain.html` and `proxy-in-production.html` in the roadmap's root go with Task 4.
+
+**Phase 3** read Stage 3 topics 01 to 03: Real-time on the web and SignalR, Scaling SignalR, and High-frequency events: a stream versus an event (`stage-3-delivery-tracking/`). Its tasks also point back to Stage 1's saga and idempotent-consumer topics and Stage 2's lease.
 
 **Phase 2** read Stage 2 topics 01 to 03: S3 and presigned URLs, Background processing and resumable work, and Large files and streaming (`stage-2-video-pipeline/`). **Phase 1b** read Stage 1 topics 08 to 13: Sagas, OAuth 2.0, OIDC and JWT, Async/await in depth, Authorization policies, API gateway with YARP and Resilience. **Phase 1a** read Stage 1 topics 01 to 07 and Stage 4's caching with HybridCache. **Phase 0** read Stage 0 topics 01 to 09. Each plan's task headings say which topic goes with which task.
 
@@ -42,11 +45,11 @@ The roadmap's learning loop says to read the stage's topics before the phase sta
 Start Claude Code in `~/Dev/stdy`, not in `example/newstore`, because Claude's memory for this project belongs to that folder. Then paste one of:
 
 ```text
-Start Phase 3 of newstore. Follow example/newstore/docs/getting-started.md.
+Start Phase 4 of newstore. Follow example/newstore/docs/getting-started.md.
 ```
 
 ```text
-Continue Phase 3 of newstore from where we stopped.
+Continue Phase 4 of newstore from where we stopped.
 ```
 
 ## 4. Who does what
@@ -55,7 +58,7 @@ Continue Phase 3 of newstore from where we stopped.
 |---|---|---|
 | The plan | Writes the phase's plan and opens a pull request for it. | Read it, ask about anything unclear, and merge it. |
 | Each task | Builds it on its own branch, keeps its card on the board current, and opens a pull request with the walkthrough. | Read the pull request, ask about anything unclear, run it if you like, and merge it once CI is green. For the hard parts, make the small change the walkthrough suggests. |
-| Parallel tasks | Runs them at the same time in separate worktrees. Only one of them may use the Compose stack on the Mac; the plan says which. | Expect several pull requests at once. Merge them one at a time; Claude merges `main` into the others after each. |
+| Parallel tasks | Runs them at the same time in separate worktrees. Only one of them may start the Compose stack on the Mac; the plan says which. | Expect several pull requests at once. Merge them one at a time; Claude merges `main` into the others after each. |
 | End of phase | Gives a five-question mock interview on the phase's topics, then runs its own retro on how the agent worked. | Answer in your own words, then fill in Review and Retro in the sprint note. |
 
 Serial tasks start only after you merge the previous one. A phase is done when the checks in the plan's last section, "… is done when", all pass.
