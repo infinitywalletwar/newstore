@@ -18,10 +18,13 @@ public sealed class GatewayKeycloak : IAsyncLifetime
 {
     public const string RealmName = "newstore";
 
-    /// <summary>The gateway runs in the test server at this address, so Keycloak must accept it as the redirect URI.</summary>
-    public const string GatewayOrigin = "http://localhost";
+    /// <summary>
+    /// The gateway runs in the test server at this address, so Keycloak must accept it as the redirect URI. The test server takes
+    /// the request's scheme from the client's base address, so the gateway sees HTTPS without any TLS.
+    /// </summary>
+    public const string GatewayOrigin = "https://localhost";
 
-    /// <summary>The address of the tests that run the gateway over plain HTTP, as <c>dotnet run</c> does.</summary>
+    /// <summary>The address of the tests that run the gateway over plain HTTP, as <c>dotnet run</c> does. Registered the same way.</summary>
     public const string PlainGatewayOrigin = "http://localhost";
 
     private readonly KeycloakContainer _container = new KeycloakBuilder("quay.io/keycloak/keycloak:26.8.2")
@@ -57,9 +60,13 @@ public sealed class GatewayKeycloak : IAsyncLifetime
         var clients = $"{BaseUrl}/admin/realms/{RealmName}/clients";
         var found = await http.GetFromJsonAsync<JsonArray>($"{clients}?clientId=gateway", TestContext.Current.CancellationToken);
         var client = found![0]!.AsObject();
-        client["redirectUris"]!.AsArray().Add($"{GatewayOrigin}/signin-oidc");
         var attributes = client["attributes"]!.AsObject();
-        attributes["post.logout.redirect.uris"] = $"{attributes["post.logout.redirect.uris"]}##{GatewayOrigin}/";
+        foreach (var origin in new[] { GatewayOrigin, PlainGatewayOrigin })
+        {
+            client["redirectUris"]!.AsArray().Add($"{origin}/signin-oidc");
+            attributes["post.logout.redirect.uris"] = $"{attributes["post.logout.redirect.uris"]}##{origin}/";
+        }
+
         var response = await http.PutAsJsonAsync($"{clients}/{client["id"]}", client, TestContext.Current.CancellationToken);
         response.EnsureSuccessStatusCode();
     }

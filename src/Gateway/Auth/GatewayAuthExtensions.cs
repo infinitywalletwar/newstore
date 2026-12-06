@@ -27,7 +27,14 @@ public static class GatewayAuthExtensions
     /// <summary>The scheme the gateway authenticates every request with. It picks the cookie or the bearer token.</summary>
     public const string RequestScheme = "gateway";
 
-    public const string SessionCookieName = "newstore-session";
+    /// <summary>
+    /// The session cookie's name when <c>Gateway:SecureCookies</c> is true. A browser stores a <c>__Host-</c> cookie only with Secure,
+    /// Path=/ and no Domain.
+    /// </summary>
+    public const string SecureSessionCookieName = "__Host-newstore-session";
+
+    /// <summary>The session cookie's name over plain HTTP, where a browser would refuse the <c>__Host-</c> prefix.</summary>
+    public const string PlainSessionCookieName = "newstore-session";
 
     /// <summary>
     /// A request with <c>Authorization: Bearer</c> is a service or tool calling with a token. Anything else is a browser, and its
@@ -89,11 +96,7 @@ public static class GatewayAuthExtensions
                     IsBearerRequest(context.Request) ? JwtBearerDefaults.AuthenticationScheme : CookieScheme)
             .AddCookie(CookieScheme, options =>
             {
-                options.Cookie.Name = SessionCookieName;
-                options.Cookie.HttpOnly = true;
-                // Strict now, and no Secure flag until Phase 4 brings HTTPS (ADR 0015).
-                options.Cookie.SameSite = SameSiteMode.Strict;
-                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                // The cookie's name and flags depend on Gateway:SecureCookies: ConfigureSessionCookie, below.
                 options.ExpireTimeSpan = TimeSpan.FromHours(8);
                 // Where a non-API challenge would go. Nothing outside /api is authorized today, so these are defaults kept honest.
                 options.LoginPath = "/auth/login";
@@ -103,8 +106,11 @@ public static class GatewayAuthExtensions
             })
             .AddOpenIdConnect(OidcScheme, _ => { });
         services.AddOptions<CookieAuthenticationOptions>(CookieScheme)
-            .Configure<RedisTicketStore>((cookie, store) => cookie.SessionStore = store);
-        services.AddOptions<OpenIdConnectOptions>(OidcScheme).Configure<IOptions<OidcOptions>>(ConfigureOidc);
+            .Configure<RedisTicketStore>((cookie, store) => cookie.SessionStore = store)
+            .Configure<IOptions<GatewayOptions>>((cookie, gateway) => ConfigureSessionCookie(cookie.Cookie, gateway.Value.SecureCookies));
+        services.AddOptions<OpenIdConnectOptions>(OidcScheme)
+            .Configure<IOptions<OidcOptions>, IOptions<GatewayOptions>>((oidc, settings, gateway) =>
+                ConfigureOidc(oidc, settings.Value, gateway.Value.SecureCookies));
 
         // Refreshes the user's access token shortly before it expires. The challenge scheme is named because the default one is
         // the policy scheme above, which has no OpenID Connect options.
@@ -112,9 +118,30 @@ public static class GatewayAuthExtensions
         return builder;
     }
 
-    private static void ConfigureOidc(OpenIdConnectOptions oidc, IOptions<OidcOptions> settings)
+    /// <summary>
+    /// HttpOnly and SameSite=Strict in both modes (ADR 0015). Over HTTPS the cookie is <c>__Host-</c> and Secure. Over plain HTTP it
+    /// keeps the Phase 1b name and no Secure flag, because a browser does not store a Secure cookie that an http: page sets.
+    /// </summary>
+    private static void ConfigureSessionCookie(CookieBuilder cookie, bool secureCookies)
     {
-        var options = settings.Value;
+        cookie.HttpOnly = true;
+        cookie.SameSite = SameSiteMode.Strict;
+        if (secureCookies)
+        {
+            cookie.Name = SecureSessionCookieName;
+            cookie.SecurePolicy = CookieSecurePolicy.Always;
+            cookie.Path = "/";
+            cookie.Domain = null;
+        }
+        else
+        {
+            cookie.Name = PlainSessionCookieName;
+            cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        }
+    }
+
+    private static void ConfigureOidc(OpenIdConnectOptions oidc, OidcOptions options, bool secureCookies)
+    {
         oidc.SignInScheme = CookieScheme;
         oidc.Authority = options.Authority;
         oidc.MetadataAddress = options.MetadataAddress;
@@ -130,14 +157,18 @@ public static class GatewayAuthExtensions
         oidc.Scope.Add("profile");
         oidc.TokenValidationParameters.NameClaimType = "name";
 
-        // Until Phase 4 brings HTTPS: the handler's own cookies default to SameSite=None and Secure=Always, which a browser drops
-        // over plain HTTP. Lax is sent on the redirect back from Keycloak. A Lax cookie is not sent on a cross-site form POST, which
-        // is what the default response mode uses, so the code comes back in the query string.
-        oidc.CorrelationCookie.SameSite = SameSiteMode.Lax;
-        oidc.CorrelationCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-        oidc.NonceCookie.SameSite = SameSiteMode.Lax;
-        oidc.NonceCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-        oidc.ResponseMode = OpenIdConnectResponseMode.Query;
+        // Over HTTPS the handler keeps its defaults: correlation and nonce cookies with SameSite=None and Secure, and the code
+        // returned by form_post, in a POST body instead of the URL (ADR 0015).
+        // Over plain HTTP a browser drops those cookies, because SameSite=None needs Secure. Lax is sent on the redirect back from
+        // Keycloak. A Lax cookie is not sent on a cross-site form POST, so the code comes back in the query string.
+        if (!secureCookies)
+        {
+            oidc.CorrelationCookie.SameSite = SameSiteMode.Lax;
+            oidc.CorrelationCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            oidc.NonceCookie.SameSite = SameSiteMode.Lax;
+            oidc.NonceCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            oidc.ResponseMode = OpenIdConnectResponseMode.Query;
+        }
 
         // Where Keycloak sends the browser after it ended its session: the app's start page. The handler's default is
         // /signout-callback-oidc, which the realm's client does not list as a post-logout redirect URI, so Keycloak refuses it.

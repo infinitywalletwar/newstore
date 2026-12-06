@@ -450,7 +450,7 @@ Run `dotnet test --project tests/Gateway.Tests --filter-class "*ForwardedHeaders
 
 Expected: the six pass. Commit: `feat(gateway): trust one proxy for the scheme and the client address`.
 
-- [ ] **Step 3: Failing tests for the cookies**
+- [x] **Step 3: Failing tests for the cookies**
 
 In `SignInTests` (the harness now runs the secure mode on `https://localhost`):
 - `Sign_in_sets_only_an_httponly_session_cookie` changes its expectations: the one cookie is `__Host-newstore-session`; its `Set-Cookie` has `secure`, `httponly`, `samesite=strict`, `path=/` and no `domain=`; the correlation and nonce cookies have `samesite=none` and `secure`.
@@ -463,7 +463,7 @@ In `SignInTests` (the harness now runs the secure mode on `https://localhost`):
 
 Expected: they fail.
 
-- [ ] **Step 4: Implement, run everything**
+- [x] **Step 4: Implement, run everything**
 
 Expected: `dotnet test --project tests/Gateway.Tests` passes. `docker compose config --quiet` passes with the new line. Commit: `feat(gateway): a __Host- session cookie and form_post when the front door is HTTPS`.
 

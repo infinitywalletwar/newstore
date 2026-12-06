@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using System.Web;
 
 using Duende.AccessTokenManagement.OpenIdConnect;
 
@@ -25,19 +27,22 @@ public sealed class SignInTests(GatewayKeycloak keycloak)
         Assert.Equal(HttpStatusCode.OK, landing.StatusCode);
 
         var cookie = Assert.Single(gateway.Browser.GatewayCookies);
-        Assert.Equal("newstore-session", cookie.Name);
+        Assert.Equal("__Host-newstore-session", cookie.Name);
         Assert.True(cookie.HttpOnly);
-        // CookieContainer does not model SameSite, so read the header the gateway sent.
-        var setCookie = gateway.Browser.GatewaySetCookies.Last(c => c.StartsWith("newstore-session=", StringComparison.Ordinal));
-        Assert.Contains("samesite=strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        // CookieContainer does not model SameSite, so read the header the gateway sent. A browser accepts a __Host- cookie only
+        // with Secure, Path=/ and no Domain.
+        var setCookie = gateway.Browser.GatewaySetCookies.Last(c => c.StartsWith("__Host-newstore-session=", StringComparison.Ordinal));
+        Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
-        // No Secure flag until Phase 4, on the session cookie and on the handler's correlation and nonce cookies (ADR 0015).
-        Assert.NotEmpty(gateway.Browser.GatewaySetCookies);
-        Assert.DoesNotContain(gateway.Browser.GatewaySetCookies, c => c.Contains("secure", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("samesite=strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("path=/", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("domain=", setCookie, StringComparison.OrdinalIgnoreCase);
+        // The handler's correlation and nonce cookies keep its defaults, None and Secure, so they come back on Keycloak's
+        // cross-site form POST (ADR 0015).
         Assert.Contains(gateway.Browser.GatewaySetCookies, c => c.StartsWith(".AspNetCore.Correlation.", StringComparison.Ordinal)
-            && c.Contains("samesite=lax", StringComparison.OrdinalIgnoreCase));
+            && c.Contains("samesite=none", StringComparison.OrdinalIgnoreCase) && c.Contains("secure", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(gateway.Browser.GatewaySetCookies, c => c.StartsWith(".AspNetCore.OpenIdConnect.Nonce.", StringComparison.Ordinal)
-            && c.Contains("samesite=lax", StringComparison.OrdinalIgnoreCase));
+            && c.Contains("samesite=none", StringComparison.OrdinalIgnoreCase) && c.Contains("secure", StringComparison.OrdinalIgnoreCase));
 
         // The tokens stay on the server: make a call so the access token is known, then look for it in everything the gateway said.
         await gateway.Browser.GetAsync($"/api/editions/{EditionId}", csrf: true);
@@ -53,6 +58,25 @@ public sealed class SignInTests(GatewayKeycloak keycloak)
         Assert.StartsWith("/auth/logout?sid=", body.GetProperty("logoutUrl").GetString(), StringComparison.Ordinal);
         Assert.Equal(["isAuthenticated", "sub", "name", "logoutUrl"], body.EnumerateObject().Select(p => p.Name));
     }
+
+    [Fact]
+    public async Task Sign_in_returns_the_code_by_form_post()
+    {
+        await using var gateway = await GatewayHarness.StartAsync(keycloak);
+
+        var landing = await gateway.Browser.SignInAsync(Users.OrbitalKitchen);
+
+        Assert.Equal(HttpStatusCode.OK, landing.StatusCode);
+        // The code travelled in a POST body, so it is in no URL: not in a log line, the history or a Referer. The parameter is
+        // matched whole, because Keycloak's own login URLs carry a session_code.
+        Assert.DoesNotContain(gateway.Browser.RequestedUrls, url => HttpUtility.ParseQueryString(new Uri(url).Query)["code"] is not null);
+        await gateway.App.WaitForSpanAsync(IsSignInCallback);
+        var callback = Assert.Single(gateway.App.ExportedSpans.Snapshot(), IsSignInCallback);
+        Assert.Equal("POST", callback.GetTagItem("http.request.method"));
+    }
+
+    private static bool IsSignInCallback(Activity span) =>
+        span.Kind == ActivityKind.Server && span.GetTagItem("url.path") as string == "/signin-oidc";
 
     [Fact]
     public async Task Auth_user_says_not_authenticated_without_a_session()
@@ -121,7 +145,8 @@ public sealed class SignInTests(GatewayKeycloak keycloak)
         Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
         Assert.Contains("/protocol/openid-connect/logout", logout.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("id_token_hint=", logout.Headers.Location.ToString(), StringComparison.Ordinal);
-        Assert.Contains("post_logout_redirect_uri=http%3A%2F%2Flocalhost%2F", logout.Headers.Location.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"post_logout_redirect_uri={Uri.EscapeDataString(GatewayKeycloak.GatewayOrigin + "/")}", logout.Headers.Location.ToString(),
+            StringComparison.Ordinal);
         var after = await gateway.Browser.FollowAsync(logout, logout.RequestMessage!.RequestUri!);
         Assert.Equal(HttpStatusCode.OK, after.StatusCode);
         // Keycloak adds a state parameter to the post-logout redirect, so compare the address without the query.

@@ -15,6 +15,9 @@ public sealed class OidcOptions
 
     public required string ClientSecret { get; set; }
 
-    /// <summary>False for the local stack, which has no HTTPS until Phase 4.</summary>
+    /// <summary>
+    /// False for the local stack: Keycloak serves plain HTTP on port 8180. Phase 4's HTTPS covers only the app's front door,
+    /// Nginx.
+    /// </summary>
     public bool RequireHttpsMetadata { get; set; } = true;
 }
