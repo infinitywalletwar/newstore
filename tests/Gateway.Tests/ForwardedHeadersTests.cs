@@ -70,11 +70,34 @@ public sealed class ForwardedHeadersTests(GatewayKeycloak keycloak)
     }
 
     [Fact]
-    public async Task Trusted_proxy_that_is_not_an_address_fails_startup()
+    public async Task Trusted_proxies_in_ipv6_form_are_accepted()
+    {
+        // The startup check must not refuse a real IPv6 entry, in either case of hex digits.
+        await using var gateway = await GatewayHarness.StartAsync(keycloak, app =>
+        {
+            app.Origin = GatewayKeycloak.PlainGatewayOrigin;
+            app.Settings["Gateway:TrustedProxies:0"] = "FD00::1";
+            app.Settings["Gateway:TrustedProxies:1"] = "::ffff:10.0.0.6";
+            app.Settings["Gateway:TrustedProxies:2"] = Proxy;
+            app.TestServices.Add(RemoteAddressFilter.AddTo);
+        });
+
+        var forwarded = await CallAsync(gateway, remote: "fd00::1", forwardedFor: "203.0.113.7");
+
+        Assert.Equal("https", Header(forwarded, "X-Forwarded-Proto"));
+        Assert.Equal("203.0.113.7", Header(forwarded, "X-Forwarded-For"));
+    }
+
+    [Theory]
+    [InlineData("nginx")]
+    // IPAddress.TryParse accepts these shorthands, as 172.31.0.250 and 0.0.0.10: a typo that would trust the wrong address.
+    [InlineData("172.31.250")]
+    [InlineData("10")]
+    public async Task Trusted_proxy_that_is_not_an_address_fails_startup(string proxy)
     {
         // No harness: the start fails before anything connects to Redis, so a closed port will do.
         await using var app = new GatewayApp(keycloak, redisConnectionString: "127.0.0.1:1");
-        app.Settings["Gateway:TrustedProxies:0"] = "nginx";
+        app.Settings["Gateway:TrustedProxies:0"] = proxy;
 
         var error = await Assert.ThrowsAsync<OptionsValidationException>(
             () => Task.Run(() => _ = app.Services, TestContext.Current.CancellationToken));
