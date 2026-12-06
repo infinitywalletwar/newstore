@@ -84,7 +84,7 @@ jobs:
         # Nginx starts the trace and returns its id: 32 lower-case hex characters.
         run: |
           curl --fail --silent --show-error --cacert localhost.crt -D - -o /dev/null 'https://localhost:8443/api/videos?q=sourdough' \
-            | tr -d '\r' | grep -Eiq '^x-trace-id: [0-9a-f]{32}$'
+            | tr -d '\r' | grep -Eq '^[Xx]-[Tt]race-[Ii]d: [0-9a-f]{32}$'
       - name: The front door answers 413 as a problem
         # 2 MB against client_max_body_size 1m: Nginx refuses it before the gateway sees a byte.
         run: |
