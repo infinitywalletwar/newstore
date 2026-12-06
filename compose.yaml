@@ -283,6 +283,25 @@ services:
       start_period: 10s
     deploy: { resources: { limits: { memory: 512m } } }
 
+  # The browser's front door (ADR 0024): ends TLS on 8443 with a certificate it makes for itself into `nginx-certs`, serves
+  # the app's files, and passes /api, /auth and the sign-in callbacks to the gateway, starting the trace. The gateway trusts
+  # its forwarded headers from this one fixed address only (`Gateway__TrustedProxies__0`).
+  nginx:
+    build: { context: ./web }
+    image: newstore/web:local
+    pull_policy: build
+    ports: ["127.0.0.1:8443:8443"]
+    volumes: [nginx-certs:/etc/nginx/certs]
+    networks:
+      default: { ipv4_address: 172.31.250.10 }
+    depends_on:
+      gateway: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--insecure", "https://127.0.0.1:8443/healthz"]
+      interval: 5s
+    deploy: { resources: { limits: { memory: 64m } } }
+
   # The backend for the browser: signs it in to Keycloak, keeps the session in Redis and forwards /api calls with the user's
   # access token (ADR 0015).
   gateway:
@@ -310,11 +329,11 @@ services:
       # Delivery's two API instances, in round robin; the gateway probes each one's /health/ready (ADR 0023).
       Services__Delivery__0: http://delivery:8080
       Services__Delivery__1: http://delivery-b:8080
-      # Where a browser loads the app: the gateway itself, and `npm start` on 4200. The hub's WebSocket must come from one of them.
-      Gateway__PublicOrigins__0: http://localhost:8100
-      Gateway__PublicOrigins__1: http://localhost:4200
-      # The Phase 1b cookies over plain HTTP, until Nginx ends TLS in front of the gateway (Phase 4, Task 4).
-      Gateway__SecureCookies: "false"
+      # Where a browser loads the app: Nginx, and `npm start` on 4200. The hub's WebSocket must come from one of them.
+      Gateway__PublicOrigins__0: https://localhost:8443
+      Gateway__PublicOrigins__1: https://localhost:4200
+      # Nginx's fixed address: only from it are X-Forwarded-For and X-Forwarded-Proto believed (ADR 0024).
+      Gateway__TrustedProxies__0: 172.31.250.10
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: gateway
     ports: ["127.0.0.1:8100:8080"]
@@ -429,8 +448,8 @@ services:
       Auth__TokenEndpoint: http://keycloak:8080/realms/newstore/protocol/openid-connect/token
       Services__Inventory: http://inventory:8080
       Services__Payments: http://payments:8080
-      # The provider's page sends the buyer back here: the gateway serves the app (ADR 0015).
-      Orders__WebBaseUrl: http://localhost:8100
+      # The provider's page sends the buyer back here: Nginx serves the app (ADR 0024).
+      Orders__WebBaseUrl: https://localhost:8443
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: orders
     ports: ["127.0.0.1:8103:8080"]
@@ -470,9 +489,8 @@ services:
       Media__Storage__PublicServiceUrl: http://localhost:4566
       Media__Storage__AccessKey: test
       Media__Storage__SecretKey: test
-      Media__Storage__CorsOrigins__0: http://localhost:8100
-      Media__Storage__CorsOrigins__1: http://localhost:4200
-      Media__Storage__CorsOrigins__2: http://localhost:5100
+      Media__Storage__CorsOrigins__0: https://localhost:8443
+      Media__Storage__CorsOrigins__1: https://localhost:4200
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: media
     depends_on:
@@ -720,3 +738,14 @@ volumes:
   loki-data:
   prometheus-data:
   grafana-data:
+  nginx-certs:
+
+# A fixed subnet, so that Nginx can have the fixed address the gateway trusts. Nothing else gets a fixed address: Docker gives
+# the others addresses from ip_range, the upper half, so none of them can take Nginx's .10 first (measured: without ip_range the
+# 9th container started got .10, and Nginx failed with "Address already in use").
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+          ip_range: 172.31.250.128/25

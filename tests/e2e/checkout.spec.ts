@@ -21,10 +21,10 @@ test('a new buyer signs up, buys a copy and sees it in my copies', async ({ page
   // user-name shows the token's `name` claim, "First Last".
   await expect(page.getByTestId('user-name')).toContainText('Ada');
 
-  // The session is an HttpOnly, SameSite=Strict cookie without Secure (ADR 0015).
-  const cookie = (await page.context().cookies()).find((c) => c.name === 'newstore-session');
+  // The session is an HttpOnly, SameSite=Strict, Secure cookie with the __Host- prefix, now that the page is HTTPS (ADR 0015, ADR 0024).
+  const cookie = (await page.context().cookies()).find((c) => c.name === '__Host-newstore-session');
   expect(cookie).toBeDefined();
-  expect(cookie).toMatchObject({ sameSite: 'Strict', httpOnly: true, secure: false });
+  expect(cookie).toMatchObject({ sameSite: 'Strict', httpOnly: true, secure: true });
 
   // Find the video. The edition reaches Catalog through Kafka, so give it time to appear.
   await page.getByTestId('search').fill('sourdough');

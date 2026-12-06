@@ -619,11 +619,11 @@ In `ProxyTests`, `Unknown_non_api_path_serves_the_app` becomes `Unknown_non_api_
 
 Write the six files. `docker compose build nginx`. Check the configuration without the stack: `docker run --rm --add-host gateway:127.0.0.1 --add-host otel-collector:127.0.0.1 --tmpfs /etc/nginx/certs newstore/web:local nginx -t`. Expected: "syntax is ok" and "test is successful", after the script's line "made a self-signed certificate for localhost". Commit: `feat(web): an Nginx image with the app, a certificate of its own and the OpenTelemetry module`.
 
-- [ ] **Step 3: Compose, the realm, the dev server, the browser tests' settings**
+- [x] **Step 3: Compose, the realm, the dev server, the browser tests' settings**
 
 Make the Compose, realm, `proxy.conf.json`, `package.json`, Playwright and `checkout.spec.ts` changes. In `checkout.spec.ts` the cookie is `__Host-newstore-session` with `sameSite: 'Strict'`, `httpOnly: true`, `secure: true`. `docker compose config --quiet` passes; `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes.
 
-- [ ] **Step 4: The stack**
+- [x] **Step 4: The stack**
 
 `docker compose down`, then `docker compose up -d --wait` (the `down` is for the realm; no `-v`: there is no new database role). Then, with `docker compose cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt` and `C='--cacert localhost.crt'`:
 - `curl -s $C https://localhost:8443/healthz` is `ok`.
