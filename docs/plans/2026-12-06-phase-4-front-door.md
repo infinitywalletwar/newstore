@@ -434,7 +434,7 @@ Branch `phase-4/gateway-behind-proxy`. No Compose stack. Read: topic 01 (reverse
 - **`RemoteAddressFilter`** (tests): an `IStartupFilter` that runs first and sets `Connection.RemoteIpAddress` from the header `X-Test-Remote-Addr` when a request has one. Task 5's tests use it too.
 - **`Browser`:** after Keycloak's login it may receive a 200 HTML page with a form whose `action` is the gateway's `/signin-oidc`; it posts the form's hidden fields there (`application/x-www-form-urlencoded`) and carries on. It records every URL it requested in `RequestedUrls`.
 
-- [ ] **Step 1: Failing tests for forwarded headers**
+- [x] **Step 1: Failing tests for forwarded headers**
 
 `ForwardedHeadersTests`, on `GatewayHarness` with `Gateway:TrustedProxies:0 = 10.0.0.5` and `RemoteAddressFilter`, a startup filter (added through `GatewayApp.TestServices`) that sets `Connection.RemoteIpAddress` from the test header `X-Test-Remote-Addr`. Each test calls the anonymous route `GET /api/videos` and reads the request the stub received.
 - `Trusted_proxy_sets_the_scheme_and_the_client_address`: remote `10.0.0.5`, `X-Forwarded-Proto: https`, `X-Forwarded-For: 203.0.113.7`. The stub's request has `X-Forwarded-Proto: https` and `X-Forwarded-For: 203.0.113.7`.
@@ -446,7 +446,7 @@ Branch `phase-4/gateway-behind-proxy`. No Compose stack. Read: topic 01 (reverse
 
 Run `dotnet test --project tests/Gateway.Tests --filter-class "*ForwardedHeadersTests"`. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement forwarded headers, run**
+- [x] **Step 2: Implement forwarded headers, run**
 
 Expected: the six pass. Commit: `feat(gateway): trust one proxy for the scheme and the client address`.
 

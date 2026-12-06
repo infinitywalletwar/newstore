@@ -23,7 +23,10 @@ internal sealed partial class Browser
     /// <summary>Every header and body the gateway sent, as text. A test searches it for something that must never leave the server.</summary>
     public List<string> GatewayTranscript { get; } = [];
 
-    public CookieCollection GatewayCookies => _cookies.GetCookies(new Uri(GatewayKeycloak.GatewayOrigin));
+    public CookieCollection GatewayCookies => _cookies.GetCookies(GatewayOrigin);
+
+    /// <summary>The gateway's address, taken from the test server's client: https://localhost, or http://localhost in plain mode.</summary>
+    private Uri GatewayOrigin => Gateway.BaseAddress!;
 
     /// <summary>
     /// Sends the cookies the browser holds for the URL. <paramref name="csrf"/> adds the header the app's own calls carry, and
@@ -32,7 +35,7 @@ internal sealed partial class Browser
     public async Task<HttpResponseMessage> SendAsync(
         HttpMethod method, string url, bool csrf = false, HttpContent? content = null, IReadOnlyDictionary<string, string>? headers = null)
     {
-        var uri = new Uri(new Uri(GatewayKeycloak.GatewayOrigin), url);
+        var uri = new Uri(GatewayOrigin, url);
         using var request = new HttpRequestMessage(method, uri) { Content = content };
         if (_cookies.GetCookieHeader(uri) is { Length: > 0 } cookieHeader)
         {

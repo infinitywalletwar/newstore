@@ -11,8 +11,8 @@ namespace NewStore.Gateway.Tests;
 /// <summary>
 /// One Keycloak container per test assembly, with the newstore realm imported and no hostname set, so the issuer is the URL
 /// the container is reached at. The test and the gateway both use that URL. The host is 127.0.0.1, not localhost: the gateway
-/// is <c>http://localhost</c> and the test's one cookie container must not mix the two servers' cookies (cookies are not
-/// isolated by port, RFC 6265 section 8.5).
+/// is <c>localhost</c> and the test's one cookie container must not mix the two servers' cookies (cookies are not isolated by
+/// port, RFC 6265 section 8.5).
 /// </summary>
 public sealed class GatewayKeycloak : IAsyncLifetime
 {
@@ -20,6 +20,9 @@ public sealed class GatewayKeycloak : IAsyncLifetime
 
     /// <summary>The gateway runs in the test server at this address, so Keycloak must accept it as the redirect URI.</summary>
     public const string GatewayOrigin = "http://localhost";
+
+    /// <summary>The address of the tests that run the gateway over plain HTTP, as <c>dotnet run</c> does.</summary>
+    public const string PlainGatewayOrigin = "http://localhost";
 
     private readonly KeycloakContainer _container = new KeycloakBuilder("quay.io/keycloak/keycloak:26.8.2")
         .WithResourceMapping(FilePath.Of(RealmFile.Path), DirectoryPath.Of("/opt/keycloak/data/import/"))

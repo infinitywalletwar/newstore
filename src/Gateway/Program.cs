@@ -7,12 +7,14 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
 builder.AddGatewayRedis();
+builder.AddGatewayForwardedHeaders();
 builder.AddGatewayAuth();
 builder.AddGatewayProxy();
 
 var app = builder.Build();
 
 app.MapDefaultEndpoints();
+app.UseGatewayForwardedHeaders();
 app.UseStaticFiles();
 app.UseAuthentication();
 app.UseCsrfHeader();

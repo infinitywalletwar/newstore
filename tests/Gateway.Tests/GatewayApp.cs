@@ -8,8 +8,9 @@ using Yarp.ReverseProxy.Forwarder;
 namespace NewStore.Gateway.Tests;
 
 /// <summary>
-/// The gateway in the test server at http://localhost. Its sign-in talks to the real Keycloak and its sessions live in the
-/// real Redis. The destinations are not real: every forwarded request ends in <see cref="Stub"/>, which records it.
+/// The gateway in the test server at <see cref="Origin"/>, <see cref="GatewayKeycloak.GatewayOrigin"/> unless a test picks the plain
+/// origin. Its sign-in talks to the real Keycloak and its sessions live in the real Redis. The destinations are not real: every
+/// forwarded request ends in <see cref="Stub"/>, which records it.
 /// </summary>
 internal sealed class GatewayApp : NewStoreAppFactory<Program>
 {
@@ -26,12 +27,26 @@ internal sealed class GatewayApp : NewStoreAppFactory<Program>
         Settings["Services:Media"] = "http://media.test";
         Settings["Services:Delivery:0"] = "http://delivery-a.test";
         Settings["Services:Delivery:1"] = "http://delivery-b.test";
-        Settings["Gateway:PublicOrigins:0"] = GatewayKeycloak.GatewayOrigin;
+        Origin = GatewayKeycloak.GatewayOrigin;
         // The destinations are a stub, so probing them proves nothing; the health-check test turns it on with its own replies.
         Settings["Gateway:DestinationHealthChecks:Enabled"] = "false";
     }
 
     public StubHttpHandler Stub { get; } = new();
+
+    /// <summary>
+    /// Where the test server answers, and the gateway's one public origin. The scheme of this address is the scheme every request
+    /// arrives with. Set it before the app starts.
+    /// </summary>
+    public string Origin
+    {
+        get;
+        set
+        {
+            field = value;
+            Settings["Gateway:PublicOrigins:0"] = value;
+        }
+    }
 
     /// <summary>Extra registrations for one test, applied after the gateway's own.</summary>
     public List<Action<IServiceCollection>> TestServices { get; } = [];
@@ -54,7 +69,7 @@ internal sealed class GatewayApp : NewStoreAppFactory<Program>
     {
         AllowAutoRedirect = false,
         HandleCookies = false,
-        BaseAddress = new Uri(GatewayKeycloak.GatewayOrigin),
+        BaseAddress = new Uri(Origin),
     });
 
     private sealed class StubForwarderHttpClientFactory(StubHttpHandler stub) : IForwarderHttpClientFactory
