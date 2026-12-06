@@ -222,15 +222,15 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
     }
 
     [Fact]
-    public async Task Unknown_non_api_path_serves_the_app()
+    public async Task Unknown_non_api_path_is_a_404_problem()
     {
         await using var gateway = await GatewayHarness.StartAsync(keycloak);
 
+        // Nginx serves the app's routes (ADR 0024); one that reaches the gateway anyway has nothing to show.
         var response = await gateway.Browser.GetAsync("/videos/123");
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("text/html", response.Content.Headers.ContentType!.MediaType);
-        Assert.Contains("<title>newstore</title>", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
     }
 
     [Fact]

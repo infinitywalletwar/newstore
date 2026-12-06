@@ -15,16 +15,15 @@ var app = builder.Build();
 
 app.MapDefaultEndpoints();
 app.UseGatewayForwardedHeaders();
-app.UseStaticFiles();
 app.UseAuthentication();
 app.UseCsrfHeader();
 app.UseAuthorization();
 
 app.MapAuthEndpoints();
 app.MapReverseProxy();
-// A path under /api that no route lists is a 404 problem, never the app's index.html.
+// A path under /api that no route lists is a 404 problem. Nginx serves the app (ADR 0024), so any other path is one too.
 app.Map("/api/{**rest}", () => Problems.NotFound());
 app.Map("/health/{**rest}", () => Problems.NotFound());
-app.MapFallbackToFile("index.html");
+app.MapFallback(() => Problems.NotFound());
 
 app.Run();
