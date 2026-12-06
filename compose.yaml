@@ -103,6 +103,10 @@ services:
   loki:
     image: grafana/loki:3.7.11
     command: ["-config.file=/etc/loki/config.yaml"]
+    environment:
+      # Loki is a Go program: without a soft limit its heap grows towards the container's 256m under CI's log flood and the
+      # OOM killer stops it (#187). GOMEMLIMIT makes the garbage collector work harder as the heap nears 200 MiB.
+      GOMEMLIMIT: 200MiB
     volumes:
       - ./deploy/compose/loki/loki.yaml:/etc/loki/config.yaml:ro
       - loki-data:/loki
