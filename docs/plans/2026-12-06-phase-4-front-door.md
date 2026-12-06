@@ -467,7 +467,7 @@ Expected: they fail.
 
 Expected: `dotnet test --project tests/Gateway.Tests` passes. `docker compose config --quiet` passes with the new line. Commit: `feat(gateway): a __Host- session cookie and form_post when the front door is HTTPS`.
 
-- [ ] **Step 5: ADR 0015, pull request**
+- [x] **Step 5: ADR 0015, pull request**
 
 1. **ADR 0015:** a dated section, "2026-12, Phase 4": the setting, the two modes, what closed (the MUST for `Secure`, the `__Host-` prefix, the open question on `form_post`), and that the cross-site check of `Strict` is Task 4's browser run. Its "until Phase 4" sentences stay as history.
 2. **Walkthrough diagram:** a sequence diagram of one request through Nginx to the gateway with the two headers, with the untrusted case beside it; and a before and after of the sign-in's return (a `GET` with `?code=` against a `POST` with the code in the body). Interview questions:
