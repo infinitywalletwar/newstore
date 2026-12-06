@@ -303,15 +303,15 @@ processors:
         statements:
           - set(unit, "{message}") where IsMatch(name, "^kafka\\.(consumer_group|partition)\\..*(lag|offset)")
 exporters:
-  otlp/tempo: { endpoint: tempo:4317, tls: { insecure: true } }
-  otlphttp/loki: { endpoint: http://loki:3100/otlp }
-  otlphttp/prometheus: { endpoint: http://prometheus:9090/api/v1/otlp }
+  otlp_grpc/tempo: { endpoint: tempo:4317, tls: { insecure: true } }
+  otlp_http/loki: { endpoint: http://loki:3100/otlp }
+  otlp_http/prometheus: { endpoint: http://prometheus:9090/api/v1/otlp }
 service:
   pipelines:
-    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp/tempo] }
-    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/prometheus] }
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/prometheus] }
     # Task 7: receivers [otlp, kafka_metrics], processors [memory_limiter, transform/kafka_units, batch]
-    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/loki] }
+    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/loki] }
 ```
 
 **Grafana's data sources (Task 2)** have the ids `prometheus`, `loki` and `tempo`. Dashboards (Task 7) have the ids `newstore-checkout` and `newstore-kafka`. Grafana answers without a sign-in, so CI and Task 8's test reach a store through `http://localhost:3000/api/datasources/proxy/uid/<id>/…`.
