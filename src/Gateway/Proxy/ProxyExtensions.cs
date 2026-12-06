@@ -1,4 +1,5 @@
 using NewStore.Gateway.Auth;
+using NewStore.Gateway.RateLimiting;
 using NewStore.ServiceDefaults.Security;
 
 using Yarp.ReverseProxy.Configuration;
@@ -34,9 +35,9 @@ public static class ProxyExtensions
             Route("editions-copies", "inventory", Policies.SignedIn, "GET", "/api/editions/{id}/copies"),
             Route("editions-update", "inventory", Policies.SignedIn, "PATCH", "/api/editions/{id}"),
             Route("editions-end-sale", "inventory", Policies.SignedIn, "POST", "/api/editions/{id}/end-sale"),
-            Route("orders-create", "orders", Policies.SignedIn, "POST", "/api/orders"),
+            Route("orders-create", "orders", Policies.SignedIn, "POST", "/api/orders", RateLimitPolicies.Checkout),
             Route("orders-read", "orders", Policies.SignedIn, "GET", "/api/orders/{id}"),
-            Route("orders-pay", "orders", Policies.SignedIn, "POST", "/api/orders/{id}/pay"),
+            Route("orders-pay", "orders", Policies.SignedIn, "POST", "/api/orders/{id}/pay", RateLimitPolicies.Checkout),
             Route("my-copies", "orders", Policies.SignedIn, "GET", "/api/me/copies"),
             Route("videos-create", "catalog", Policies.SignedIn, "POST", "/api/videos"),
             Route("my-videos", "catalog", Policies.SignedIn, "GET", "/api/me/videos"),
@@ -67,11 +68,12 @@ public static class ProxyExtensions
         return builder;
     }
 
-    private static RouteConfig Route(string id, string cluster, string policy, string method, string path) => new()
+    private static RouteConfig Route(string id, string cluster, string policy, string method, string path, string? rateLimiterPolicy = null) => new()
     {
         RouteId = id,
         ClusterId = cluster,
         AuthorizationPolicy = policy,
+        RateLimiterPolicy = rateLimiterPolicy,
         Match = new RouteMatch { Path = path, Methods = [method] },
         Transforms = [new Dictionary<string, string> { ["PathRemovePrefix"] = "/api" }],
     };

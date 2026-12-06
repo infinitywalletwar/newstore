@@ -24,6 +24,9 @@ internal static class Problems
     public static IResult NotFound() =>
         Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such resource.", type: Type("not-found"));
 
+    public static IResult TooManyRequests() =>
+        Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: "Too many requests. Wait and try again.", type: Type("too-many-requests"));
+
     public static IResult BadReturnUrl() =>
         Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "returnUrl must be a path on this site.", type: Type("bad-return-url"));
 
