@@ -732,7 +732,7 @@ Branch `phase-4/metrics`. No Compose stack. Read: topic 05 (metrics, logs and Gr
   - `messaging.outbox.publish_delay`: where the relay sets `PublishedAt`;
   - `messaging.process.duration`: around each attempt in `KafkaConsumerService.Process`, with the outcome of that attempt: `handled`, `duplicate` (the inbox had it), `ignored` (a declared or unknown type), `retried` (a transient failure), `dead_lettered`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `tests/Messaging.Tests/MetricsTests`, with `Scenario` and `TestModel`:
 - `Published_event_records_its_wait_in_the_outbox`: one measurement of `messaging.outbox.publish_delay` with the topic's tag and a value between 0 and 30.
@@ -750,11 +750,11 @@ Branch `phase-4/metrics`. No Compose stack. Read: topic 05 (metrics, logs and Gr
 
 Run the three projects. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement, run everything**
+- [x] **Step 2: Implement, run everything**
 
 Expected: `dotnet test --solution NewStore.slnx` passes: the new instruments change no behaviour. Commit: `feat(messaging): how long an event waited and how its handling ended`, then `feat(orders): count order transitions and the payment-to-copy delay`, then `feat(payments): count webhook deliveries by result`.
 
-- [ ] **Step 3: Pull request**
+- [x] **Step 3: Pull request**
 
 **Walkthrough diagram:** the checkout's flow as a flowchart with each instrument on the arrow it measures (outbox wait, handler duration, transition, completion delay, webhook result). Interview questions:
 - "Which four numbers tell you the checkout is healthy?"

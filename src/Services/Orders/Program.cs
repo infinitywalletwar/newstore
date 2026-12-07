@@ -36,6 +36,7 @@ builder.Services.AddOptions<OrdersOptions>()
         "Orders:WebBaseUrl must be an absolute http or https URL: the payment page sends the buyer back there.")
     .ValidateOnStart();
 builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<OrdersMetrics>();
 
 // The checkout saga's inputs: Payments' three events. Its one output, RefundRequested, goes through the outbox.
 builder.AddMessaging<OrdersDbContext>(m => m

@@ -132,6 +132,7 @@ internal sealed class OutboxRelay<TContext>(
             // No stopping token: a started send is allowed to finish, bounded by ProduceTimeout.
             await producer.ProduceAsync(message.Topic, kafkaMessage, CancellationToken.None);
             message.PublishedAt = timeProvider.GetUtcNow();
+            MessagingTelemetry.RecordPublishDelay(message.Topic, message.PublishedAt.Value - message.OccurredAt);
             message.LastError = null;
         }
         catch (Exception ex) when (ex is ProduceException<string, string> or KafkaException)
