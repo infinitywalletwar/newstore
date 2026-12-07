@@ -1,5 +1,6 @@
 using NewStore.Gateway.Auth;
 using NewStore.Gateway.Proxy;
+using NewStore.Gateway.RateLimiting;
 using NewStore.Gateway.Redis;
 using NewStore.ServiceDefaults;
 
@@ -10,6 +11,7 @@ builder.AddGatewayRedis();
 builder.AddGatewayForwardedHeaders();
 builder.AddGatewayAuth();
 builder.AddGatewayProxy();
+builder.AddGatewayRateLimiting();
 
 var app = builder.Build();
 
@@ -17,6 +19,7 @@ app.MapDefaultEndpoints();
 app.UseGatewayForwardedHeaders();
 app.UseStaticFiles();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseCsrfHeader();
 app.UseAuthorization();
 

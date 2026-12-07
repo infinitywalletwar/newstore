@@ -26,6 +26,8 @@ services:
   gateway:
     environment:
       Auth__UserClients__1: k6
+      # The steady buyers make up to 36 buys in 25 s each; this test measures the last copy, not the limiter.
+      Gateway__RateLimiting__Enabled: "false"
 
   # The winners pay through FakePay's test endpoint, which is off unless this is set.
   fakepay:

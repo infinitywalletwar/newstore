@@ -27,6 +27,36 @@ public sealed class GatewayOptions
     /// <c>172.31.250.10</c>. Each must be an IP address written out in full. Empty means the gateway adds no forwarded-headers middleware at all.
     /// </summary>
     public List<string> TrustedProxies { get; set; } = [];
+
+    /// <summary>The limits on how often one client may call the gateway (ADR 0025).</summary>
+    public RateLimitingOptions RateLimiting { get; set; } = new();
+}
+
+/// <summary>Two limits: a token bucket on every request, and a stricter sliding window on the routes that buy.</summary>
+public sealed class RateLimitingOptions
+{
+    /// <summary>False switches the limits off: the load test's overlay does, because its buyers would hit them.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>On every request except <c>/health</c>: a burst of <c>TokenLimit</c>, then <c>TokensPerPeriod</c> every period.</summary>
+    public TokenBucketSettings General { get; set; } = new();
+
+    /// <summary>On the routes that create or pay an order.</summary>
+    public SlidingWindowSettings Checkout { get; set; } = new();
+}
+
+public sealed class TokenBucketSettings
+{
+    public int TokenLimit { get; set; } = 60;
+    public int TokensPerPeriod { get; set; } = 20;
+    public TimeSpan ReplenishmentPeriod { get; set; } = TimeSpan.FromSeconds(1);
+}
+
+public sealed class SlidingWindowSettings
+{
+    public int PermitLimit { get; set; } = 10;
+    public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+    public int SegmentsPerWindow { get; set; } = 6;
 }
 
 /// <summary>YARP's active health check of a cluster with more than one destination: Delivery's.</summary>
@@ -54,6 +84,14 @@ public static class GatewayOptionsExtensions
             .Validate(o => o.DestinationHealthChecks.Interval > TimeSpan.Zero, "Gateway:DestinationHealthChecks:Interval must be positive.")
             .Validate(o => o.TrustedProxies.All(IsIpAddress),
                 "Gateway:TrustedProxies must be IP addresses, such as 172.31.250.10.")
+            .Validate(o => o.RateLimiting.General.TokenLimit >= 1, "Gateway:RateLimiting:General:TokenLimit must be at least 1.")
+            .Validate(o => o.RateLimiting.General.TokensPerPeriod >= 1, "Gateway:RateLimiting:General:TokensPerPeriod must be at least 1.")
+            .Validate(o => o.RateLimiting.General.ReplenishmentPeriod > TimeSpan.Zero,
+                "Gateway:RateLimiting:General:ReplenishmentPeriod must be positive.")
+            .Validate(o => o.RateLimiting.Checkout.PermitLimit >= 1, "Gateway:RateLimiting:Checkout:PermitLimit must be at least 1.")
+            .Validate(o => o.RateLimiting.Checkout.Window > TimeSpan.Zero, "Gateway:RateLimiting:Checkout:Window must be positive.")
+            .Validate(o => o.RateLimiting.Checkout.SegmentsPerWindow >= 1,
+                "Gateway:RateLimiting:Checkout:SegmentsPerWindow must be at least 1.")
             .ValidateOnStart();
 
         return builder.Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>() ?? new GatewayOptions();
