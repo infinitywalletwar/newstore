@@ -682,7 +682,7 @@ Branch `phase-4/rate-limiting`. No Compose stack. Read: topic 02 (rate limiting)
 - **`Enabled = false`:** no global limiter, and the `checkout` policy stays registered and returns `RateLimitPartition.GetNoLimiter`, because the two routes name it.
 - **A refusal:** `OnRejected` sets 429, sets `Retry-After` to the lease's `MetadataName.RetryAfter` rounded up to whole seconds when the lease has one, and writes `Problems.TooManyRequests()`. The request is not forwarded.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `RateLimitingTests`, on `GatewayHarness`. Each test sets small limits and a period of one hour, so nothing comes back during the test, unless it says otherwise.
 - `Request_over_the_limit_is_a_429_problem_with_retry_after`: `General:TokenLimit = 3`. The fourth `GET /api/videos` is 429, `application/problem+json`, type `urn:newstore:problem:too-many-requests`, with a `Retry-After` of at least 1; the stub received three requests.
@@ -701,15 +701,15 @@ Branch `phase-4/rate-limiting`. No Compose stack. Read: topic 02 (rate limiting)
 
 Run `dotnet test --project tests/Gateway.Tests --filter-class "*RateLimitingTests"`. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement, run**
+- [x] **Step 2: Implement, run**
 
 Expected: Gateway.Tests pass. Commit: `feat(gateway): rate limits by user, and a stricter one for buying`.
 
-- [ ] **Step 3: The load test's overlay**
+- [x] **Step 3: The load test's overlay**
 
 `compose.load.yaml`, `gateway`: `Gateway__RateLimiting__Enabled: "false"`, with the comment "The steady buyers make up to 36 buys in 25 s each; this test measures the last copy, not the limiter." `docker compose -f compose.yaml -f compose.load.yaml config --quiet` passes. `tests/load/README.md` says the same in one sentence. CI's `compose-smoke` runs the load test with it. Commit: `test(load): the load test runs without the gateway's rate limit`.
 
-- [ ] **Step 4: ADR 0025, pull request**
+- [x] **Step 4: ADR 0025, pull request**
 
 1. **ADR 0025, rate limits live in the gateway.** Context: bots at a limited sale; the README's Services line. Decision: the two limits, the key, the 429. Alternatives, each with its page: Nginx's `limit_req` by address (and the measurement: every browser on the Mac reaches Nginx from one address); a limit in each service; counters in Redis ("The rate limiting middleware keeps its counters in memory in each app instance … The effective limit is the configured limit multiplied by the number of instances"); a concurrency limiter; a fixed window for the checkout. A short table of the four algorithms from the documentation's own descriptions. Consequences: per-instance counters (Phase 5 chooses again); anonymous visitors behind one address share a bucket; the load test runs without it; the default rejection status is 503, so the code sets 429.
 2. **AGENTS.md, Architecture rules:** "A new gateway route for a scarce or costly action names a rate limiter policy; the client key is the user's `sub` or the address the trusted proxy reported, never a value from a header the client controls."
@@ -739,7 +739,7 @@ Branch `phase-4/metrics`. No Compose stack. Read: topic 05 (metrics, logs and Gr
   - `messaging.outbox.publish_delay`: where the relay sets `PublishedAt`;
   - `messaging.process.duration`: around each attempt in `KafkaConsumerService.Process`, with the outcome of that attempt: `handled`, `duplicate` (the inbox had it), `ignored` (a declared or unknown type), `retried` (a transient failure), `dead_lettered`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `tests/Messaging.Tests/MetricsTests`, with `Scenario` and `TestModel`:
 - `Published_event_records_its_wait_in_the_outbox`: one measurement of `messaging.outbox.publish_delay` with the topic's tag and a value between 0 and 30.
@@ -757,11 +757,11 @@ Branch `phase-4/metrics`. No Compose stack. Read: topic 05 (metrics, logs and Gr
 
 Run the three projects. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement, run everything**
+- [x] **Step 2: Implement, run everything**
 
 Expected: `dotnet test --solution NewStore.slnx` passes: the new instruments change no behaviour. Commit: `feat(messaging): how long an event waited and how its handling ended`, then `feat(orders): count order transitions and the payment-to-copy delay`, then `feat(payments): count webhook deliveries by result`.
 
-- [ ] **Step 3: Pull request**
+- [x] **Step 3: Pull request**
 
 **Walkthrough diagram:** the checkout's flow as a flowchart with each instrument on the arrow it measures (outbox wait, handler duration, transition, completion delay, webhook result). Interview questions:
 - "Which four numbers tell you the checkout is healthy?"

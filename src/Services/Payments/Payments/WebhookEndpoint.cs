@@ -18,7 +18,7 @@ public static partial class WebhookEndpoint
 
     private static async Task<IResult> HandleAsync(
         HttpRequest request, IPaymentProvider provider, PaymentsDbContext db, IOutbox outbox, TimeProvider time,
-        ILoggerFactory loggers, CancellationToken ct)
+        PaymentsMetrics metrics, ILoggerFactory loggers, CancellationToken ct)
     {
         var logger = loggers.CreateLogger("NewStore.Payments.Webhooks");
 
@@ -26,12 +26,14 @@ public static partial class WebhookEndpoint
         // signature work.
         if (await ReadBodyAsync(request, ct) is not { } body)
         {
+            metrics.RecordWebhook(PaymentsMetrics.WebhookResults.Refused);
             return Problems.BodyTooLarge();
         }
 
         // 1. A bad signature, a stale timestamp or an unknown type: refuse, change nothing.
         if (provider.ReadWebhook(body, request.Headers) is not { } providerEvent)
         {
+            metrics.RecordWebhook(PaymentsMetrics.WebhookResults.Refused);
             return Problems.BadWebhook();
         }
 
@@ -49,6 +51,7 @@ public static partial class WebhookEndpoint
         if (firstTime == 0)
         {
             DuplicateIgnored(logger, providerEvent.EventId);
+            metrics.RecordWebhook(PaymentsMetrics.WebhookResults.Duplicate);
             return Results.Ok();
         }
 
@@ -58,6 +61,7 @@ public static partial class WebhookEndpoint
         if (attempt is null)
         {
             UnknownSession(logger, providerEvent.EventId, providerEvent.SessionId);
+            metrics.RecordWebhook(PaymentsMetrics.WebhookResults.UnknownSession);
             return Results.Ok();
         }
 
@@ -120,6 +124,10 @@ public static partial class WebhookEndpoint
         }
 
         await transaction.CommitAsync(ct);
+
+        // After the commit: the move counts only once it is stored.
+        metrics.RecordWebhook(moved == 0 ? PaymentsMetrics.WebhookResults.NoChange
+            : target == PaymentStatus.Succeeded ? PaymentsMetrics.WebhookResults.Succeeded : PaymentsMetrics.WebhookResults.Failed);
         return Results.Ok();
     }
 

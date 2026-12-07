@@ -30,7 +30,8 @@ internal static class SagaOrders
 
 /// <summary>The money arrived: take the copy, or give the money back.</summary>
 public sealed class PaymentSucceededHandler(
-    OrdersDbContext db, InventoryClient inventory, IOutbox outbox, TimeProvider time, ILogger<PaymentSucceededHandler> logger)
+    OrdersDbContext db, InventoryClient inventory, IOutbox outbox, TimeProvider time, OrdersMetrics metrics,
+    ILogger<PaymentSucceededHandler> logger)
     : IIntegrationEventHandler<PaymentSucceeded>
 {
     public async Task HandleAsync(PaymentSucceeded integrationEvent, CancellationToken cancellationToken)
@@ -53,6 +54,9 @@ public sealed class PaymentSucceededHandler(
                         order.CompletedAt = now;
                         order.UpdatedAt = now;
                         RequestShipment(order, confirmed.CopyNumber, now);
+                        // From the payment's success to the copy: what the buyer waited after paying. A repeat of the event finds the
+                        // order completed and never gets here, so it is measured once.
+                        metrics.RecordCompletionDelay(now - integrationEvent.OccurredAt);
                         break;
                     default:
                         Refund(order, integrationEvent.PaymentId, now);

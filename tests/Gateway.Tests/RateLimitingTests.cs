@@ -1,0 +1,302 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+
+using Microsoft.Extensions.Options;
+
+namespace NewStore.Gateway.Tests;
+
+/// <summary>
+/// The gateway's rate limits (ADR 0025). Each test sets small limits and a period of one hour, so nothing comes back during the
+/// test, unless it says otherwise. Anonymous callers are told apart by the address a trusted proxy reports, which
+/// <see cref="RemoteAddressFilter"/> and <c>X-Forwarded-For</c> simulate. A cookie sign-in goes through the gateway too, so a test
+/// that signs in keeps its limits well above the few requests the sign-in makes.
+/// </summary>
+public sealed class RateLimitingTests(GatewayKeycloak keycloak)
+{
+    private const string Proxy = "10.0.0.5";
+    private const string OneHour = "01:00:00";
+
+    private static readonly Guid OrderId = Guid.Parse("00000000-0000-7000-8000-0000000000b1");
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Request_over_the_limit_is_a_429_problem_with_retry_after()
+    {
+        await using var gateway = await StartAsync(general: 3);
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
+        }
+
+        var response = await gateway.Browser.GetAsync("/api/videos");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("urn:newstore:problem:too-many-requests", await ProblemTypeAsync(response));
+        Assert.True(response.Headers.RetryAfter!.Delta >= TimeSpan.FromSeconds(1), "Retry-After is at least one second.");
+        Assert.Equal(3, gateway.Stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Tokens_come_back()
+    {
+        await using var gateway = await GatewayHarness.StartAsync(keycloak, app =>
+        {
+            app.Settings["Gateway:RateLimiting:General:TokenLimit"] = "1";
+            app.Settings["Gateway:RateLimiting:General:TokensPerPeriod"] = "1";
+            app.Settings["Gateway:RateLimiting:General:ReplenishmentPeriod"] = "00:00:01";
+            app.Stub.On(HttpMethod.Get, "/videos", _ => new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+        Assert.Equal(HttpStatusCode.OK, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
+
+        // A poll with a deadline, not one fixed sleep: the refill timer fires about once a second, and a slow runner may be late.
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        var status = HttpStatusCode.TooManyRequests;
+        while (status == HttpStatusCode.TooManyRequests && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+            status = (await gateway.Browser.GetAsync("/api/videos")).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, status);
+    }
+
+    [Fact]
+    public async Task Two_users_have_separate_limits()
+    {
+        await using var gateway = await StartAsync(general: 2);
+
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.TrailNotesId, "/api/me/copies")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Signed_in_user_is_limited_by_sub_whatever_the_address()
+    {
+        // Review Focus 3: the same user from two addresses (a phone and a laptop) is one client.
+        await using var gateway = await StartAsync(general: 10);
+        await gateway.Browser.SignInAsync(Users.OrbitalKitchen);
+
+        var passed = 0;
+        var refused = false;
+        for (var i = 0; i < 15 && !refused; i++)
+        {
+            var address = i % 2 == 0 ? "203.0.113.1" : "203.0.113.2";
+            var response = await gateway.Browser.SendAsync(HttpMethod.Get, "/api/me/copies", csrf: true, headers: From(address));
+            refused = response.StatusCode == HttpStatusCode.TooManyRequests;
+            passed += response.StatusCode == HttpStatusCode.OK ? 1 : 0;
+        }
+
+        // With a bucket per address the user would get 20 passes before the first refusal; with one bucket, at most the limit.
+        Assert.True(refused);
+        Assert.InRange(passed, 1, 10);
+        Assert.Equal(passed, gateway.Stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Anonymous_requests_are_limited_by_the_forwarded_address()
+    {
+        await using var gateway = await StartAsync(general: 2);
+
+        Assert.Equal(HttpStatusCode.OK, (await AnonymousGetAsync(gateway, "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await AnonymousGetAsync(gateway, "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await AnonymousGetAsync(gateway, "203.0.113.1")).StatusCode);
+
+        // Another address has a bucket of its own.
+        Assert.Equal(HttpStatusCode.OK, (await AnonymousGetAsync(gateway, "203.0.113.2")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await AnonymousGetAsync(gateway, "203.0.113.2")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await AnonymousGetAsync(gateway, "203.0.113.2")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Anonymous_flood_does_not_limit_a_signed_in_user_at_the_same_address()
+    {
+        // Review Focus 3: a bot that empties the address's bucket must not lock out a customer behind the same address.
+        await using var gateway = await StartAsync(general: 10);
+        await gateway.Browser.SignInAsync(Users.OrbitalKitchen);
+
+        var flood = HttpStatusCode.OK;
+        for (var i = 0; i < 15 && flood != HttpStatusCode.TooManyRequests; i++)
+        {
+            flood = (await AnonymousGetAsync(gateway, "203.0.113.1")).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, flood);
+        var user = await gateway.Browser.SendAsync(HttpMethod.Get, "/api/me/copies", csrf: true, headers: From("203.0.113.1"));
+        Assert.Equal(HttpStatusCode.OK, user.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bearer_request_is_limited_by_its_sub()
+    {
+        // The load test's path: a bearer token and no cookie, from one address.
+        await using var gateway = await StartAsync(general: 2);
+
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies", "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies", "203.0.113.2")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies", "203.0.113.3")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Checkout_routes_have_their_own_limit()
+    {
+        await using var gateway = await StartAsync(checkout: 2);
+
+        Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.OrbitalKitchenId, $"/api/orders/{OrderId}/pay")).StatusCode);
+        var refused = await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders");
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("urn:newstore:problem:too-many-requests", await ProblemTypeAsync(refused));
+        // The sliding window's lease has no RetryAfter metadata (the token bucket's does), so the refusal has no Retry-After header.
+        Assert.Null(refused.Headers.RetryAfter);
+
+        // The window is for the buying routes only: a read of the user's own copies still passes.
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/copies")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Checkout_limit_is_per_user()
+    {
+        await using var gateway = await StartAsync(checkout: 1);
+
+        Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.TrailNotesId, "/api/orders")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_is_never_limited()
+    {
+        await using var gateway = await StartAsync(general: 1);
+
+        for (var i = 0; i < 10; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await gateway.Browser.GetAsync("/health/ready")).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Disabled_limiter_lets_everything_through()
+    {
+        await using var gateway = await StartAsync(general: 1, checkout: 1, enabled: false);
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await BuyAsync(gateway, Users.OrbitalKitchenId, "/api/orders")).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Limiter_runs_before_the_csrf_check()
+    {
+        await using var gateway = await StartAsync(general: 10);
+        await gateway.Browser.SignInAsync(Users.OrbitalKitchen);
+
+        // A cookie request without X-CSRF is 403 while the user has tokens, and 429 when it has none: the limiter answers first.
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 15 && !statuses.Contains(HttpStatusCode.TooManyRequests); i++)
+        {
+            statuses.Add((await gateway.Browser.SendAsync(HttpMethod.Post, "/api/orders", csrf: false)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, statuses[0]);
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
+        Assert.Empty(gateway.Stub.Requests);
+    }
+
+    [Theory]
+    [InlineData("General:TokenLimit", "0", "Gateway:RateLimiting:General:TokenLimit must be at least 1.")]
+    [InlineData("General:TokensPerPeriod", "0", "Gateway:RateLimiting:General:TokensPerPeriod must be at least 1.")]
+    [InlineData("General:ReplenishmentPeriod", "00:00:00", "Gateway:RateLimiting:General:ReplenishmentPeriod must be positive.")]
+    [InlineData("Checkout:PermitLimit", "0", "Gateway:RateLimiting:Checkout:PermitLimit must be at least 1.")]
+    [InlineData("Checkout:Window", "00:00:00", "Gateway:RateLimiting:Checkout:Window must be positive.")]
+    [InlineData("Checkout:SegmentsPerWindow", "0", "Gateway:RateLimiting:Checkout:SegmentsPerWindow must be at least 1.")]
+    public async Task Bad_limits_fail_startup(string setting, string value, string message)
+    {
+        // No harness: the start fails before anything connects to Redis, so a closed port will do.
+        await using var app = new GatewayApp(keycloak, redisConnectionString: "127.0.0.1:1");
+        app.Settings[$"Gateway:RateLimiting:{setting}"] = value;
+
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => Task.Run(() => _ = app.Services, Ct));
+
+        Assert.Contains(message, error.Failures);
+    }
+
+    /// <summary>
+    /// A gateway on the plain origin behind a trusted proxy at <see cref="Proxy"/>, answering every route the tests use. The limits
+    /// not named keep the defaults, except that the period and the window are an hour.
+    /// </summary>
+    private Task<GatewayHarness> StartAsync(int general = 1000, int checkout = 1000, bool enabled = true) =>
+        GatewayHarness.StartAsync(keycloak, app =>
+        {
+            app.Origin = GatewayKeycloak.PlainGatewayOrigin;
+            app.Settings["Gateway:SecureCookies"] = "false"; // the plain origin, so the session cookie is the plain one
+            app.Settings["Gateway:TrustedProxies:0"] = Proxy;
+            app.Settings["Gateway:RateLimiting:Enabled"] = $"{enabled}";
+            app.Settings["Gateway:RateLimiting:General:TokenLimit"] = $"{general}";
+            app.Settings["Gateway:RateLimiting:General:ReplenishmentPeriod"] = OneHour;
+            app.Settings["Gateway:RateLimiting:Checkout:PermitLimit"] = $"{checkout}";
+            app.Settings["Gateway:RateLimiting:Checkout:Window"] = OneHour;
+            app.TestServices.Add(RemoteAddressFilter.AddTo);
+            app.Stub
+                .On(HttpMethod.Get, "/videos", _ => new HttpResponseMessage(HttpStatusCode.OK))
+                .On(HttpMethod.Get, "/me/copies", _ => new HttpResponseMessage(HttpStatusCode.OK))
+                .On(HttpMethod.Post, "/orders", _ => new HttpResponseMessage(HttpStatusCode.OK))
+                .On(HttpMethod.Post, "/orders/{id}/pay", _ => new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+    /// <summary>The headers of a request that reaches the gateway through the trusted proxy, which saw <paramref name="client"/>.</summary>
+    private static Dictionary<string, string> From(string client) => new()
+    {
+        [RemoteAddressFilter.HeaderName] = Proxy,
+        ["X-Forwarded-For"] = client,
+    };
+
+    /// <summary>A call with no cookie, as a bot sends it: it goes to the test server's client directly, because the browser adds its cookies.</summary>
+    private static Task<HttpResponseMessage> AnonymousGetAsync(GatewayHarness gateway, string client)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/videos");
+        foreach (var (name, value) in From(client))
+        {
+            request.Headers.Add(name, value);
+        }
+
+        return gateway.Browser.Gateway.SendAsync(request, Ct);
+    }
+
+    private static Task<HttpResponseMessage> BearerGetAsync(GatewayHarness gateway, Guid user, string path, string? client = null) =>
+        BearerSendAsync(gateway, HttpMethod.Get, user, path, client);
+
+    private static Task<HttpResponseMessage> BuyAsync(GatewayHarness gateway, Guid user, string path) =>
+        BearerSendAsync(gateway, HttpMethod.Post, user, path, client: null);
+
+    private static Task<HttpResponseMessage> BearerSendAsync(GatewayHarness gateway, HttpMethod method, Guid user, string path, string? client)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", TestTokens.User(user, "orders"));
+        foreach (var (name, value) in client is null ? [] : From(client))
+        {
+            request.Headers.Add(name, value);
+        }
+
+        return gateway.Browser.Gateway.SendAsync(request, Ct);
+    }
+
+    private static async Task<string?> ProblemTypeAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("type").GetString();
+}
