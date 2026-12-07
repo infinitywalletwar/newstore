@@ -141,6 +141,7 @@ internal sealed class KafkaConsumerService<TContext>(
     private void Process(
         IConsumer<string, string> consumer, ConsumeResult<string, string> result, MessagingOptions settings, CancellationToken stoppingToken)
     {
+        var started = timeProvider.GetTimestamp();
         var headers = result.Message.Headers;
         var typeName = headers.GetString(MessageHeaders.Type);
 
@@ -148,6 +149,7 @@ internal sealed class KafkaConsumerService<TContext>(
         {
             // Without an id the inbox cannot dedupe, and retrying will not add one.
             DeadLetter(result, settings, "The message has no valid message-id or type header.");
+            MessagingTelemetry.RecordProcess(result.Topic, MessagingTelemetry.Outcomes.DeadLettered, timeProvider.GetElapsedTime(started));
             Store(consumer, result);
             return;
         }
@@ -158,12 +160,14 @@ internal sealed class KafkaConsumerService<TContext>(
             if (registry.IsIgnored(result.Topic, typeName))
             {
                 MessagingLog.IgnoredType(logger, result.Topic, result.Partition.Value, result.Offset.Value, typeName);
+                MessagingTelemetry.RecordProcess(result.Topic, MessagingTelemetry.Outcomes.Ignored, timeProvider.GetElapsedTime(started));
                 Store(consumer, result);
                 return;
             }
 
             // A newer producer may send an event this version does not know: additive changes must not break us.
             MessagingLog.UnknownType(logger, result.Topic, result.Partition.Value, result.Offset.Value, typeName);
+            MessagingTelemetry.RecordProcess(result.Topic, MessagingTelemetry.Outcomes.Ignored, timeProvider.GetElapsedTime(started));
             Store(consumer, result);
             return;
         }
@@ -173,6 +177,9 @@ internal sealed class KafkaConsumerService<TContext>(
         using var activity = MessagingTelemetry.StartProcess(result.Topic, messageId, headers.GetString(MessageHeaders.TraceParent));
         for (var attempt = 1; ; attempt++)
         {
+            // Each attempt is measured on its own, with how that attempt ended: a message that is retried three times and then
+            // handled gives three "retried" measurements and one "handled".
+            started = timeProvider.GetTimestamp();
             try
             {
                 // CancellationToken.None: a stop lets the handler in flight finish.
@@ -183,10 +190,16 @@ internal sealed class KafkaConsumerService<TContext>(
                     MessagingLog.DuplicateSkipped(logger, messageId, result.Topic);
                 }
 
+                MessagingTelemetry.RecordProcess(
+                    result.Topic,
+                    handled ? MessagingTelemetry.Outcomes.Handled : MessagingTelemetry.Outcomes.Duplicate,
+                    timeProvider.GetElapsedTime(started));
+
                 break;
             }
             catch (Exception ex) when (TransientFailures.IsTransient(ex))
             {
+                MessagingTelemetry.RecordProcess(result.Topic, MessagingTelemetry.Outcomes.Retried, timeProvider.GetElapsedTime(started));
                 WaitToRetry(consumer, result, settings, ex, activity, stoppingToken);
                 return;
             }
@@ -198,8 +211,12 @@ internal sealed class KafkaConsumerService<TContext>(
                 if (attempt >= settings.MaxHandlerAttempts)
                 {
                     DeadLetter(result, settings, Truncate($"{ex.GetType().Name}: {ex.Message}"));
+                    MessagingTelemetry.RecordProcess(result.Topic, MessagingTelemetry.Outcomes.DeadLettered, timeProvider.GetElapsedTime(started));
                     break;
                 }
+
+                // Not the last attempt: the message will be tried again, so this attempt ended as "retried" too.
+                MessagingTelemetry.RecordProcess(result.Topic, MessagingTelemetry.Outcomes.Retried, timeProvider.GetElapsedTime(started));
 
                 Pause(RetryPause, stoppingToken);
                 stoppingToken.ThrowIfCancellationRequested();

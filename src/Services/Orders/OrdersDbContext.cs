@@ -5,9 +5,42 @@ using NewStore.Orders.Orders;
 
 namespace NewStore.Orders;
 
-public class OrdersDbContext(DbContextOptions<OrdersDbContext> options) : DbContext(options)
+public class OrdersDbContext(DbContextOptions<OrdersDbContext> options, OrdersMetrics? metrics = null) : DbContext(options)
 {
     public DbSet<Order> Orders => Set<Order>();
+
+    /// <summary>
+    /// Counts every order that a successful save created or moved to another status, whoever saved it: the endpoints and the saga's
+    /// handlers (the inbox transaction saves after a handler returns). The moves are read before the save, because the save resets
+    /// the change tracker, and counted only after it succeeded: a save that lost the <c>xmin</c> check and is tried again counts once.
+    /// A handler's save is followed by the inbox transaction's commit; if that commit fails, the count has been made and the message
+    /// is handled again, so a rare failure over-counts rather than missing a move.
+    /// Only the async overload is overridden, because the service never calls the sync one; the other async overload calls this one.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var moves = metrics is null ? [] : StatusChanges();
+        var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        foreach (var status in moves)
+        {
+            metrics!.RecordTransition(status);
+        }
+
+        return saved;
+    }
+
+    private List<OrderStatus> StatusChanges()
+    {
+        ChangeTracker.DetectChanges();
+        return
+        [
+            .. ChangeTracker.Entries<Order>()
+                .Where(e => e.State == EntityState.Added
+                    || (e.State == EntityState.Modified && e.Property(o => o.Status).IsModified
+                        && e.Property(o => o.Status).OriginalValue != e.Entity.Status))
+                .Select(e => e.Entity.Status),
+        ];
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
