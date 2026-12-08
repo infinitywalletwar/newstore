@@ -95,9 +95,9 @@ public class MediaFixture(PostgresServer postgres, KafkaServer kafka, S3Server s
         Settings["Media:Storage:PublicServiceUrl"] = s3.PublicUrl.ToString().TrimEnd('/');
         Settings["Media:Storage:AccessKey"] = S3Server.AccessKey;
         Settings["Media:Storage:SecretKey"] = S3Server.SecretKey;
-        Settings["Media:Storage:CorsOrigins:0"] = "http://localhost:8100";
-        Settings["Media:Storage:CorsOrigins:1"] = "http://localhost:4200";
-        Settings["Media:Storage:CorsOrigins:2"] = "http://localhost:5100";
+        // The front door and `npm start`, as in appsettings.Development.json and compose.yaml.
+        Settings["Media:Storage:CorsOrigins:0"] = "https://localhost:8443";
+        Settings["Media:Storage:CorsOrigins:1"] = "https://localhost:4200";
 
         // Media calls Catalog as client "media"; the stub answers, so the address and the secret are never used.
         Settings["Services:Catalog"] = "http://catalog.test";
