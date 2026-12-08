@@ -787,7 +787,7 @@ Branch `phase-4/dashboards`. Owns the Compose stack in wave C. Read: topic 05 ag
   4. Orders per minute by `status` (`orders_transitions_total`).
   5. Payment-to-copy delay, p50 and p95 (`orders_completion_delay_seconds_bucket`).
   6. Webhooks per minute by `result` (`payments_webhooks_total`).
-  7. Refused requests per minute by policy (`aspnetcore_rate_limiting_requests_total` where the result is not `acquired`).
+  7. Refused requests per minute by limiter and route policy (`aspnetcore_rate_limiting_requests_total` where the result is not `acquired`, by `aspnetcore_rate_limiting_result` and `aspnetcore_rate_limiting_policy`).
   8. Recent purchases: a table on the `tempo` data source with the TraceQL query `{ resource.service.name = "nginx" && span.http.target =~ "/api/orders/.+/pay" }`; a row opens the trace. Nginx's spans carry `http.target` (seen in the prototype); confirm it on the stack.
 - **`kafka.json`**, uid `newstore-kafka`, title "newstore: Kafka and messaging". Panels:
   1. Lag by group and topic (`max by (group, topic) (kafka_consumer_group_lag)`).
@@ -870,6 +870,6 @@ Write the helper, the spec, the project line and the CI steps. Type-check withou
    - opens `https://localhost:8443`, accepts the browser's warning about the stack's own certificate, signs in, buys the DVD edition of "Hot Sauce for Dulled Taste" and pays on FakePay;
    - opens `http://localhost:3000`, the dashboard "newstore: checkout", and clicks the purchase in "Recent purchases": one trace, from `nginx` through `gateway`, `orders`, `inventory`, `payments` and `fakepay`, then `payment callback`, `orders`, `inventory`, `media` and `delivery`;
    - opens a span of `orders` and follows it to its log lines;
-   - opens "newstore: Kafka and messaging", runs `docker compose stop media`, buys a digital copy, and sees the lag of `NewStore.Media` rise, then fall after `docker compose start media`;
-   - runs `docker compose stop gateway`, reloads a page of the app, and sees its "not available" message within a few seconds; `docker compose start gateway`.
+   - opens "newstore: Kafka and messaging" and buys a digital copy of "Sourdough in Zero Gravity"; when "Lag by group and topic" shows `NewStore.Media` on `inventory.copies` (at 0, within about 30 s), runs `docker compose stop media`, signs in as another sample user (one buyer holds one copy of an edition) and buys a digital copy of the same edition, and sees that lag rise to 1, then fall to 0 after `docker compose start media`. The same edition matters: lag exists only per partition the group has committed (ADR 0027), and `CopyAssigned` is keyed by the edition id, so a different edition can land on a partition Media has never committed and show nothing;
+   - runs `docker compose stop gateway` and reloads the home page: it shows "Could not load videos." (Nginx answers `/api/videos` with the 503 `unavailable` problem); a page that needs a signed-in user (My copies) sends the browser to `/auth/login`, which answers with Nginx's 503 `unavailable` problem as JSON. Then `docker compose start gateway`.
 3. **Owner:** sprint 6 ends with the five-question mock interview on Stage 4's topics, and the Review and Retro sections of `docs/sprints/sprint-06.md`.
