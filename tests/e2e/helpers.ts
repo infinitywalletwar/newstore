@@ -1,5 +1,18 @@
 import { expect, type Page } from '@playwright/test';
 
+// A 1x1 transparent PNG. The map's tiles come from OpenStreetMap, which a CI test must not depend on.
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+// Answers every map tile with the blank PNG. Call it before any navigation, so no tile request reaches the internet.
+export async function routeMapTiles(page: Page): Promise<void> {
+  await page.route('https://tile.openstreetmap.org/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: PNG_1X1 }),
+  );
+}
+
 // Signs a new buyer up on Keycloak's page and waits until the app shows them signed in. Every call is a new person: the realm
 // refuses a duplicate email, and the stack is not reset between retries.
 export async function registerBuyer(page: Page): Promise<void> {

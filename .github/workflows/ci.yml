@@ -305,8 +305,8 @@ jobs:
         working-directory: tests/e2e
         run: npx playwright test
       - name: The dashboards are in Grafana and every metric they name is in Prometheus
-        # The browser tests bought copies; a service exports its metrics every 60 s, so retry for up to 2 minutes and show the last
-        # answer, which names the panel.
+        # The browser tests bought copies; a service exports its metrics every 60 s, so retry 60 times, 2 s apart (about 2 minutes
+        # with the script's own run time), and show the last answer, which names the panel.
         run: |
           for attempt in $(seq 1 60); do
             if deploy/compose/grafana/check-dashboards.sh > "$RUNNER_TEMP/check.txt" 2>&1; then
@@ -316,7 +316,7 @@ jobs:
             sleep 2
           done
           cat "$RUNNER_TEMP/check.txt"
-          echo "check-dashboards.sh still fails after 2 minutes" >&2
+          echo "check-dashboards.sh still fails after 60 attempts (about 2 minutes)" >&2
           exit 1
       - name: The gateway refuses a flood
         # 150 anonymous searches, 50 at a time, from one address: the token bucket (60 tokens, 20 back a second, ADR 0025) lets

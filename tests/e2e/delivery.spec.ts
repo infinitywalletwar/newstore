@@ -1,20 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { buyDvd, registerBuyer } from './helpers';
-
-// A 1x1 transparent PNG. The map's tiles come from OpenStreetMap, which a CI test must not depend on.
-const PNG_1X1 = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
-);
+import { buyDvd, registerBuyer, routeMapTiles } from './helpers';
 
 // CI starts the stack with compose.e2e.yaml: the courier prepares for 5 s and drives for 25 s, so the whole trip takes 30 s.
 test('a new buyer buys a DVD with a pin and watches the courier deliver it', async ({ page }) => {
   test.setTimeout(180_000);
 
   // Before any navigation, so no tile request reaches the internet.
-  await page.route('https://tile.openstreetmap.org/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'image/png', body: PNG_1X1 }),
-  );
+  await routeMapTiles(page);
 
   // A new buyer buys the DVD edition with an address and a pin, and pays on FakePay (helpers.ts).
   await registerBuyer(page);
