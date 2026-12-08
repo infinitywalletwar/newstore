@@ -836,19 +836,19 @@ Branch `phase-4/done-4`. Owns the Compose stack. Read: topics 01, 02, 04 and 05 
 - **`trace.spec.ts`**, "one purchase is one trace through every service, in Grafana", with `test.setTimeout(180_000)` and the tile route of `delivery.spec.ts`:
   1. `registerBuyer`, `buyDvd`. `payTraceId` matches `/^[0-9a-f]{32}$/`.
   2. `expect.poll` for up to 90 s on `GET http://localhost:3000/api/datasources/proxy/uid/tempo/api/traces/${payTraceId}` (the `request` fixture): the set of `service.name` values over the trace's resource spans contains `nginx`, `gateway`, `orders`, `inventory`, `payments`, `fakepay`, `media` and `delivery`.
-  3. The trace has a span named `payment callback`, and a span of `delivery` named `process orders.orders`.
+  3. The trace has a span named `payment callback`, and a span of `delivery` named `process orders.orders`. Checked inside step 2's poll: one service's spans can reach Tempo in more than one batch, so all eight services can be there before these two spans are.
   4. `expect.poll` for up to 60 s on `GET http://localhost:3000/api/datasources/proxy/uid/loki/loki/api/v1/query_range` with the query `{service_name="orders"} | trace_id="<payTraceId>"`: at least one line.
 - **CI `e2e`:** readiness of Grafana before the tests; after them, `deploy/compose/grafana/check-dashboards.sh`, and "The gateway refuses a flood": 150 parallel anonymous requests of `https://localhost:8443/api/videos` (`curl --parallel --parallel-max 50`, with the certificate) give at least one 429 whose body has `too-many-requests` and whose headers have `Retry-After`, and at least 60 answers of 200.
 
-- [ ] **Step 1: The browser test**
+- [x] **Step 1: The browser test**
 
 Write the helper, the spec, the project line and the CI steps. Type-check without a browser: `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit`. Run it in CI only. Expected: green. If the trace lacks a service, open the trace's JSON from the job's artifact (the spec attaches the last response), find the last span that is in it, and stop and report if the cause is outside this task. Commit: `test(e2e): one purchase is one trace through every service`.
 
-- [ ] **Step 2: The owner's path on the Mac, checked without a browser**
+- [x] **Step 2: The owner's path on the Mac, checked without a browser**
 
 `docker compose up -d --wait`. With a sample user's token on port 8100 a purchase cannot produce the full trace (it bypasses Nginx), so check the parts: `check-dashboards.sh` passes; `curl -s http://localhost:3000/api/dashboards/uid/newstore-checkout` and `…/newstore-kafka` answer 200; the flood step of CI, run by hand against `https://localhost:8443`, gives a 429. Write the owner's steps (below) into the pull request.
 
-- [ ] **Step 3: Docs, pull request**
+- [x] **Step 3: Docs, pull request**
 
 1. **README:** the status line says Phase 4 is done, waiting for the owner's checks; the layout's e2e line adds "and one purchase is one trace in Grafana".
 2. **AGENTS.md, Commands:** "`trace.spec.ts` buys a DVD and reads its trace and logs through Grafana (http://localhost:3000)."
