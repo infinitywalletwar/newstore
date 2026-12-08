@@ -155,6 +155,32 @@ jobs:
             curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
               "http://localhost:3000/api/datasources/uid/$id/health" | jq -e '.status == "OK"'
           done
+      - name: The dashboards are in Grafana and every metric they name is in Prometheus
+        # Each service exports metrics every 60 s, so a name the load test made can arrive a minute after it. The check fails until
+        # every name is there; retry it for up to 2 minutes and show its last answer, which names the panel.
+        run: |
+          for attempt in $(seq 1 60); do
+            if deploy/compose/grafana/check-dashboards.sh > check.txt 2>&1; then
+              cat check.txt
+              exit 0
+            fi
+            sleep 2
+          done
+          cat check.txt
+          echo "check-dashboards.sh still fails after 2 minutes" >&2
+          exit 1
+      - name: Prometheus has consumer lag for NewStore.Orders, through Grafana
+        # The collector reads lag from Kafka every 15 s, for a group that has committed an offset: Orders has, after the winners paid.
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
+                 --data-urlencode 'query=kafka_consumer_group_lag{group="NewStore.Orders"}' | jq -e '.data.result | length > 0' > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Prometheus has no kafka_consumer_group_lag for NewStore.Orders after 60 s" >&2
+          exit 1
       - name: Catalog finds the seeded video
         run: curl --fail --silent --show-error 'http://localhost:8101/videos?q=sourdough' | grep -q '"total":1'
       # The browser's path from here on: Nginx, then the gateway (ADR 0024).

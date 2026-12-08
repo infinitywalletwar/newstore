@@ -308,7 +308,7 @@ processors:
     metric_statements:
       - context: metric
         statements:
-          - set(unit, "{message}") where IsMatch(name, "^kafka\\.(consumer_group|partition)\\..*(lag|offset)")
+          - set(metric.unit, "{message}") where IsMatch(metric.name, "^kafka\\.(consumer_group|partition)\\..*(lag|offset)")
 exporters:
   otlp_grpc/tempo: { endpoint: tempo:4317, tls: { insecure: true } }
   otlp_http/loki: { endpoint: http://loki:3100/otlp }
@@ -799,19 +799,19 @@ Branch `phase-4/dashboards`. Owns the Compose stack in wave C. Read: topic 05 ag
 - **`check-dashboards.sh [grafana-url] [prometheus-url]`** (defaults `http://localhost:3000`, `http://localhost:9090`; needs `jq` and `curl`): fails unless Grafana's `/api/search` lists both uids; then takes every `expr` of both files, extracts the metric names (identifiers that end in `_total`, `_bucket`, `_count`, `_sum`, or start with `kafka_`), and fails, naming the panel, for a name that is neither in Prometheus's `/api/v1/label/__name__/values` nor in `metrics-may-be-absent.txt`.
 - **`metrics-may-be-absent.txt`:** one name per line, with a reason after `#`. It starts with `messaging_handler_transient_retries_total  # only after a dependency was down`.
 
-- [ ] **Step 1: The collector reads lag**
+- [x] **Step 1: The collector reads lag**
 
 Add the marked lines. `docker run … validate` as in Task 2 passes. `docker compose up -d --wait`, then `docker compose restart otel-collector`. Expected within 30 s: `curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=max by (group, topic) (kafka_consumer_group_lag)'` returns a series for each of the six groups of Global Constraints, and no `kafka_consumer_group_lag_ratio` exists. Commit: `feat(stack): the collector reads consumer lag from Kafka`.
 
-- [ ] **Step 2: Make lag visible**
+- [x] **Step 2: Make lag visible**
 
-A purchase needs a browser, which the Mac does not have, so this step uses the load test's purchases. Start the stack with the load overlay (`docker compose -f compose.yaml -f compose.load.yaml up -d --wait`), run `docker compose -f compose.yaml -f compose.load.yaml stop media`, then the k6 run of AGENTS.md: its winners pay, so Inventory publishes "copy assigned" to `inventory.copies`. Read `kafka_consumer_group_lag{group="NewStore.Media"}`: it is above zero. Start `media` again: within 30 s it is back to zero. Put both numbers in the walkthrough, then return to the base stack (`docker compose up -d --wait`).
+A purchase needs a browser, which the Mac does not have, so this step uses the load test's purchases. Start the stack with the load overlay (`docker compose -f compose.yaml -f compose.load.yaml up -d --wait`), run `docker compose -f compose.yaml -f compose.load.yaml stop media`, then the k6 run of AGENTS.md with `--no-deps` (`run --rm --no-deps k6`: without it Compose starts `media` again, because the gateway depends on it): its winners pay, so Inventory publishes "copy assigned" to `inventory.copies`. Read `kafka_consumer_group_lag{group="NewStore.Media"}`: it is above zero. Start `media` again: within 30 s it is back to zero. Put both numbers in the walkthrough, then return to the base stack (`docker compose up -d --wait`).
 
-- [ ] **Step 3: The dashboards and their check, test first**
+- [x] **Step 3: The dashboards and their check, test first**
 
 Write `check-dashboards.sh` and run it: it fails ("no dashboard newstore-checkout"). List the real names: `curl -s http://localhost:9090/api/v1/label/__name__/values | jq -r '.data[]'`, and the label names of the request histogram. Write the two dashboards with those names; where one differs from Global Constraints' list, use the real one and say so in the pull request. `docker compose restart grafana`. Run the script after a purchase: it passes. Break one metric name in a copy of a dashboard and run the script against it: it fails and names the panel. Commit: `feat(grafana): dashboards for the checkout and for Kafka, with a check`.
 
-- [ ] **Step 4: CI, docs, pull request**
+- [x] **Step 4: CI, docs, pull request**
 
 1. **CI `compose-smoke`:** after the load test and Task 2's three steps, wait 75 s for a metrics export, then run `deploy/compose/grafana/check-dashboards.sh`; and a step that `kafka_consumer_group_lag` has a series for `NewStore.Orders`.
 2. **AGENTS.md:** Local stack: "A dashboard is a JSON file in `deploy/compose/grafana/dashboards/`; edit it in Grafana, export it, and commit the file. `check-dashboards.sh` fails on a metric name Prometheus does not have." Architecture rules, under Events: "Consumer lag is read from the broker by the collector; a new consumer group needs no change."
