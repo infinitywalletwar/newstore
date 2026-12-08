@@ -50,7 +50,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Lag by partition: $group",
-      "description": "The chosen group's lag on each partition. One partition behind while the others are at zero points at one slow or stuck key, or at the one consumer that owns it.",
+      "description": "The chosen group's lag on each partition. One partition behind while the others are at zero points at one slow or stuck key, or at the one consumer that owns it. Empty, with no group to choose, until a group has committed an offset (see the panel on the left).",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },

@@ -30,10 +30,12 @@ done
 curl --fail --silent --show-error "$prometheus/api/v1/label/__name__/values" | jq -r '.data[]' > "$work/known.txt"
 sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$here/metrics-may-be-absent.txt" >> "$work/known.txt"
 
-# 3. Every expr of every panel (rows nest panels, so walk the whole document), as "file<TAB>panel<TAB>expr".
+# 3. Every expr of every panel (rows nest panels, so walk the whole document), as "file<TAB>panel<TAB>expr". A panel without a
+#    title is "(untitled)": an empty field would vanish when `read` splits on the tab, and the panel's names would go unchecked.
 for file in "${dashboards[@]}"; do
     jq -r --arg file "$(basename "$file")" \
-        '.. | objects | select(has("targets")) | .title as $panel | .targets[] | select(.expr? // "" | length > 0)
+        '.. | objects | select(has("targets")) | (.title // "" | if . == "" then "(untitled)" else . end) as $panel
+         | .targets[] | select(.expr? // "" | length > 0)
          | [$file, $panel, (.expr | gsub("[\\n\\t]"; " "))] | @tsv' "$file"
 done > "$work/exprs.tsv"
 

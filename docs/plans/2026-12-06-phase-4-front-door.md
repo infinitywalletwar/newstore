@@ -801,7 +801,7 @@ Branch `phase-4/dashboards`. Owns the Compose stack in wave C. Read: topic 05 ag
 
 - [x] **Step 1: The collector reads lag**
 
-Add the marked lines. `docker run … validate` as in Task 2 passes. `docker compose up -d --wait`, then `docker compose restart otel-collector`. Expected within 30 s: `curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=max by (group, topic) (kafka_consumer_group_lag)'` returns a series for each of the six groups of Global Constraints, and no `kafka_consumer_group_lag_ratio` exists. Commit: `feat(stack): the collector reads consumer lag from Kafka`.
+Add the marked lines. `docker run … validate` as in Task 2 passes. `docker compose up -d --wait`, then `docker compose restart otel-collector`. Expected within 30 s: `curl -s http://localhost:9090/api/v1/query --data-urlencode 'query=max by (group, topic) (kafka_consumer_group_lag)'` returns a series for each of the six groups of Global Constraints that has committed an offset (the receiver reports lag only after a group's first commit, so a fresh stack has none and the load test gives Catalog, Media and Orders; Ruling P23), and no `kafka_consumer_group_lag_ratio` exists. Commit: `feat(stack): the collector reads consumer lag from Kafka`.
 
 - [x] **Step 2: Make lag visible**
 
@@ -813,7 +813,7 @@ Write `check-dashboards.sh` and run it: it fails ("no dashboard newstore-checkou
 
 - [x] **Step 4: CI, docs, pull request**
 
-1. **CI `compose-smoke`:** after the load test and Task 2's three steps, wait 75 s for a metrics export, then run `deploy/compose/grafana/check-dashboards.sh`; and a step that `kafka_consumer_group_lag` has a series for `NewStore.Orders`.
+1. **CI `compose-smoke`:** after the load test and Task 2's three steps, wait 75 s for a metrics export (as built: rerun the check every 2 s for up to 2 minutes, Ruling P7), then run `deploy/compose/grafana/check-dashboards.sh`; and a step that `kafka_consumer_group_lag` has a series for `NewStore.Orders`.
 2. **AGENTS.md:** Local stack: "A dashboard is a JSON file in `deploy/compose/grafana/dashboards/`; edit it in Grafana, export it, and commit the file. `check-dashboards.sh` fails on a metric name Prometheus does not have." Architecture rules, under Events: "Consumer lag is read from the broker by the collector; a new consumer group needs no change."
 3. **ADR 0027** gains "Consumer lag": the receiver, the unit transform and why, and the two rejected sources (`danielqsj/kafka-exporter`; each consumer's own client statistics).
 4. **Walkthrough diagram:** a flowchart of where each number on the Kafka dashboard comes from (the broker's offsets through the collector; the relay; the consumer). Interview questions:
