@@ -221,16 +221,21 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
         Assert.Empty(gateway.Stub.Requests);
     }
 
-    [Fact]
-    public async Task Unknown_non_api_path_serves_the_app()
+    [Theory]
+    [InlineData("/videos/123")]
+    [InlineData("/main.js")]
+    public async Task Unknown_non_api_path_is_a_404_problem(string path)
     {
         await using var gateway = await GatewayHarness.StartAsync(keycloak);
 
-        var response = await gateway.Browser.GetAsync("/videos/123");
+        // Nginx serves the app's routes and files (ADR 0024); one that reaches the gateway anyway has nothing to show. The status-code
+        // page would also answer a problem, but with the default type: the fallback gives it the project's.
+        var response = await gateway.Browser.GetAsync(path);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("text/html", response.Content.Headers.ContentType!.MediaType);
-        Assert.Contains("<title>newstore</title>", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType!.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal("urn:newstore:problem:not-found", problem.GetProperty("type").GetString());
     }
 
     [Fact]

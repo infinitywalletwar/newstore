@@ -29,7 +29,7 @@ updates:
       - dependency-name: "dotnet-ef"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
-    directories: ["/src/Services/*"]
+    directories: ["/src/Services/*", "/web"]
     schedule:
       interval: "weekly"
     # Same rule for the .NET images: the move to .NET 11 is #92.

@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -58,6 +60,7 @@ internal sealed class GatewayApp : NewStoreAppFactory<Program>
         {
             services.RemoveAll<IForwarderHttpClientFactory>();
             services.AddSingleton<IForwarderHttpClientFactory>(new StubForwarderHttpClientFactory(Stub));
+            services.AddSingleton<IStartupFilter, AppPageFilter>();
             foreach (var configure in TestServices)
             {
                 configure(services);
@@ -71,6 +74,23 @@ internal sealed class GatewayApp : NewStoreAppFactory<Program>
         HandleCookies = false,
         BaseAddress = new Uri(Origin),
     });
+
+    /// <summary>
+    /// Stands in for Nginx, which serves the app in the stack (ADR 0024): the sign-in and the logout end at the app's page, <c>/</c>,
+    /// and the gateway no longer has one. Only <c>GET /</c> answers here; every other path still reaches the gateway, so a path
+    /// nothing serves stays its 404 problem.
+    /// </summary>
+    private sealed class AppPageFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+                HttpMethods.IsGet(context.Request.Method) && context.Request.Path == "/"
+                    ? Results.Content("<app-root></app-root>", "text/html").ExecuteAsync(context)
+                    : nextMiddleware(context));
+            next(app);
+        };
+    }
 
     private sealed class StubForwarderHttpClientFactory(StubHttpHandler stub) : IForwarderHttpClientFactory
     {

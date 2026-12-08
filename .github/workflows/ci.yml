@@ -69,6 +69,29 @@ jobs:
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8107/health/ready
       - name: Gateway is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8100/health/ready
+      - name: Copy the front door's certificate
+        # Nginx makes its own self-signed certificate on the first start (ADR 0024); curl trusts exactly that one.
+        run: docker compose -f compose.yaml -f compose.load.yaml cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt
+      - name: The front door is healthy
+        run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors --cacert localhost.crt https://localhost:8443/healthz
+      - name: The front door serves the app and an app route
+        # An app route is not a file: Nginx falls back to index.html, and the Angular router takes it from there.
+        run: |
+          for path in / /orders/x; do
+            curl --fail --silent --show-error --cacert localhost.crt "https://localhost:8443$path" | grep -q '<app-root'
+          done
+      - name: The front door's search has X-Trace-Id
+        # Nginx starts the trace and returns its id: 32 lower-case hex characters.
+        run: |
+          curl --fail --silent --show-error --cacert localhost.crt -D - -o /dev/null 'https://localhost:8443/api/videos?q=sourdough' \
+            | tr -d '\r' | grep -Eq '^[Xx]-[Tt]race-[Ii]d: [0-9a-f]{32}$'
+      - name: The front door answers 413 as a problem
+        # 2 MB against client_max_body_size 1m: Nginx refuses it before the gateway sees a byte.
+        run: |
+          status="$(head -c 2000000 /dev/zero | curl -s -o body.json -w '%{http_code}' --cacert localhost.crt -X POST --data-binary @- https://localhost:8443/api/orders)"
+          echo "status: $status"
+          test "$status" = 413
+          jq -e '.type == "urn:newstore:problem:too-large"' body.json
       - name: Floci is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:4566/_floci/health
       - name: Keycloak issues a service token
@@ -134,18 +157,19 @@ jobs:
           done
       - name: Catalog finds the seeded video
         run: curl --fail --silent --show-error 'http://localhost:8101/videos?q=sourdough' | grep -q '"total":1'
+      # The browser's path from here on: Nginx, then the gateway (ADR 0024).
       - name: Gateway forwards a search to Catalog
-        run: curl --fail --silent --show-error 'http://localhost:8100/api/videos?q=sourdough' | grep -q '"total":1'
+        run: curl --fail --silent --show-error --cacert localhost.crt 'https://localhost:8443/api/videos?q=sourdough' | grep -q '"total":1'
       - name: Gateway answers 401 to an anonymous upload
         # The gateway checks the session before it proxies, so this needs no Media service behind it.
-        run: test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8100/api/uploads)" = 401
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' --cacert localhost.crt -X POST https://localhost:8443/api/uploads)" = 401
       - name: Gateway forwards the warehouse to Delivery
-        run: curl --fail --silent --show-error http://localhost:8100/api/delivery/warehouse | jq -e '.name | length > 0'
+        run: curl --fail --silent --show-error --cacert localhost.crt https://localhost:8443/api/delivery/warehouse | jq -e '.name | length > 0'
       - name: Gateway answers 401 to an anonymous upgrade to the tracking hub
-        # A real WebSocket upgrade through Kestrel and YARP: the gateway asks for a session before it forwards anything.
+        # A real WebSocket upgrade through Nginx, Kestrel and YARP: the gateway asks for a session before it forwards anything.
         run: |
-          status="$(curl -s -o /dev/null -w '%{http_code}' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://localhost:8100/api/hubs/tracking)"
+          status="$(curl -s -o /dev/null -w '%{http_code}' --cacert localhost.crt --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://localhost:8443/api/hubs/tracking)"
           echo "status: $status"
           test "$status" = 401
       - name: Catalog lists the seeded edition of a sample video
@@ -208,6 +232,11 @@ jobs:
         run: docker compose -f compose.yaml -f compose.e2e.yaml up --build --detach --wait --wait-timeout 240
       - name: Gateway is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8100/health/ready
+      - name: The front door is healthy
+        # The browser tests start at https://localhost:8443 (ADR 0024).
+        run: |
+          docker compose -f compose.yaml -f compose.e2e.yaml cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors --cacert localhost.crt https://localhost:8443/healthz
       - name: Orders is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8103/health/ready
       - name: FakePay is ready

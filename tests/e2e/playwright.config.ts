@@ -9,7 +9,10 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:8100',
+    // Nginx, the front door (ADR 0024). Its certificate is self-signed, made in the container, so the browser is told to accept it:
+    // ignoreHTTPSErrors is "Whether to ignore HTTPS errors when sending network requests" (https://playwright.dev/docs/api/class-testoptions).
+    baseURL: 'https://localhost:8443',
+    ignoreHTTPSErrors: true,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },

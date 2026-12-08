@@ -53,7 +53,7 @@ public sealed class GatewayKeycloak : IAsyncLifetime
         response.EnsureSuccessStatusCode();
     }
 
-    // The realm file lists the gateway's real addresses (localhost:8100 and so on). The test gateway has none of them.
+    // The realm file lists the gateway's real addresses (localhost:8443 and so on). The test gateway has none of them.
     private async Task AllowTheTestGatewayAsync()
     {
         using var http = await AdminClientAsync();

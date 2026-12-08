@@ -72,7 +72,7 @@ Found while writing this plan, and checked:
   | `grafana` | `grafana/grafana:13.2.7` | 512m | 3000 | `grafana-data` at `/var/lib/grafana` |
 
   Every port is published on 127.0.0.1 only. The long-lived services' limits come to **11,840 MiB (11.56 GiB)**: 10,240 MiB today (the 17 services of `compose.yaml`; one-shot jobs are not counted) plus 1,600 MiB. A task that measures more raises a limit only with the main session, and never past 12 GB in all.
-- **The Compose network:** the `default` network gets the subnet `172.31.250.0/24`, and `nginx` the address `172.31.250.10`. Nothing else gets a fixed address.
+- **The Compose network:** the `default` network gets the subnet `172.31.250.0/24` with `ip_range: 172.31.250.128/25`, and `nginx` the address `172.31.250.10`. Nothing else gets a fixed address: Docker gives the others addresses from the upper half, so none can take `.10` first (Task 4 found Grafana on `.10` without it, and Nginx failed with "Address already in use"). Browsers then reach Nginx from the bridge's address, `172.31.250.128`.
 - **ADR numbers,** assigned here: 0024 Task 4 (Nginx is the front door), 0025 Task 5 (rate limits), 0026 Task 3 (a purchase's trace crosses the callback), 0027 Task 2 (the telemetry stores).
 - **Problems** keep the rule: `type` is `urn:newstore:problem:<slug>`. New slugs: `too-many-requests` (the gateway, 429, title "Too many requests. Try again in a moment."), `too-large` (Nginx, 413, "The request is too large.") and `unavailable` (Nginx, 503 for a gateway it cannot reach, "The service is not available. Try again in a moment.").
 - **Settings:**
@@ -145,7 +145,7 @@ app.UseAuthorization();
 
 `MapDefaultEndpoints` stays first (AGENTS.md); the forwarded-headers middleware "can run after diagnostics and error handling".
 
-**Nginx (Task 4).** These files were run as written in a prototype, apart from the paths.
+**Nginx (Task 4).** These files were run as written in a prototype, apart from the paths. Task 4's review amended `nginx.conf` (rulings P19, P20, P22): `valid=5s` to match `Retry-After: 5`, `^~` on `/api/` and `/auth/` so the `.js|.css` regex can't take them, and the security headers (plus `X-Trace-Id` on the 413) on Nginx's own answers.
 
 `web/nginx/nginx.conf`:
 
@@ -173,8 +173,8 @@ http {
     }
 
     # Docker's DNS. resolve follows the gateway's address when its container is recreated; max_fails=0 because a group of one
-    # has nowhere else to send a request.
-    resolver 127.0.0.11 valid=10s ipv6=off;
+    # has nowhere else to send a request. valid=5s matches Retry-After: 5, so a client that waits once finds a restarted gateway.
+    resolver 127.0.0.11 valid=5s ipv6=off;
     upstream gateway {
         zone gateway 64k;
         server gateway:8080 resolve max_fails=0;
@@ -196,6 +196,7 @@ http {
         error_page 502 504 = @unavailable;
 
         location = /healthz {
+            include snippets/security-headers.conf;
             access_log off;
             default_type text/plain;
             return 200 "ok\n";
@@ -213,17 +214,23 @@ http {
             add_header Cache-Control "public, max-age=31536000, immutable" always;
             try_files $uri =404;
         }
-        location /api/ { include snippets/gateway.conf; }
-        location /auth/ { include snippets/gateway.conf; }
+        # ^~: a matching prefix stops the search, so the .js|.css regex above never takes /api/anything.js from the gateway.
+        location ^~ /api/ { include snippets/gateway.conf; }
+        location ^~ /auth/ { include snippets/gateway.conf; }
         location = /signin-oidc { include snippets/gateway.conf; }
         location = /signout-callback-oidc { include snippets/gateway.conf; }
 
+        # Each location that answers includes the security headers itself: add_header is inherited from the level above only when a
+        # location has none of its own (headers module), and these add X-Trace-Id or Retry-After.
         location @too_large {
             default_type application/problem+json;
+            include snippets/security-headers.conf;
+            add_header X-Trace-Id $otel_trace_id always;
             return 413 '{"type":"urn:newstore:problem:too-large","title":"The request is too large.","status":413}';
         }
         location @unavailable {
             default_type application/problem+json;
+            include snippets/security-headers.conf;
             add_header Retry-After 5 always;
             add_header X-Trace-Id $otel_trace_id always;
             return 503 '{"type":"urn:newstore:problem:unavailable","title":"The service is not available. Try again in a moment.","status":503}';
@@ -600,7 +607,7 @@ Branch `phase-4/nginx-front-door`. Owns the Compose stack in wave B. Read: topic
 - **Consumes:** Task 1's two settings.
 - **`web/Dockerfile`** (build context `./web`): a `node:26.12.1-alpine` stage that runs `npm ci` and `npm run build` as the gateway's Dockerfile does today, then `nginx:1.30.8-alpine-otel` with `apk add --no-cache openssl`, the script copied to `/docker-entrypoint.d/05-certificate.sh` and made executable, `/etc/nginx/conf.d/default.conf` removed, `nginx.conf` and `snippets/` copied to `/etc/nginx/`, and `dist/web/browser` copied to `/usr/share/nginx/html`. `web/.dockerignore`: `node_modules`, `dist`, `.angular`.
 - **`compose.yaml`:**
-  - the top-level `networks.default.ipam.config` gets `subnet: 172.31.250.0/24`;
+  - the top-level `networks.default.ipam.config` gets `subnet: 172.31.250.0/24` and `ip_range: 172.31.250.128/25` (ruling P18);
   - `nginx`: `build: { context: ./web }`, `image: newstore/web:local`, `pull_policy: build`, `ports: ["127.0.0.1:8443:8443"]`, `volumes: [nginx-certs:/etc/nginx/certs]`, `networks: { default: { ipv4_address: 172.31.250.10 } }`, `depends_on` `gateway` healthy and `otel-collector` started, the health check `["CMD", "curl", "--fail", "--silent", "--insecure", "https://127.0.0.1:8443/healthz"]` every 5 s, limit 64m;
   - `gateway`: the `Gateway__SecureCookies` line goes; `Gateway__TrustedProxies__0: 172.31.250.10`; `Gateway__PublicOrigins__0: https://localhost:8443`, `__1: https://localhost:4200`;
   - `orders`: `Orders__WebBaseUrl: https://localhost:8443`;
@@ -611,19 +618,19 @@ Branch `phase-4/nginx-front-door`. Owns the Compose stack in wave B. Read: topic
 - **Playwright:** `baseURL: 'https://localhost:8443'` and `ignoreHTTPSErrors: true` ("Whether to ignore HTTPS errors when sending network requests", [TestOptions](https://playwright.dev/docs/api/class-testoptions)).
 - **CI gets the certificate** with `docker compose cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt` and passes `--cacert localhost.crt` to every `curl` of the front door.
 
-- [ ] **Step 1: The gateway stops serving the app**
+- [x] **Step 1: The gateway stops serving the app**
 
 In `ProxyTests`, `Unknown_non_api_path_serves_the_app` becomes `Unknown_non_api_path_is_a_404_problem` (`GET /videos/123` answers 404 `application/problem+json`). Run it: it fails. Remove the two lines, the placeholder page and the Dockerfile stage. Expected: Gateway.Tests pass; `docker compose build gateway` succeeds. Commit: `refactor(gateway): the gateway no longer serves the app`.
 
-- [ ] **Step 2: The image**
+- [x] **Step 2: The image**
 
 Write the six files. `docker compose build nginx`. Check the configuration without the stack: `docker run --rm --add-host gateway:127.0.0.1 --add-host otel-collector:127.0.0.1 --tmpfs /etc/nginx/certs newstore/web:local nginx -t`. Expected: "syntax is ok" and "test is successful", after the script's line "made a self-signed certificate for localhost". Commit: `feat(web): an Nginx image with the app, a certificate of its own and the OpenTelemetry module`.
 
-- [ ] **Step 3: Compose, the realm, the dev server, the browser tests' settings**
+- [x] **Step 3: Compose, the realm, the dev server, the browser tests' settings**
 
 Make the Compose, realm, `proxy.conf.json`, `package.json`, Playwright and `checkout.spec.ts` changes. In `checkout.spec.ts` the cookie is `__Host-newstore-session` with `sameSite: 'Strict'`, `httpOnly: true`, `secure: true`. `docker compose config --quiet` passes; `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes.
 
-- [ ] **Step 4: The stack**
+- [x] **Step 4: The stack**
 
 `docker compose down`, then `docker compose up -d --wait` (the `down` is for the realm; no `-v`: there is no new database role). Then, with `docker compose cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt` and `C='--cacert localhost.crt'`:
 - `curl -s $C https://localhost:8443/healthz` is `ok`.
@@ -639,13 +646,13 @@ Make the Compose, realm, `proxy.conf.json`, `package.json`, Playwright and `chec
 
 Delete `localhost.crt`. Commit: `feat(stack): Nginx is the front door, over HTTPS`.
 
-- [ ] **Step 5: CI**
+- [x] **Step 5: CI**
 
 - **`compose-smoke`:** "Gateway forwards a search", "answers 401 to an anonymous upload", "forwards the warehouse" and "answers 401 to an anonymous upgrade" go through `https://localhost:8443` with the certificate; "Gateway is ready" stays on 8100. New steps: the front door is healthy; it serves the app and an app route; the search has `X-Trace-Id`; the 413 problem.
 - **`e2e`:** a step that the front door is healthy, before the browser tests.
 - Push, and read CI: `e2e` proves the sign-in, FakePay's return and the video upload and playback from an HTTPS page. If the flow breaks at the return from Keycloak or FakePay, follow ADR 0015's fallback (`Lax`) and record it; if the video test fails on a blocked request to `http://localhost:4566`, stop and report: the design's mixed-content reading was wrong for Chrome.
 
-- [ ] **Step 6: ADR 0024, docs, pull request**
+- [x] **Step 6: ADR 0024, docs, pull request**
 
 1. **ADR 0024, Nginx is the front door.** Context: the README's Front door line and ADR 0015's "until Phase 4". Decision: the table of who does what (the design's decision 2), HTTPS with the self-made certificate, the trace's start, the three settings found by measurement (Found while writing this plan), no HSTS and why, no HTTP/2 and why, which services stay on HTTP and why. Alternatives: the gateway alone with Kestrel's TLS; mkcert; `dotnet dev-certs`; a committed key; Nginx routing to the services; `auth_request`. Each claim cites the page this plan cites. Consequences: one more container and an image to build; a browser warning the owner accepts once per certificate; `down -v` makes a new certificate; the gateway's port 8100 is for tools.
 2. **ADR 0015:** in the dated Phase 4 section, the result of the cross-site `Strict` check, with the CI run.

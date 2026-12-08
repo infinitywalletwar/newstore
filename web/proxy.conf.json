@@ -1,6 +1,6 @@
 {
-  "/api": { "target": "http://localhost:8100", "changeOrigin": false, "ws": true },
-  "/auth": { "target": "http://localhost:8100", "changeOrigin": false },
-  "/signin-oidc": { "target": "http://localhost:8100", "changeOrigin": false },
-  "/signout-callback-oidc": { "target": "http://localhost:8100", "changeOrigin": false }
+  "/api": { "target": "https://localhost:8443", "secure": false, "changeOrigin": false, "ws": true },
+  "/auth": { "target": "https://localhost:8443", "secure": false, "changeOrigin": false },
+  "/signin-oidc": { "target": "https://localhost:8443", "secure": false, "changeOrigin": false },
+  "/signout-callback-oidc": { "target": "https://localhost:8443", "secure": false, "changeOrigin": false }
 }

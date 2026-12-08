@@ -124,7 +124,8 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
 
 - Every container image runs on arm64, because the owner's Mac is Apple Silicon. Pin exact image tags in `compose.yaml`.
 - Every Compose service has a memory limit, and the whole stack stays under 12 GB. Phase 4 takes the limits from 10 GiB to 11.56 GiB, so a later service needs room made for it first.
-- After you change a file that Compose mounts into a container (the collector's, Nginx's or a store's configuration, a dashboard), restart that service: `docker compose up -d` does not recreate a container for a changed file.
+- The front door's certificate is made in the `nginx` container, in the volume `nginx-certs`: a self-signed one for `localhost` on the first start, and a new one when under 30 days are left (`web/nginx/05-certificate.sh`). A browser warns once per certificate. `docker compose down -v` removes the volume, so the next start makes a new certificate. To trust it with `curl`, copy it out: `docker compose cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt`, then `curl --cacert localhost.crt https://localhost:8443/...`.
+- After you change a file that Compose mounts into a container (the collector's or a store's configuration, a dashboard), restart that service: `docker compose up -d` does not recreate a container for a changed file. Nginx's configuration is not mounted: it is in the image `web/Dockerfile` builds, so run `docker compose build nginx`, then `docker compose up -d`, which recreates a container whose image changed.
 - Every .NET service in `compose.yaml` sets `init: true`, so Docker's init ([`docker-init`, backed by tini](https://docs.docker.com/reference/cli/docker/container/run/#init)) is PID 1 and `dotnet` is not. On the Mac's arm64, a .NET 10 process that is PID 1 doesn't exit after an unhandled exception: it spins at about 100% CPU, and `docker compose up --wait` hangs on a failed migrate job ([dotnet/runtime#118049](https://github.com/dotnet/runtime/issues/118049), fixed for .NET 12 in [dotnet/runtime#137998](https://github.com/dotnet/runtime/pull/137998); #136). With the init, the process exits with code 134 and `up --wait` names the job.
 - Local-only credentials appear only in `compose.yaml`, `deploy/compose/` and `appsettings.Development.json`: `postgres/postgres`, one `<service>/<service>` role per service, `admin/admin` for Keycloak, `test`/`test` for Floci, and the realm's client secrets (each equals its client id) and sample users (username and password are the channel slug). The FakePay key and secret are local-only too. Compose publishes every port on 127.0.0.1 only, so these credentials stay on the Mac.
 - Media's local credentials: the database role `media/media` and the Keycloak client secret `media`.
@@ -160,12 +161,13 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
   | 5106 | Media with `dotnet run` |
   | 8107 | Delivery in Compose (`delivery`; `delivery-b` and `delivery-courier` publish no port) |
   | 5107 | Delivery with `dotnet run` |
-  | 8100 | Gateway in Compose: the browser's front door |
+  | 8443 | Nginx in Compose: the browser's front door, HTTPS |
+  | 8100 | Gateway in Compose, for tools with a bearer token |
   | 5100 | Gateway with `dotnet run` |
 
-  Each new service takes the next number: 81NN in Compose and 51NN with `dotnet run`. The gateway's 8100 and 5100 are a deliberate exception: it is the front door, so it takes the number before Catalog's.
+  Each new service takes the next number: 81NN in Compose and 51NN with `dotnet run`. The gateway's 8100 and 5100 are a deliberate exception, kept from when it was the front door: it takes the number before Catalog's. Nginx's 8443 is outside the scheme.
 
-  The gateway is the front door: a browser talks only to `http://localhost:8100` (the sign-in, the session cookie and `/api/*`), and the service ports are for debugging with a bearer token. Until Nginx arrives in Phase 4 the gateway also serves the app (ADR 0015).
+  Nginx is the front door: a browser talks only to `https://localhost:8443`. Nginx serves the app's files and passes `/api/`, `/auth/`, `/signin-oidc` and `/signout-callback-oidc` to the gateway, which keeps the sign-in, the session cookie and the routes (ADR 0024, ADR 0015). The gateway's 8100 is for tools that carry a bearer token (the load test, `curl`), and the service ports are for debugging with one.
 
 ## Commands
 
@@ -183,5 +185,5 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
 - Run the last-copy load test (1000 buyers, 10 copies; see `tests/load/README.md`): `docker compose -f compose.yaml -f compose.load.yaml up -d --wait`, then `docker compose -f compose.yaml -f compose.load.yaml run --rm k6`. The k6 script goes through the gateway and pays through FakePay. The overlay shortens Inventory's reservation TTL, switches on FakePay's test endpoints and lets the k6 client in at the gateway, Orders and Inventory, so use it for this test only.
 - Browser tests (`tests/e2e`, Playwright, CI only: the owner's rule is no browser on the Mac): `checkout.spec.ts` and `delivery.spec.ts` run in Chromium and `video.spec.ts` in Chrome (Chromium lacks some codecs). CI's `e2e` job makes `tests/e2e/fixtures/` with the worker image's FFmpeg, then runs `cd tests/e2e && npm ci && npx playwright install --with-deps chromium chrome && npx playwright test` against `docker compose up -d --wait`. `delivery.spec.ts` needs the courier's trip short: CI's `e2e` job starts the stack with `compose.e2e.yaml`, which shortens the trip to 30 s, so use the overlay for that test only (`docker compose -f compose.yaml -f compose.e2e.yaml up -d --wait`). Type-check it without a browser: `cd tests/e2e && npm ci && npx tsc --noEmit`.
 - Seed a database: `docker compose up -d --wait` also runs `seed` in the `catalog-migrate` job (the command is `migrate seed`). Against a local database: `dotnet run --project src/Services/Catalog -- seed`.
-- The web app, in `web/` (Node 26.12.1): `npm ci`, `npm test -- --watch=false` (Vitest in jsdom, no browser needed) and `npm start` (`ng serve` on http://localhost:4200, proxying `/api` and `/auth` to the gateway on 8100).
+- The web app, in `web/` (Node 26.12.1): `npm ci`, `npm test -- --watch=false` (Vitest in jsdom, no browser needed) and `npm start` (`ng serve --ssl` on https://localhost:4200, proxying `/api`, `/auth` and the sign-in callbacks to the front door on https://localhost:8443; the stack must be up).
 - Run a service from the IDE against the stack: `dotnet run --project src/Services/Catalog` (http://localhost:5101)
