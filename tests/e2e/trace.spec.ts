@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { buyDvd, registerBuyer } from './helpers';
 
@@ -43,8 +44,10 @@ test('one purchase is one trace through every service, in Grafana', async ({ pag
   const { payTraceId } = await buyDvd(page);
   expect(payTraceId).toMatch(/^[0-9a-f]{32}$/);
 
-  // 2. Spans reach Tempo in batches, through the collector, so poll until the trace has every service. The last answer is
-  //    attached to the report: when a service is missing, its spans show where the trace stopped.
+  // 2 and 3. Every service is in the trace; the callback continued it (ADR 0026), and Delivery handled the shipment inside it.
+  //    Spans reach Tempo in batches, through the collector, and one service's spans can come in more than one batch (a parent
+  //    span ends after its children), so the poll waits for the two spans as well as the eight services. The last answer is
+  //    kept (below): when something is missing, its spans show where the trace stopped.
   let trace: TempoTrace = {};
   try {
     await expect
@@ -52,19 +55,22 @@ test('one purchase is one trace through every service, in Grafana', async ({ pag
         async () => {
           const response = await request.get(`${GRAFANA}/api/datasources/proxy/uid/tempo/api/traces/${payTraceId}`);
           trace = response.ok() ? ((await response.json()) as TempoTrace) : {};
-          return [...services(trace).keys()];
+          const spans = services(trace);
+          return {
+            services: [...spans.keys()],
+            paymentCallback: [...spans.values()].flat().includes('payment callback'),
+            deliveryProcess: spans.get('delivery')?.includes('process orders.orders') ?? false,
+          };
         },
-        { timeout: 90_000, intervals: [2_000], message: `services in trace ${payTraceId}` },
+        { timeout: 90_000, intervals: [2_000], message: `trace ${payTraceId} in Tempo` },
       )
-      .toEqual(expect.arrayContaining(SERVICES));
+      .toEqual({ services: expect.arrayContaining(SERVICES), paymentCallback: true, deliveryProcess: true });
   } finally {
-    await testInfo.attach('trace.json', { body: JSON.stringify(trace, null, 2), contentType: 'application/json' });
+    // A file in the test's output folder (test-results/, which CI uploads when the job fails), attached to the report as well.
+    const file = testInfo.outputPath('trace.json');
+    await writeFile(file, JSON.stringify(trace, null, 2));
+    await testInfo.attach('trace.json', { path: file, contentType: 'application/json' });
   }
-
-  // 3. The callback continued the trace (ADR 0026), and Delivery handled the shipment inside it.
-  const spans = services(trace);
-  expect([...spans.values()].flat()).toContain('payment callback');
-  expect(spans.get('delivery')).toContain('process orders.orders');
 
   // 4. Loki has a line of Orders with the same trace id: the trace id is the correlation id.
   await expect
