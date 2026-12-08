@@ -1,0 +1,140 @@
+{
+  "uid": "newstore-kafka",
+  "title": "newstore: Kafka and messaging",
+  "description": "Is every consumer keeping up, and if not, why: consumer lag read from the broker by the collector, the relay's outbox wait, and each handler attempt's duration and outcome.",
+  "tags": ["newstore"],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "group",
+        "label": "Consumer group",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": { "query": "label_values(kafka_consumer_group_lag, group)", "refId": "group" },
+        "definition": "label_values(kafka_consumer_group_lag, group)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": false,
+        "multi": false
+      }
+    ]
+  },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Lag by group and topic",
+      "description": "Messages a consumer group has not committed yet, the largest of the topic's partitions, read from the broker every 15 s. A group appears once it has committed an offset: on a fresh Kafka the receiver reports no lag for a partition without one, so an idle stack can show nothing here.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "max by (group, topic) (kafka_consumer_group_lag)",
+          "legendFormat": "{{group}} {{topic}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Lag by partition: $group",
+      "description": "The chosen group's lag on each partition. One partition behind while the others are at zero points at one slow or stuck key, or at the one consumer that owns it.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "max by (topic, partition) (kafka_consumer_group_lag{group=\"$group\"})",
+          "legendFormat": "{{topic}} [{{partition}}]"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Outbox wait p95, by topic",
+      "description": "How long a row waited in the outbox before Kafka acknowledged it: the relay's own lag, before any consumer. Empty when no event was published in the time range.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.95, sum by (le, messaging_destination_name) (rate(messaging_outbox_publish_delay_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{messaging_destination_name}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Handler duration p95, by topic",
+      "description": "How long one attempt at a message took in its consumer, every outcome included. Empty when nothing was consumed in the time range.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.95, sum by (le, messaging_destination_name) (rate(messaging_process_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{messaging_destination_name}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Messages per second, by outcome",
+      "description": "Handler attempts by how they ended: handled, duplicate (the inbox had it), ignored (a type this consumer does not handle, declared or unknown), retried, dead_lettered. Rising lag with mostly retried means a dependency is down; rising lag with nothing here means the consumer stopped. Empty when nothing was consumed in the time range.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (outcome) (rate(messaging_process_duration_seconds_count[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Transient retries per minute, by topic",
+      "description": "Handler attempts that failed transiently (a timeout, a 5xx or unreachable service, a transient database error) and will be tried again without a limit. Usually empty: the counter exists only after a dependency was down.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "60 * sum by (messaging_destination_name) (rate(messaging_handler_transient_retries_total[$__rate_interval]))",
+          "legendFormat": "{{messaging_destination_name}}"
+        }
+      ]
+    }
+  ]
+}

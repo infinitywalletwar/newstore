@@ -1,0 +1,1 @@
+messaging_handler_transient_retries_total  # only after a dependency was down
