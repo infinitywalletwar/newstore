@@ -5,9 +5,22 @@ receivers:
         endpoint: 0.0.0.0:4317   # the default is localhost, which other containers can't reach
       http:
         endpoint: 0.0.0.0:4318
+  # Consumer lag, read from the broker (ADR 0027): every 15 s, every group's committed offset against each partition's end.
+  # A stopped consumer reports nothing about itself, and the broker still knows how far behind it is.
+  kafka_metrics:
+    brokers: ["kafka:9092"]
+    scrapers: [consumers, topics]
+    collection_interval: 15s
 processors:
   memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }   # 256m container, so it refuses data before the OOM killer acts
   batch: {}
+  # The receiver gives lag and offsets the unit 1, which Prometheus turns into the suffix _ratio
+  # (kafka_consumer_group_lag_ratio). They count messages, so the unit says so, and the name stays kafka_consumer_group_lag.
+  transform/kafka_units:
+    metric_statements:
+      - context: metric
+        statements:
+          - set(metric.unit, "{message}") where IsMatch(metric.name, "^kafka\\.(consumer_group|partition)\\..*(lag|offset)")
 exporters:
   otlp_grpc/tempo: { endpoint: tempo:4317, tls: { insecure: true } }
   otlp_http/loki: { endpoint: http://loki:3100/otlp }
@@ -15,5 +28,5 @@ exporters:
 service:
   pipelines:
     traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
-    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/prometheus] }
+    metrics: { receivers: [otlp, kafka_metrics], processors: [memory_limiter, transform/kafka_units, batch], exporters: [otlp_http/prometheus] }
     logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/loki] }
