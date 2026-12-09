@@ -84,7 +84,7 @@ public sealed class MediaStartupTests(MediaFixture media, StorageDownFixture sto
         using var s3 = media.S3.CreateClient(media.S3.InternalUrl);
         var cors = (await s3.GetCORSConfigurationAsync(bucket, Ct)).Configuration.Rules;
         var rule = Assert.Single(cors);
-        Assert.Equal(["http://localhost:8100", "http://localhost:4200", "http://localhost:5100"], rule.AllowedOrigins);
+        Assert.Equal(["https://localhost:8443", "https://localhost:4200"], rule.AllowedOrigins);
         Assert.Equal(["PUT", "GET", "HEAD"], rule.AllowedMethods);
         Assert.Equal(["ETag"], rule.ExposeHeaders);
         Assert.Equal(["*"], rule.AllowedHeaders);

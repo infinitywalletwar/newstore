@@ -130,8 +130,8 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Refused requests per minute, by policy",
-      "description": "The gateway's rate limiter refusals (429), by policy: the default token bucket or checkout. Usually empty: nobody was refused. compose.load.yaml turns the limiter off, so after the load test this panel is empty and the counter shows only acquired requests.",
+      "title": "Refused requests per minute, by limiter and route policy",
+      "description": "The gateway's rate limiter refusals (429). A series is the limiter that refused (aspnetcore_rate_limiting_result: global_limiter is the token bucket on every request, endpoint_limiter is the route's own policy) and the route's policy (aspnetcore_rate_limiting_policy, set only when the route names one: checkout, or empty). So \"global_limiter checkout\" is a buying route refused by the token bucket, not by its window. Attributes: https://learn.microsoft.com/aspnet/core/metrics/http?view=aspnetcore-10.0#microsoftaspnetcoreratelimiting. Usually empty: nobody was refused. compose.load.yaml turns the limiter off, so after the load test this panel is empty and the counter shows only acquired requests.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
@@ -140,8 +140,8 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "60 * sum by (aspnetcore_rate_limiting_policy) (rate(aspnetcore_rate_limiting_requests_total{aspnetcore_rate_limiting_result!=\"acquired\"}[$__rate_interval]))",
-          "legendFormat": "{{aspnetcore_rate_limiting_policy}}"
+          "expr": "60 * sum by (aspnetcore_rate_limiting_result, aspnetcore_rate_limiting_policy) (rate(aspnetcore_rate_limiting_requests_total{aspnetcore_rate_limiting_result!=\"acquired\"}[$__rate_interval]))",
+          "legendFormat": "{{aspnetcore_rate_limiting_result}} {{aspnetcore_rate_limiting_policy}}"
         }
       ]
     },
