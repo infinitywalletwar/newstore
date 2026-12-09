@@ -91,7 +91,8 @@ services:
     deploy: { resources: { limits: { memory: 256m } } }
 
   # The telemetry stores (ADR 0027). The collector sends each signal to its store over OTLP. None has a health check: the
-  # images have no shell tool for one, so each counts as ready once it runs, and CI asks /ready (ADR 0003 does the same).
+  # Tempo and Loki images have no shell to run one in (Prometheus and Grafana ship wget, but are kept like the other two), so
+  # each counts as ready once it runs. CI asks Grafana for each data source's health and polls the stores for data instead.
   tempo:
     image: grafana/tempo:3.1.1
     command: ["-target=all", "-config.file=/etc/tempo.yaml"]

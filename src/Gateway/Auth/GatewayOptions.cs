@@ -8,7 +8,7 @@ public sealed class GatewayOptions
     public const string SectionName = "Gateway";
 
     /// <summary>
-    /// The origins a browser loads the app from, such as <c>http://localhost:8100</c>. A cookie-authenticated WebSocket upgrade under
+    /// The origins a browser loads the app from, such as <c>https://localhost:8443</c>. A cookie-authenticated WebSocket upgrade under
     /// <c>/api/hubs/</c> is accepted only with one of these as its <c>Origin</c> (ADR 0023). Required, at least one.
     /// </summary>
     public List<string> PublicOrigins { get; set; } = [];
@@ -78,9 +78,9 @@ public static class GatewayOptionsExtensions
     {
         builder.Services.AddOptions<GatewayOptions>()
             .BindConfiguration(GatewayOptions.SectionName)
-            .Validate(o => o.PublicOrigins.Count > 0, "Gateway:PublicOrigins needs at least one origin, such as http://localhost:8100.")
+            .Validate(o => o.PublicOrigins.Count > 0, "Gateway:PublicOrigins needs at least one origin, such as https://localhost:8443.")
             .Validate(o => o.PublicOrigins.All(IsOrigin),
-                "Each of Gateway:PublicOrigins must be an absolute http or https origin without a path, such as http://localhost:8100.")
+                "Each of Gateway:PublicOrigins must be an absolute http or https origin without a path, such as https://localhost:8443.")
             .Validate(o => o.DestinationHealthChecks.Interval > TimeSpan.Zero, "Gateway:DestinationHealthChecks:Interval must be positive.")
             .Validate(o => o.TrustedProxies.All(IsIpAddress),
                 "Gateway:TrustedProxies must be IP addresses, such as 172.31.250.10.")

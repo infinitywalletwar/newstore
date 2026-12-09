@@ -18,7 +18,8 @@ public static class RateLimitingExtensions
     /// <summary>
     /// Two limits, both counted per client (ADR 0025). The global one is a token bucket on every request except <c>/health</c>.
     /// The <see cref="RateLimitPolicies.Checkout"/> policy is a sliding window that the routes which create and pay an order name.
-    /// A refusal is a 429 problem with <c>Retry-After</c>, and the request is not forwarded. Counters live in this instance's memory.
+    /// A refusal is a 429 problem, with <c>Retry-After</c> when the lease has one (the token bucket's does, the sliding window's
+    /// does not), and the request is not forwarded. Counters live in this instance's memory.
     /// Add <c>UseRateLimiter</c> after <c>UseAuthentication</c>, so the key can be the user.
     /// </summary>
     public static IHostApplicationBuilder AddGatewayRateLimiting(this IHostApplicationBuilder builder)
