@@ -1,5 +1,5 @@
 # The front door (ADR 0024): the Angular build, served by Nginx with the OpenTelemetry module.
-FROM node:26.12.1-alpine AS build
+FROM node:26.14.0-alpine AS build
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
