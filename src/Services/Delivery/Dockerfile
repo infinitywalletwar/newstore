@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/Shared/ServiceDefaults/NewStore.ServiceDefaults.csproj src/Shared/ServiceDefaults/
@@ -11,7 +11,7 @@ COPY src/Services/Delivery/ src/Services/Delivery/
 RUN dotnet publish src/Services/Delivery/NewStore.Delivery.csproj -c Release --no-restore -o /app
 
 # One image for every Delivery container (delivery-migrate, delivery, delivery-b, delivery-courier): the command and Delivery:Role pick what runs.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16
 WORKDIR /app
 USER $APP_UID
 COPY --from=build /app .
