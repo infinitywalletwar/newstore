@@ -133,7 +133,7 @@ services:
   # local-only credential (published on 127.0.0.1 only). GF_PLUGINS_PREINSTALL_DISABLED stops it installing ~15 plugin backends
   # (615-658 MiB idle, OOM-killed at 256m, against 237-255 MiB without them).
   grafana:
-    image: grafana/grafana:13.2.7
+    image: grafana/grafana:13.3.2
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
