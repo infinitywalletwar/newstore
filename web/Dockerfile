@@ -6,7 +6,7 @@ RUN npm ci
 COPY . ./
 RUN npm run build
 
-FROM nginx:1.30.8-alpine-otel
+FROM nginx:1.31.0-alpine-otel
 # The image has no openssl command; the entry script needs it to make the certificate.
 RUN apk add --no-cache openssl
 # The image's entrypoint runs every executable *.sh in /docker-entrypoint.d/ before nginx starts.
