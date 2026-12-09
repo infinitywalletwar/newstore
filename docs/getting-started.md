@@ -9,7 +9,7 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | 1b Checkout (done 2026-11-13; mock interview to come) | [`2026-11-09-phase-1b-checkout.md`](plans/2026-11-09-phase-1b-checkout.md) | [`sprint-03.md`](sprints/sprint-03.md) |
 | 2 Video pipeline (done 2026-11-15; the owner's checks and mock interview to come) | [`2026-11-14-phase-2-video-pipeline.md`](plans/2026-11-14-phase-2-video-pipeline.md) | [`sprint-04.md`](sprints/sprint-04.md) |
 | 3 Delivery tracking (done 2026-12-05; the owner's checks and mock interview to come) | [`2026-11-24-phase-3-delivery.md`](plans/2026-11-24-phase-3-delivery.md) | [`sprint-05.md`](sprints/sprint-05.md) |
-| 4 Front door and monitoring (planned 2026-12-06) | [`2026-12-06-phase-4-front-door.md`](plans/2026-12-06-phase-4-front-door.md) | [`sprint-06.md`](sprints/sprint-06.md) |
+| 4 Front door and monitoring (done 2026-12-08; the owner's checks and mock interview to come) | [`2026-12-06-phase-4-front-door.md`](plans/2026-12-06-phase-4-front-door.md) | [`sprint-06.md`](sprints/sprint-06.md) |
 
 ## Already decided
 
