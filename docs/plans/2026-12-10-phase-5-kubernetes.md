@@ -690,7 +690,7 @@ Branch `phase-5/front-door`. Uses CI first, then the Mac's cluster after Task 4 
 | `responseOverride` covers Envoy's own 503 with no ready gateway pod, and the late headers reach Envoy's own replies | 4 | The headers and the body come from a route-level filter; ADR 0032 lists any reply that still lacks them |
 | A WebSocket upgrade passes the edge | 3 (with `curl`), Task 9 (a browser) | HTTP/1.1 only on the listener |
 
-- [ ] **Step 1: The files-only image, test first**
+- [x] **Step 1: The files-only image, test first**
 
 Write `web.assert.jq` (the Deployment's numbers, the route, a pod that passes `restricted`). `check-charts.sh` fails. Add the target, `files.conf` and the chart. Expected: `docker compose config --quiet` passes; `docker compose --profile kind build web-files` builds; `docker run --rm --read-only --tmpfs /tmp --user 101 -p 127.0.0.1:18080:8080` of it answers 200 on `/healthz`, the app on `/` and on `/orders/x`; `docker compose build nginx` still builds today's image; `check-charts.sh` passes. Commit: `feat(web): a files-only image for the cluster, and its chart`.
 
