@@ -70,3 +70,15 @@ check_the_fence() {
         fi
     done
 }
+
+# Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
+# compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
+# Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so
+# only a container Compose itself created counts: those also carry com.docker.compose.container-number.
+refuse_beside_compose() {
+    if [ -n "$(docker ps -q --filter label=com.docker.compose.project=newstore \
+        --filter label=com.docker.compose.container-number)" ]; then
+        echo "The Compose stack is running. Stop it first: docker compose down" >&2
+        exit 1
+    fi
+}
