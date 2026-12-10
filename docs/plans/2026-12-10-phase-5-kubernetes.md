@@ -562,7 +562,7 @@ Run `deploy/helm/tests/check-charts.sh`. Expected: it fails, "chart deploy/helm/
 
 Write them until `check-charts.sh` exits 0. Then the negative renders: each wrong value of "Templates refuse" fails `helm template` with its sentence; a `password=` planted in a copy of the values fails `check-secrets.sh`; a 4 GiB request planted in a copy fails `check-budget.sh`. Expected: every one is refused, and each refusal names its cause. Commit: `feat(helm): a library chart for our services, and Catalog's chart`.
 
-- [ ] **Step 3: The `charts` job**
+- [x] **Step 3: The `charts` job**
 
 A job that runs `check-charts.sh`, `check-budget.sh` and `check-secrets.sh` with the pinned Helm. Expected: green, under 3 minutes. Commit: `ci: lint, render and validate every chart`.
 
@@ -587,7 +587,7 @@ If the Job spins, apply the fallback and repeat. Restore the password. Put the o
 
 `kubectl delete pod` one Catalog pod and time it. Expected: it is gone in under 15 s (5 s of `preStop` and a quick stop), its log has the host's "Application is shutting down" line, and `kubectl get events` shows no `Killing` with a grace-period expiry. A pod that takes 45 s was killed: apply the fallback.
 
-- [ ] **Step 8: CI, ADR, pull request**
+- [x] **Step 8: CI, ADR, pull request**
 
 1. **`kind-smoke`** gains: the throwaway Postgres, the release, "two Catalog pods are Ready and none restarted", the search through a port-forward. Task 4 removes the throwaway.
 2. **ADR 0029:** Decision: a library chart and a thin chart and release per service; a script installs them in order. Alternatives, each with its page: an umbrella chart; one generic chart; Helmfile; Argo CD or Flux (and why the charts stay ready for them: declarative, no manual step). The migration: a hook Job against an init container against a plain Job, with EF Core's lock quoted ([applying migrations](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying#migration-locking)). Consequences: hooks are not part of the release's history; a migration must work with the code already running (expand, migrate, contract).
