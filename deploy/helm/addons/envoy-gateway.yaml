@@ -1,0 +1,11 @@
+# Chart oci://docker.io/envoyproxy/gateway-helm at ENVOY_GATEWAY_VERSION, release envoy-gateway in envoy-gateway-system.
+crds:
+  # The CRDs are already in from gateway-crds-helm (gateway-crds.yaml), so this chart must not apply them again.
+  enabled: false
+deployment:
+  envoyGateway:
+    # The Phase 5 memory budget: 128 / 256 MiB for the controller (the chart's default is 256 / 1,024).
+    # The Envoy proxies it starts get theirs from the EnvoyProxy resource (Task 5).
+    resources:
+      requests: { memory: 128Mi }
+      limits: { memory: 256Mi }

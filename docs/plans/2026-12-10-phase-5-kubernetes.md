@@ -369,8 +369,8 @@ Branch `phase-5/kind-cluster`. Owns the Mac's cluster in wave A. Read: topic 01 
 
 **Interfaces:**
 - **Produces:** everything under "The cluster", "`deploy/kind/`" and "Namespaces" in Contracts, the release `platform-base`, and every add-on installed with the requests and limits of Global Constraints.
-- **`cluster.yaml`** is a template: `up.sh` fills in the memory each node reserves. A kind node sees the whole VM's memory as its capacity, so the reservation is the VM's memory (`docker info --format '{{.MemTotal}}'`) minus the node's share (1,536 or 5,120 MiB) minus the eviction threshold. It is set as `systemReserved` in a `KubeletConfiguration` patch ([kubeadm config patches](https://kind.sigs.k8s.io/docs/user/configuration/#kubeadm-config-patches), [Reserve Compute Resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)). The file also sets the node image by digest, the pod subnet, the six port mappings on `127.0.0.1` ([extra port mappings](https://kind.sigs.k8s.io/docs/user/configuration/#extra-port-mappings)), the label on `newstore-worker`, and the registry's `hosts.toml` directory ([local registry](https://kind.sigs.k8s.io/docs/user/local-registry/)).
-- **`up.sh`'s guard:** it exits 1 with "The Compose stack is running. Stop it first: docker compose down" when `docker ps --filter label=com.docker.compose.project=newstore` lists a container.
+- **`cluster.yaml`** is a template: `up.sh` fills in the memory each node reserves. A kind node sees the whole VM's memory as its capacity, so the reservation is the VM's memory (`docker info --format '{{.MemTotal}}'`) minus the node's share (1,536 or 5,120 MiB) minus the eviction threshold. It is set as `systemReserved` in a `KubeletConfiguration` patch ([kubeadm config patches](https://kind.sigs.k8s.io/docs/user/configuration/#kubeadm-config-patches), [Reserve Compute Resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)). *Built as the kubelet flag `system-reserved` in each node's `InitConfiguration` or `JoinConfiguration` instead: kind reads a `KubeletConfiguration` from the first node only, and the shares differ (ADR 0028).* The file also sets the node image by digest, the pod subnet, the six port mappings on `127.0.0.1` ([extra port mappings](https://kind.sigs.k8s.io/docs/user/configuration/#extra-port-mappings)), the label on `newstore-worker`, and the registry's `hosts.toml` directory ([local registry](https://kind.sigs.k8s.io/docs/user/local-registry/)).
+- **`up.sh`'s guard:** it exits 1 with "The Compose stack is running. Stop it first: docker compose down" when `docker ps --filter label=com.docker.compose.project=newstore` lists a container. *Built with a second filter, `label=com.docker.compose.container-number`: a container run with `docker run` from a Compose-built image inherits the project label (ADR 0028).*
 - **metrics-server** gets `--kubelet-insecure-tls` in its kind values only ([metrics-server README](https://github.com/kubernetes-sigs/metrics-server/blob/v0.9.0/README.md)). **cert-manager** gets Gateway API support turned on (`config.gatewayAPI.enabled=true`, [Gateway usage](https://cert-manager.io/docs/usage/gateway/)); the key is confirmed with `helm show values` first. **Strimzi** watches `data`. **External Secrets** gets `AWS_SECRETSMANAGER_ENDPOINT` and `AWS_STS_ENDPOINT` set to `http://floci.stubs:4566` ([AWS access](https://external-secrets.io/latest/provider/aws-access/)).
 - **Every copied upstream value has a comment** that says why it is there. A value with no reason is not copied (the design's anti-goal).
 
@@ -384,11 +384,11 @@ Branch `phase-5/kind-cluster`. Owns the Mac's cluster in wave A. Read: topic 01 
 | A stopped three-node cluster starts again | 5 | No `stop.sh`; the cluster is recreated each session |
 | The runner's disk and time are enough | 9 | Decision 19's list: build straight into the registry, then remove unused tool caches |
 
-- [ ] **Step 1: The pins exist**
+- [x] **Step 1: The pins exist**
 
 Write `versions.env` from the Tech Stack table and `check-images.sh`, which runs `docker buildx imagetools inspect` on every `…_IMAGE` and `helm show chart` on every chart version, and fails with the name of anything missing or lacking `linux/arm64` or `linux/amd64`. Run it with one pin broken on purpose. Expected: it fails and names that pin. Fix the pin, run again. Expected: exit 0. Commit: `chore(kind): pin every version in one file`.
 
-- [ ] **Step 2: The cluster and the registry**
+- [x] **Step 2: The cluster and the registry**
 
 Write `cluster.yaml`, `up.sh` (the step `cluster` only), `down.sh` and `images.sh`. Run `deploy/kind/up.sh --only cluster`. Expected:
 - `kubectl get nodes` shows three nodes, `Ready`, `v1.34.11`;
@@ -397,7 +397,7 @@ Write `cluster.yaml`, `up.sh` (the step `cluster` only), `down.sh` and `images.s
 
 Commit: `feat(kind): a three-node cluster with a capped allocatable and a local registry`.
 
-- [ ] **Step 3: The fence holds (the design's first unverified item)**
+- [x] **Step 3: The fence holds (the design's first unverified item)**
 
 1. Record `docker ps` and `docker stats --no-stream` for the containers of `sql-labs` and `azure-local`.
 2. Start a pod on a worker from `redis:8.12.0` that runs `tail /dev/zero`, with a 64 MiB request and an 8 GiB limit.
@@ -405,7 +405,7 @@ Commit: `feat(kind): a three-node cluster with a capped allocatable and a local 
 
 Both halves must hold (call 2). If the pod grows past the node's allocatable, stop and ask the owner. Put the numbers in ADR 0028.
 
-- [ ] **Step 4: Namespaces, quotas, default-deny**
+- [x] **Step 4: Namespaces, quotas, default-deny**
 
 Write the `platform` chart's three parts and `profiles/base.yaml`; `up.sh --only cluster` installs `platform-base`. Check each object by what it refuses:
 - a pod without resources in `newstore` gets 64 / 128 MiB (`kubectl get pod -o jsonpath` on its resources);
@@ -416,23 +416,23 @@ Write the `platform` chart's three parts and `profiles/base.yaml`; `up.sh --only
 
 Commit: `feat(platform): namespaces, quotas, limit ranges and default-deny policies`.
 
-- [ ] **Step 5: Stop and start**
+- [x] **Step 5: Stop and start**
 
 `docker stop` the three node containers, then `docker start` them. Expected within 3 minutes: three `Ready` nodes and the test pod of step 2 running. If so, write `stop.sh` and `start.sh` (`start.sh` has the same Compose guard as `up.sh`). If not, write down what failed in ADR 0028 and leave the scripts out.
 
-- [ ] **Step 6: The add-ons**
+- [x] **Step 6: The add-ons**
 
 Write the seven values files and the step `addons`. The Gateway API CRDs go in first, from `gateway-crds-helm`. Expected after `up.sh --only addons`: every Deployment in the six operator namespaces and metrics-server is `Available`; `kubectl get crd` lists `gateways.gateway.networking.k8s.io`, `clusters.postgresql.cnpg.io`, `kafkas.kafka.strimzi.io`, `externalsecrets.external-secrets.io`, `scaledobjects.keda.sh` and `certificates.cert-manager.io`; `kubectl top nodes` prints numbers. Commit: `feat(kind): the operators and add-ons, each with its values file`.
 
-- [ ] **Step 7: Measure**
+- [x] **Step 7: Measure**
 
 `kubectl top pods -A` and `docker stats --no-stream` for the three nodes, ten minutes after step 6. Write into ADR 0028: Kubernetes itself against the 1,650 estimate, each add-on against its request, and the static pods on the control plane node against 1,536 (call 3 says what to do if they are above it). An add-on above 80 % of its limit gets a higher limit, inside the ceiling.
 
-- [ ] **Step 8: The guard**
+- [x] **Step 8: The guard**
 
 With the cluster stopped or deleted, `docker compose up -d redis`; run `deploy/kind/up.sh`. Expected: exit 1 with the guard's message, and no cluster created. Then `docker compose stop redis` and `docker compose rm -f redis`. Commit: `feat(kind): up.sh refuses to start beside the Compose stack`.
 
-- [ ] **Step 9: CI, ADR, pull request**
+- [x] **Step 9: CI, ADR, pull request**
 
 1. **The composite action and `kind-smoke`:** the job runs the action with `values: load`, then asserts the three nodes, the allocatable numbers of step 2 and the refusals of step 4, and prints `df -h` and the minutes each step of `up.sh` took. Expected: green in under 15 minutes at this stage.
 2. **ADR 0028:** Context (Compose hides what a cluster asks). Decision: kind, three nodes, Kubernetes 1.34.11 and why, the memory rule in its three parts, the registry, sessions instead of a daily stack. Alternatives, each with its page: one node; `kind load docker-image` ([kind #3488](https://github.com/kubernetes-sigs/kind/issues/3488)); k3d and minikube; Calico or Cilium for policies. Consequences: the measured numbers, the fence's proof, what stop and start does.

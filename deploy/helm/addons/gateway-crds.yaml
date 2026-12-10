@@ -1,0 +1,13 @@
+# Chart oci://docker.io/envoyproxy/gateway-crds-helm at GATEWAY_CRDS_VERSION: only CRDs. up.sh renders it and applies it
+# server-side before anything else, as Envoy Gateway's Helm guide does when the CRDs are managed apart from the chart.
+# The chart's defaults install nothing (both parts off), so each part is turned on here.
+crds:
+  gatewayAPI:
+    # Gateway API v1.6.1, the version Envoy Gateway v1.10 is tested with.
+    enabled: true
+    # The GA resources only (Gateway, HTTPRoute, ...); the chart's default is experimental. Nothing of ours needs an
+    # experimental one, and Envoy Gateway's guide installs the standard channel.
+    channel: standard
+  envoyGateway:
+    # Envoy Gateway's own resources (EnvoyProxy, ClientTrafficPolicy, BackendTrafficPolicy) for the front door (Task 5).
+    enabled: true

@@ -1,0 +1,16 @@
+{{- if .Values.namespaces.enabled }}
+{{- range $name, $ns := .Values.namespaces.list }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- with $ns.podSecurity }}
+    pod-security.kubernetes.io/enforce: {{ . }}
+    {{- end }}
+    {{- if $ns.routes }}
+    newstore/routes: allowed
+    {{- end }}
+{{- end }}
+{{- end }}
