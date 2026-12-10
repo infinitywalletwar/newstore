@@ -74,8 +74,8 @@ reach() { k -n "$ns" exec check-client -- wget -q -O - -T 3 "http://$server_ip:8
 if reach > /dev/null; then fail "check-client reached check-server under default-deny"; fi
 echo "denied: check-client cannot reach $server_ip:8080"
 
-# kubectl port-forward enters the pod's network namespace and connects to the port from inside it, so the question is
-# whether the policy sees that connection at all (the plan's call 1). The answer is recorded in ADR 0028.
+# Does a kubectl port-forward to the denied pod connect? The plan's call 1 asks; this prints the answer, and ADR 0028
+# records the one measured on kind.
 k -n "$ns" port-forward pod/check-server 18080:8080 > /dev/null 2>&1 &
 port_forward_pid=$!
 forwarded=no
