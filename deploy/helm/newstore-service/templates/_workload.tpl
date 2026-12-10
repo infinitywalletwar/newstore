@@ -119,8 +119,15 @@ spec:
 Who may open a connection to the workload's port. The namespace's default-deny policy refuses everyone else. A caller
 is a workload of the same namespace (gateway) or <namespace>/<workload> elsewhere; anyone admits every sender (a node
 port's visitors).
+envoy admits the proxy pods of the Gateway env.gateway names. Envoy Gateway runs them in its own namespace,
+envoy-gateway-system, with the labels below (read from the running pods, ADR 0032). The namespace selector is the
+fence: a pod in newstore that copies the labels still does not match, because its namespace is not
+envoy-gateway-system.
+k6 admits the load test's Job k6 in this namespace by the label the Job controller puts on its pods
+(batch.kubernetes.io/job-name).
 */}}
 {{- define "newstore-service.networkPolicy" -}}
+{{- $root := .root -}}
 {{- $callers := .w.callers | default dict -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -133,13 +140,29 @@ spec:
     matchLabels:
       {{- include "newstore-service.selectorLabels" . | nindent 6 }}
   policyTypes: [Ingress]
-  {{- if or $callers.anyone $callers.workloads }}
+  {{- if or $callers.anyone $callers.workloads $callers.envoy $callers.k6 }}
   ingress:
     - ports:
         - port: 8080
           protocol: TCP
       {{- if not $callers.anyone }}
       from:
+        {{- if $callers.envoy }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              app.kubernetes.io/component: proxy
+              gateway.envoyproxy.io/owning-gateway-name: {{ $root.Values.env.gateway.name }}
+              gateway.envoyproxy.io/owning-gateway-namespace: {{ $root.Values.env.gateway.namespace }}
+        {{- end }}
+        {{- if $callers.k6 }}
+        - podSelector:
+            matchLabels:
+              batch.kubernetes.io/job-name: k6
+        {{- end }}
         {{- range $callers.workloads }}
         {{- if contains "/" . }}
         - namespaceSelector:

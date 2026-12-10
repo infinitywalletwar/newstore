@@ -1,0 +1,27 @@
+# web: the Angular app's files, from the files target of web/Dockerfile (Nginx on plain HTTP, ADR 0032). The Gateway's
+# route web sends / here; Envoy does TLS, the trace and the headers. The library chart newstore-service writes the
+# objects.
+workloads:
+  web:
+    component: web
+    image: web-files
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 2
+    # 3.7 MiB measured with docker stats after serving the app (two workers).
+    resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 32Mi } }
+    config: {}
+    secrets: []
+    clients: { postgres: false, kafka: false, redis: false }
+    callers: { workloads: [], envoy: true, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 2, max: 2, cpuPercent: 70, kafka: {} }
+    routes:
+      - { name: web, paths: [/] }
+    # Nginx has no /health/live or /health/ready; /healthz answers once it serves.
+    probes:
+      startup: { path: /healthz }
+      liveness: { path: /healthz }
+      readiness: { path: /healthz }
+    shutdown: {}
+migration: { enabled: false }

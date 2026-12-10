@@ -289,7 +289,8 @@ services:
   # the app's files, and passes /api, /auth and the sign-in callbacks to the gateway, starting the trace. The gateway trusts
   # its forwarded headers from this one fixed address only (`Gateway__TrustedProxies__0`).
   nginx:
-    build: { context: ./web }
+    # front-door, not the Dockerfile's last stage: that is the cluster's files-only image (web-files below).
+    build: { context: ./web, target: front-door }
     image: newstore/web:local
     pull_policy: build
     ports: ["127.0.0.1:8443:8443"]
@@ -303,6 +304,15 @@ services:
       test: ["CMD", "curl", "--fail", "--silent", "--insecure", "https://127.0.0.1:8443/healthz"]
       interval: 5s
     deploy: { resources: { limits: { memory: 64m } } }
+
+  # Build-only: the cluster's web pods serve the app's files with this image (ADR 0032). The profile keeps it out of
+  # `docker compose up`; deploy/kind/images.sh builds it with `--profile kind` and pushes it as web-files.
+  web-files:
+    build: { context: ./web, target: files }
+    image: newstore/web-files:local
+    pull_policy: build
+    profiles: [kind]
+    deploy: { resources: { limits: { memory: 32m } } }
 
   # The backend for the browser: signs it in to Keycloak, keeps the session in Redis and forwards /api calls with the user's
   # access token (ADR 0015).
