@@ -46,3 +46,27 @@ chart_args() {
         echo "$chart --repo $repo --version ${!var}"
     fi
 }
+
+# kubectl and helm on this cluster only, whatever the current context is.
+k() { kubectl --context "kind-$cluster_name" "$@"; }
+h() { helm --kube-context "kind-$cluster_name" "$@"; }
+
+# Each node's share of the VM's memory for pods, in MiB (Global Constraints of the Phase 5 plan; AGENTS.md, "Cluster").
+control_plane_share=1536
+worker_share=5120
+
+# Fails when a node's allocatable memory is more than 50 MiB away from its share, for example after the VM's memory
+# changed under an existing cluster (then delete it with down.sh and run up.sh again).
+check_the_fence() {
+    local node share allocatable_mib
+    for node in $(kind get nodes --name "$cluster_name"); do
+        share=$worker_share
+        [ "$node" = "$cluster_name-control-plane" ] && share=$control_plane_share
+        allocatable_mib=$(( $(k get node "$node" -o jsonpath='{.status.allocatable.memory}' | sed 's/Ki$//') / 1024 ))
+        echo "$node: $allocatable_mib MiB allocatable, share $share MiB"
+        if [ $(( allocatable_mib - share )) -gt 50 ] || [ $(( share - allocatable_mib )) -gt 50 ]; then
+            echo "the fence is not in place on $node; recreate the cluster: deploy/kind/down.sh && deploy/kind/up.sh" >&2
+            return 1
+        fi
+    done
+}

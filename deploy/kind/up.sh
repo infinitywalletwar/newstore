@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Creates the cluster and installs everything on it, in order. Safe to run again: a step creates what is missing and
+# upgrades what is there.
+#
+# Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
+#   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
+#   --from    starts at a step and runs the rest; --only runs one step
+# Steps, in order: cluster
+set -euo pipefail
+
+. "$(dirname "$0")/lib.sh"
+
+steps=(cluster)
+values=""
+from=""
+only=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --values) values="${2:-}"; shift 2 ;;
+        --from) from="${2:-}"; shift 2 ;;
+        --only) only="${2:-}"; shift 2 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+case "$values" in "" | load | e2e) ;; *) echo "--values takes load or e2e, not '$values'" >&2; exit 2 ;; esac
+for step in "$from" "$only"; do
+    if [ -n "$step" ] && [[ " ${steps[*]} " != *" $step "* ]]; then
+        echo "no step '$step'; the steps are: ${steps[*]}" >&2
+        exit 2
+    fi
+done
+
+# kind's kubelet configuration sets evictionHard for disk only, and the kubelet then sets every other hard threshold,
+# memory.available among them, to zero ("Node-pressure Eviction" in the Kubernetes docs). So allocatable is capacity
+# minus the reservation, and up.sh checks that after creating the cluster.
+memory_eviction_threshold=0
+
+step_cluster() {
+    start_registry
+    if kind get clusters 2>/dev/null | grep -qx "$cluster_name"; then
+        echo "the cluster $cluster_name exists; keeping it"
+    else
+        create_cluster
+    fi
+    use_registry_on_every_node
+    check_the_fence
+}
+
+start_registry() {
+    if [ "$(docker inspect -f '{{.State.Running}}' "$registry_name" 2>/dev/null || true)" = true ]; then
+        return
+    fi
+    if docker inspect "$registry_name" > /dev/null 2>&1; then
+        docker start "$registry_name" > /dev/null
+    else
+        # Published on 127.0.0.1 only, like every port of ours; kind's guide does the same.
+        docker run -d -p "127.0.0.1:$registry_port:5000" --network bridge --name "$registry_name" "$REGISTRY_IMAGE" > /dev/null
+    fi
+    echo "the registry $registry_name answers on localhost:$registry_port"
+}
+
+create_cluster() {
+    local vm_mib config
+    vm_mib=$(( $(docker info --format '{{.MemTotal}}') / 1024 / 1024 ))
+    config="$(mktemp)"
+    sed -e "s|@NODE_IMAGE@|$KIND_NODE_IMAGE|" \
+        -e "s|@CONTROL_PLANE_RESERVED@|$(( vm_mib - control_plane_share - memory_eviction_threshold ))|" \
+        -e "s|@WORKER_RESERVED@|$(( vm_mib - worker_share - memory_eviction_threshold ))|" \
+        "$kind_dir/cluster.yaml" > "$config"
+    echo "the VM has $vm_mib MiB; each node reserves all of it but its share"
+    kind create cluster --config "$config" --wait 3m
+    rm -f "$config"
+    k wait --for=condition=Ready node --all --timeout=3m
+}
+
+# kind's local registry guide: containerd in a node resolves localhost:5001 to the registry container, because
+# localhost inside a node is the node itself. The node image already reads /etc/containerd/certs.d (kind v0.27.0 on).
+use_registry_on_every_node() {
+    local node dir="/etc/containerd/certs.d/localhost:$registry_port"
+    for node in $(kind get nodes --name "$cluster_name"); do
+        docker exec "$node" mkdir -p "$dir"
+        printf '[host."http://%s:5000"]\n' "$registry_name" | docker exec -i "$node" cp /dev/stdin "$dir/hosts.toml"
+    done
+    if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$registry_name")" = null ]; then
+        docker network connect kind "$registry_name"
+    fi
+    # The documented way to tell tools in the cluster where the local registry is (KEP 1755, linked by kind's guide).
+    k apply -f - > /dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-registry-hosting
+  namespace: kube-public
+data:
+  localRegistryHosting.v1: |
+    host: "localhost:$registry_port"
+    help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
+EOF
+}
+
+started=false
+report=""
+for step in "${steps[@]}"; do
+    if [ -n "$only" ] && [ "$step" != "$only" ]; then continue; fi
+    if [ -n "$from" ] && [ "$step" = "$from" ]; then started=true; fi
+    if [ -n "$from" ] && [ "$started" = false ]; then continue; fi
+    echo "== $step"
+    begin=$(date +%s)
+    "step_$step"
+    seconds=$(( $(date +%s) - begin ))
+    report+="$(printf '%-14s %d min %02d s' "$step" $(( seconds / 60 )) $(( seconds % 60 )))"$'\n'
+done
+printf '== time per step\n%s' "$report"
