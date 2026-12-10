@@ -4,7 +4,7 @@ newstore is a video platform with a store built in. Creators upload videos, and 
 
 It's a home practice project, not a business. Its purpose is hands-on practice with the skills a senior ASP.NET Core backend developer is expected to have, and a chance to learn new ones.
 
-> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); the owner's by-hand check, with `docker compose stop delivery` mid-trip, passed on 2026-12-06, and its mock interview ran the same days. Phase 4 (Front door and monitoring) is done, following [its plan](docs/plans/2026-12-06-phase-4-front-door.md); it waits for the owner's checks (a purchase in their own browser followed through Grafana, and the mock interview). To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
+> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); the owner's by-hand check, with `docker compose stop delivery` mid-trip, passed on 2026-12-06, and its mock interview ran the same days. Phase 4 (Front door and monitoring) is done, following [its plan](docs/plans/2026-12-06-phase-4-front-door.md); it waits for the owner's checks (a purchase in their own browser followed through Grafana, and the mock interview). Phase 5 (Kubernetes) is planned in [its plan](docs/plans/2026-12-10-phase-5-kubernetes.md), over two sprints; none of it is built yet. To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
 
 ## Goals
 
@@ -196,6 +196,53 @@ Every event is published through a transactional outbox, and every consumer igno
 - **Live updates:** the browser holds one WebSocket to Delivery's SignalR hub, through the gateway, with no fallback transport. Because it skips negotiation, the Delivery instances need no sticky sessions; a Redis backplane carries a message to a browser connected to the other instance. A browser can't add the CSRF header to a WebSocket, so the gateway checks the upgrade's `Origin` instead (ADR 0023).
 - **Front door:** Nginx handles HTTPS and serves the Angular app, then passes `/api`, `/auth` and WebSocket traffic to the YARP gateway. It does what needs no knowledge of the user: TLS, static files with cache headers, security headers, a body-size limit, and the start of the trace. The gateway keeps what does: the session, the tokens, CSRF, the routes and the rate limits (ADR 0024). Locally the certificate is self-signed and made inside the Nginx container, so nothing is installed on the Mac.
 
+### On Kubernetes (from Phase 5)
+
+Phase 5 runs the same services on a kind cluster, built the way production teams run one and sized for a laptop. Its plan builds what this section describes. Compose stays the stack for daily work; the cluster is started for a session and deleted after it, like AWS in Phase 6.
+
+```mermaid
+flowchart TB
+    Browser["Browser on the Mac"]
+    subgraph cluster["kind cluster: 1 control plane node, 2 workers"]
+        Envoy["Envoy Gateway: the Gateway, TLS, the trace's start"]
+        subgraph nsApp["newstore"]
+            Web["web: Nginx, files only x2"]
+            BFF["gateway: YARP BFF x2"]
+            Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2"]
+            Bg["media-worker, delivery-courier"]
+        end
+        subgraph nsData["data"]
+            PG[("Postgres: CloudNativePG")]
+            Kafka[("Kafka: Strimzi")]
+            Redis[("Redis")]
+        end
+        KC["identity: Keycloak"]
+        Stubs["stubs: Floci (S3 and the secret store), FakePay"]
+        Obs["observability: two collectors, Prometheus, Loki, Tempo, Grafana"]
+    end
+    Browser -- "https://localhost:8443" --> Envoy
+    Envoy -- "/" --> Web
+    Envoy -- "/api, /auth, sign-in callbacks" --> BFF
+    Envoy -. "8180: sign-in page" .-> KC
+    BFF --> Svc
+    Svc --> PG
+    Svc <--> Kafka
+    BFF --> Redis
+    Bg --> Kafka
+    nsApp -. "OTLP" .-> Obs
+```
+
+The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is a trust zone, and a network policy says who may call whom.
+
+- **Cluster:** kind with one control plane node and two workers, on Kubernetes 1.34. Two workers make a node drain, a disruption budget and a spread constraint real. Each node's allocatable memory is cut down, so the cluster can never take more than about 12 GiB, whatever the pods' limits say (ADR 0028).
+- **State:** operators run it. CloudNativePG runs one Postgres instance with a database and a role per service, as ADR 0002 has it. Strimzi runs one Kafka node, and the services still create their own topics. Redis is one plain Deployment. Each is one instance on the Mac; the count is a value for EKS.
+- **Front door:** Envoy Gateway, through the Gateway API, takes over what ADR 0024 gave Nginx: TLS (with a certificate cert-manager issues and renews), the security headers, the body limit, the edge's own error bodies and the start of the trace. A small Nginx pod only serves the app's files. The YARP gateway is unchanged. It trusts forwarded headers from the pod network, and a network policy lets only the Envoy pods connect to it. In telemetry both stacks' front doors are named `front-door`.
+- **Configuration and secrets:** non-secret settings are a ConfigMap per service, loaded as the same `Section__Key` variables as Compose. A secret is made once, with a random value, in a secret store (Floci's Secrets Manager on kind, AWS Secrets Manager in Phase 6). External Secrets copies it into ordinary Secrets, so Postgres and a service get the same password and git holds no value.
+- **Deploys:** every service is its own Helm release on one shared library chart, so a service deploys and rolls back alone. A migration runs as a hook Job before the pods are replaced; if it fails, the release fails and the old pods keep serving. One script installs everything in order. There is no GitOps controller yet.
+- **Health and shutdown:** startup and liveness probes call `/health/live`, readiness calls `/health/ready`. A pod sleeps 5 s before it stops, then has 30 s to finish requests, commit its Kafka offsets and close, inside a 45 s grace period. A rolling update removes no pod before its replacement is ready, and a test proves that a rollout and a node drain drop no request.
+- **Scaling:** the services on the request path run as two copies. The HTTP services scale on CPU with an HPA, and Delivery scales on the lag of the positions stream with KEDA, up to the partition count of its smallest topic. The last-copy test passes with two copies of Orders and of Inventory, which shows that correctness lives in Postgres and not in one process.
+- **Monitoring:** the same stores and dashboards as Compose. Prometheus also scrapes what cannot push (the cluster's own state, the operators), and a second collector on each node reads the logs of pods that do not speak OTLP. A third dashboard shows the cluster: restarts, OOM kills, throttling and pending pods.
+
 ## Stack
 
 | Area | Choice |
@@ -204,12 +251,13 @@ Every event is published through a transactional outbox, and every consumer igno
 | Messaging | Kafka in KRaft mode, with the Confluent.Kafka client |
 | Frontend | Angular, Angular Material, Leaflet with OpenStreetMap, hls.js |
 | Sign-in | Keycloak. AWS Cognito is an option once the system runs in AWS. |
-| Gateway | Nginx reverse proxy, then the YARP API gateway |
+| Gateway | Nginx reverse proxy, then the YARP API gateway. On Kubernetes the reverse proxy is Envoy Gateway (Gateway API), with certificates from cert-manager. |
 | Storage | S3: Floci on the Mac, real S3 and CloudFront in AWS. Not LocalStack, which now needs an account token and whose repository is archived, and not MinIO, whose repository is archived with no published images. |
 | Cache | Redis |
 | Monitoring | OpenTelemetry, Prometheus, Loki, Tempo, Grafana |
 | Testing | xUnit, Testcontainers, PactNet contract tests, k6 load tests, Playwright browser tests |
 | Containers | Docker, Docker Compose on the Mac, Kubernetes with Helm (kind on the Mac, EKS in AWS) |
+| On Kubernetes (from Phase 5) | CloudNativePG for Postgres, Strimzi for Kafka, External Secrets with a secret store, KEDA and the HPA with metrics-server, kube-prometheus-stack. No Bitnami charts and no ingress-nginx. |
 | Infrastructure | Terraform |
 | CI/CD | GitHub Actions |
 
@@ -217,8 +265,9 @@ Every event is published through a transactional outbox, and every consumer igno
 
 - **Cost:** everything runs free on the Mac, using Docker Compose for daily work and kind for Kubernetes practice. Real AWS is used only in short sessions. Each session runs `terraform apply`, deploys, tries things out, then runs `terraform destroy`. An AWS Budgets alert warns at $20 a month. To keep sessions cheap, Kafka runs inside the EKS cluster instead of on Amazon MSK.
 - **Machine:** an Apple Silicon Mac with 32 GB of RAM. Every container image must run on arm64, and the full stack should fit in about 12 GB of Docker memory. Locally, one PostgreSQL server holds a separate database for each service.
+- **Memory on the cluster (from Phase 5):** Kubernetes costs more than Compose for the same system, so the Compose rule cannot hold there. The rule has three parts. The sum of memory requests, plus Kubernetes itself, stays under 12 GiB. The sum of limits may go to about 14.2 GiB. And a hard fence caps what pods can really use: at most 1.5 GiB on the control plane node and 5 GiB on each worker, about 11.9 GiB with the kubelets. When pods go over, something inside the cluster is killed, never another project on the Mac. Compose and the cluster never run at the same time. Every image used on the cluster needs an amd64 build too, for CI.
 - **SDK:** a .NET 11 preview SDK is also installed and `dotnet` uses it by default, so the repository pins .NET 10 with `global.json`.
-- **Tools still to install:** kind, Helm, Terraform and k6. Each one is installed in the phase that first needs it. Node 26 is installed, for the Angular app, and FFmpeg (Homebrew), for Media's tests. Playwright's browser is installed only in CI (the owner chose not to download Chromium on the Mac).
+- **Tools still to install:** Terraform. kind (v0.33.0), Helm (v4.3.2) and kubectl (v1.33.9) are installed, and Phase 5 installs nothing else: any other tool, k6 included, runs in a container or as a chart in the cluster. Node 26 is installed, for the Angular app, and FFmpeg (Homebrew), for Media's tests. Playwright's browser is installed only in CI (the owner chose not to download Chromium on the Mac).
 - **Repository:** newstore is its own git repository on GitHub, with its own CI, issues and board.
 
 ## Phases
@@ -303,6 +352,10 @@ newstore/
 │   └── Shared/       NewStore.TestSupport: the app factory, span sink, and the PostgreSQL and Kafka servers every test project uses
 ├── .config/          dotnet-tools.json: the pinned `dotnet-ef` tool
 ├── deploy/           files Compose mounts (the collector's, Tempo's, Loki's, Prometheus's and Grafana's configuration), Helm charts and Terraform
+│   ├── helm/         from Phase 5: newstore-service/ (the library chart every service uses), services/<name>/ (a thin chart per service),
+│   │                 platform/ (our custom resources: namespaces, quotas, policies, secrets, Postgres, Kafka, Redis, Keycloak, the Gateway),
+│   │                 addons/ (one values file per upstream chart), env/kind.yaml (what the environment decides), tests/ (the chart checks)
+│   └── kind/         from Phase 5: the cluster file, versions.env (every pin), up.sh and down.sh, images.sh, and the cluster's test scripts
 └── docs/
     ├── getting-started.md   how to start or resume a phase in a fresh session
     ├── adr/
@@ -335,6 +388,11 @@ newstore/
   - The gateway is the BFF, following RFC 10017 (BCP 212).
   - One plan for the whole of 1b.
   - A message consumer retries a failure caused by a service being down without a limit, and dead-letters only a message that can never succeed.
+- Phase 5, decided 2026-12-10:
+  - Build it the way production does («делай как ближе к проду»): CloudNativePG for Postgres, Strimzi for Kafka, and the Gateway API for the way in. No ingress-nginx and no Bitnami charts.
+  - Memory: requests plus Kubernetes itself stay under 12 GiB, limits may total about 14.2 GiB, and a fence caps the pods. The second copies, the node drain and "the last copy with two copies" stay.
+  - If kind in CI misses the load test's latency bounds, kind gets its own bounds from three measured runs, with the numbers in the pull request. Compose's bounds do not change.
+  - Two sprints: the first ends when the whole system runs on kind, the second when it rolls out, drains and scales.
 
 **Proposed by Claude and open to change:**
 
@@ -403,3 +461,18 @@ newstore/
   - Consumer lag is read from the broker by the collector's Kafka receiver, because a consumer that has stopped reports nothing about itself. The messaging library adds how long an event waited in the outbox and how each handling ended; Orders and Payments add counters for the checkout.
   - The two dashboards, checkout and Kafka, are JSON files in the repository, and a script fails CI when a panel names a metric that Prometheus does not have.
   - HybridCache needs nothing new: Catalog's reads have used it since Phase 1a (ADR 0009).
+- Phase 5, decided 2026-12-10. The owner settled the three choices above; every other choice follows one rule, the one closest to how production teams run this today unless the Mac's limits make it impossible. Any of these can change in the Phase 5 plan's pull request:
+  - The cluster is kind with one control plane node and two workers on Kubernetes 1.34, not kind's default: the installed kubectl supports a server one minor version away. Images come from a local registry with tags that never change meaning (the git commit), not `latest`.
+  - Namespaces are trust zones (`newstore`, `data`, `identity`, `edge`, `stubs`, `observability`), each with a quota, and `newstore` enforces the `restricted` pod security level. Network policies deny by default and allow each real path.
+  - One library chart, and a thin chart and a release per service, not an umbrella chart: one rollback must not roll back every service. One script and one versions file install everything in order. GitOps (Argo CD or Flux) is out for now: the README's Phase 6 names a push deploy, and the Mac has no memory for the controller.
+  - Versions are pinned to the newest release that is at least two weeks old. That puts CloudNativePG at 1.30.2, which supports PostgreSQL up to 18, so the cluster runs PostgreSQL 18.7 while Compose runs 19.0; Strimzi 1.3.1 likewise gives Kafka 4.3.2 against Compose's 4.4.0.
+  - Kafka is one dual-role KRaft node with no Topic or User operator: the services keep creating their topics, so a topic's partition count has one owner. Kafka with TLS and users, and Redis with TLS, wait for Phase 6.
+  - Redis is a plain Deployment. Keycloak runs in production mode on the cluster's Postgres, from our own template, without the Keycloak Operator (no Helm chart, and 450 MiB to import one realm). One realm file serves both stacks, with client secrets as placeholders. Floci stands in for S3 and for AWS Secrets Manager; FakePay runs as one copy, because its sessions are in memory.
+  - Envoy Gateway is the Gateway API implementation and takes over the edge's jobs from Nginx on the cluster; a small Nginx only serves the app's files. Compose keeps Nginx whole. TLS is cert-manager with a self-signed CA, so only the issuer changes on EKS.
+  - The gateway trusts a network of proxies there (`Gateway:TrustedNetworks`), because a pod's address changes; that is allowed only with a network policy that lets nobody but the proxy connect.
+  - Secrets come from a store through External Secrets Operator, not from values files, Sealed Secrets or the CSI driver. A one-off Job fills the store with random values, as Terraform will in Phase 6.
+  - Migrations run as a Helm hook Job per service, not as an init container. Pods share a process namespace so that `dotnet` is not PID 1, the cluster's answer to Compose's `init: true`.
+  - Each pod's Postgres pool is sized so that the largest number of pods fits in `max_connections` (250); PgBouncer and RDS Proxy are named for Phase 6, not built.
+  - HTTP services scale on CPU with an HPA, and Delivery on consumer lag with KEDA. With two gateway pods each keeps its own rate-limit counters, so a client can get up to twice the limit; that is accepted and recorded.
+  - CI gets a fast chart check and two kind jobs. The browser tests gate a pull request on the cluster, and Compose's browser run moves to the nightly workflow; `compose-smoke` stays on every pull request so Compose does not rot.
+  - Out of this phase: a service mesh, alerts, canary and blue-green rollouts, backups, high availability for Postgres, Kafka and Keycloak, and the 1 GB upload on kind.
