@@ -1,0 +1,9 @@
+apiVersion: v2
+name: fakepay
+description: FakePay, the stand-in for a hosted payment page (ADR 0014). Everything but its values comes from newstore-service.
+type: application
+version: 0.1.0
+dependencies:
+  - name: newstore-service
+    version: 0.1.0
+    repository: file://../../newstore-service

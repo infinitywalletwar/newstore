@@ -19,14 +19,29 @@ yaml_to_json() {
     ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream($stdin.read).compact)'
 }
 
+# The namespace a service chart is installed into: its line in deploy/kind/services.txt, the file up.sh installs from, so
+# the checks render a chart where it runs (fakepay is the one outside newstore). A chart with no line fails: up.sh would
+# never install it.
+service_namespace() { # <chart dir>
+    local relative namespace
+    relative="deploy/helm/services/$(basename "$1")"
+    namespace="$(awk -v chart="$relative" '$1 !~ /^#/ && $3 == chart { print $2 }' "$kind_dir/services.txt")"
+    if [[ -z "$namespace" ]]; then
+        echo "$relative has no line in deploy/kind/services.txt, so up.sh would never install it" >&2
+        return 1
+    fi
+    echo "$namespace"
+}
+
 # Every install of a chart of ours, as up.sh makes it, one per line: <chart dir> <release> <namespace> <values file>.
 # A service chart gets the kind values (and a stand-in image tag, see render_ours); the platform chart one release per
 # profile.
 our_installs() {
-    local chart profile
+    local chart profile namespace
     for chart in "$helm_dir"/services/*/; do
         chart="${chart%/}"
-        echo "$chart $(basename "$chart") newstore $helm_dir/env/kind.yaml"
+        namespace="$(service_namespace "$chart")" || return 1
+        echo "$chart $(basename "$chart") $namespace $helm_dir/env/kind.yaml"
     done
     for profile in "$helm_dir"/platform/profiles/*.yaml; do
         echo "$helm_dir/platform platform-$(basename "$profile" .yaml) default $profile"

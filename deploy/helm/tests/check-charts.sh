@@ -18,7 +18,8 @@
 #      assertion. A refusal line carries its own --set <part>.enabled=true.
 # A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
-# the same chart rendered with one more config value for the chart's workload, to see what a config change does.
+# the same chart rendered with one more config value for the chart's workload, to see what a config change does, and
+# $load, the chart with its values-load.yaml on top (the plain render when it has none).
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -66,12 +67,12 @@ validate() { # <rendered.yaml>: kubeconform, then the kinds it could not check
   ! grep -q '^INVALID' "$work/validation.txt"
 }
 
-run_assertions() { # <assertion file> <rendered.json> <changed.json> <label>
-  local assertions="$1" rendered="$2" changed="$3" label="$4" line expression message
+run_assertions() { # <assertion file> <rendered.json> <changed.json> <load.json> <label>
+  local assertions="$1" rendered="$2" changed="$3" load="$4" label="$5" line expression message
   while IFS= read -r line; do
     [[ -z "${line// /}" || "$line" == \#* ]] && continue
     expression="${line% \# *}" message="${line##* \# }"
-    if jq -e --slurpfile changed "$changed" "$expression" "$rendered" > /dev/null 2>&1; then
+    if jq -e --slurpfile changed "$changed" --slurpfile load "$load" "$expression" "$rendered" > /dev/null 2>&1; then
       echo "  ok: $message"
     else
       fail "$label: $message"
@@ -80,12 +81,18 @@ run_assertions() { # <assertion file> <rendered.json> <changed.json> <label>
 }
 
 assert() { # <chart-dir> <assertion file>
-  local chart="$1" assertions="$2" workload
+  local chart="$1" assertions="$2" workload namespace load_options=()
   workload="$(basename "$chart")"
+  namespace="$(service_namespace "$chart")"
   "$here/render.sh" "$chart" > "$work/rendered.json"
   "$here/render.sh" "$chart" \
     --set-string "workloads.$workload.config.ChecksumCheck=changed" > "$work/changed.json"
-  run_assertions "$assertions" "$work/rendered.json" "$work/changed.json" "$(basename "$chart")"
+  # $load: the chart with its values-load.yaml on top, as up.sh --values load installs it; the plain render when it has none.
+  if [[ -f "$chart/values-load.yaml" ]]; then
+    load_options=(-f "$chart/values-load.yaml")
+  fi
+  "$here/render.sh" "$chart" ${load_options[@]+"${load_options[@]}"} > "$work/load.json"
+  run_assertions "$assertions" "$work/rendered.json" "$work/changed.json" "$work/load.json" "$(basename "$chart") in $namespace"
 }
 
 refuse() { # <chart-dir> <release> <namespace> <values> <refusal file>
@@ -143,7 +150,7 @@ for assertions in "$here"/platform-*.assert.jq "$here"/platform-*.refusals; do
       if template_ours "$helm_dir/platform" "platform-$part" default "$base" "${options[@]}" > "$work/part.yaml"; then
         validate "$work/part.yaml" || fail "platform part $part: kubeconform"
         render_ours "$helm_dir/platform" "platform-$part" default "$base" "${options[@]}" > "$work/part.json"
-        run_assertions "$assertions" "$work/part.json" "$work/part.json" "platform part $part"
+        run_assertions "$assertions" "$work/part.json" "$work/part.json" "$work/part.json" "platform part $part"
       else
         fail "platform part $part: helm template"
       fi
