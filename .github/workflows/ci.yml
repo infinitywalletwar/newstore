@@ -72,35 +72,16 @@ jobs:
       - name: Copy the front door's certificate
         # Nginx makes its own self-signed certificate on the first start (ADR 0024); curl trusts exactly that one.
         run: docker compose -f compose.yaml -f compose.load.yaml cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt
-      - name: The front door is healthy
-        run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors --cacert localhost.crt https://localhost:8443/healthz
-      - name: The front door serves the app and an app route
-        # An app route is not a file: Nginx falls back to index.html, and the Angular router takes it from there.
-        run: |
-          for path in / /orders/x; do
-            curl --fail --silent --show-error --cacert localhost.crt "https://localhost:8443$path" | grep -q '<app-root'
-          done
-      - name: The front door's search has X-Trace-Id
-        # Nginx starts the trace and returns its id: 32 lower-case hex characters.
-        run: |
-          curl --fail --silent --show-error --cacert localhost.crt -D - -o /dev/null 'https://localhost:8443/api/videos?q=sourdough' \
-            | tr -d '\r' | grep -Eq '^[Xx]-[Tt]race-[Ii]d: [0-9a-f]{32}$'
-      - name: The front door answers 413 as a problem
-        # 2 MB against client_max_body_size 1m: Nginx refuses it before the gateway sees a byte.
-        run: |
-          status="$(head -c 2000000 /dev/zero | curl -s -o body.json -w '%{http_code}' --cacert localhost.crt -X POST --data-binary @- https://localhost:8443/api/orders)"
-          echo "status: $status"
-          test "$status" = 413
-          jq -e '.type == "urn:newstore:problem:too-large"' body.json
+      - name: The front door answers
+        # Health, the app and an app route, X-Trace-Id and the 413 problem (tests/smoke/front-door.sh).
+        run: tests/smoke/front-door.sh https://localhost:8443 localhost.crt
       - name: Floci is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:4566/_floci/health
       - name: Keycloak issues a service token
         # The secret comes from the realm file Keycloak imported, so the file and the running server cannot disagree unnoticed.
         run: |
           secret=$(jq -r '.clients[] | select(.clientId == "orders") | .secret' deploy/compose/keycloak/newstore-realm.json)
-          curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
-            --data grant_type=client_credentials --data client_id=orders --data-urlencode "client_secret=$secret" \
-            http://localhost:8180/realms/newstore/protocol/openid-connect/token | jq -e '.access_token | length > 0'
+          tests/smoke/service-token.sh http://localhost:8180 orders "$secret"
       - name: Show the runner's CPU
         # Reserve latency in this job ranged 2.3 to 5.6 s on the same code (#102); the CPU model and count show whether the slow
         # runs come from slower runners.
@@ -114,47 +95,9 @@ jobs:
           # ranged 2.3 to 5.6 s on the same code (#102), so it is looser than the steady load's, the rule.
           P99_MS: "3500"
           BURST_P99_MS: "8000"
-      - name: Tempo has a trace of orders, through Grafana
-        # The load test made Orders work, and a batch of spans reaches Tempo within seconds. Retry for up to 90 s.
-        run: |
-          for attempt in $(seq 1 45); do
-            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/tempo/api/search \
-                 --data-urlencode 'q={ resource.service.name = "orders" }' | jq -e '.traces | length > 0' > /dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Tempo has no trace of orders after 90 s" >&2
-          exit 1
-      - name: Loki has a line of orders, through Grafana
-        run: |
-          for attempt in $(seq 1 45); do
-            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/loki/loki/api/v1/query_range \
-                 --data-urlencode 'query={service_name="orders"}' --data-urlencode limit=1 | jq -e '.data.result | length > 0' > /dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Loki has no line of orders after 90 s" >&2
-          exit 1
-      - name: Prometheus has the request histogram of orders, through Grafana
-        # A .NET service exports metrics every 60 s by default, so the first sample can take that long.
-        run: |
-          for attempt in $(seq 1 45); do
-            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
-                 --data-urlencode 'query=http_server_request_duration_seconds_count{job="orders"}' | jq -e '.data.result | length > 0' > /dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Prometheus has no request histogram of orders after 90 s" >&2
-          exit 1
-      - name: Grafana's three data sources are healthy
-        run: |
-          for id in prometheus loki tempo; do
-            curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors \
-              "http://localhost:3000/api/datasources/uid/$id/health" | jq -e '.status == "OK"'
-          done
+      - name: Telemetry reached its stores, through Grafana
+        # A trace, a log line and the histogram of orders, three healthy data sources and consumer lag (tests/smoke/telemetry.sh).
+        run: tests/smoke/telemetry.sh http://localhost:3000
       - name: The dashboards are in Grafana and every metric they name is in Prometheus
         # Each service exports metrics every 60 s, so a name the load test made can arrive a minute after it. The check fails until
         # every name is there; retry it for up to 2 minutes and show its last answer, which names the panel.
@@ -169,61 +112,17 @@ jobs:
           cat check.txt
           echo "check-dashboards.sh still fails after 2 minutes" >&2
           exit 1
-      - name: Prometheus has consumer lag for NewStore.Orders, through Grafana
-        # The collector reads lag from Kafka every 15 s, for a group that has committed an offset: Orders has, after the winners paid.
-        run: |
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
-                 --data-urlencode 'query=kafka_consumer_group_lag{group="NewStore.Orders"}' | jq -e '.data.result | length > 0' > /dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Prometheus has no kafka_consumer_group_lag for NewStore.Orders after 60 s" >&2
-          exit 1
-      - name: Catalog finds the seeded video
-        run: curl --fail --silent --show-error 'http://localhost:8101/videos?q=sourdough' | grep -q '"total":1'
       # The browser's path from here on: Nginx, then the gateway (ADR 0024).
-      - name: Gateway forwards a search to Catalog
-        run: curl --fail --silent --show-error --cacert localhost.crt 'https://localhost:8443/api/videos?q=sourdough' | grep -q '"total":1'
-      - name: Gateway answers 401 to an anonymous upload
-        # The gateway checks the session before it proxies, so this needs no Media service behind it.
-        run: test "$(curl -s -o /dev/null -w '%{http_code}' --cacert localhost.crt -X POST https://localhost:8443/api/uploads)" = 401
-      - name: Gateway forwards the warehouse to Delivery
-        run: curl --fail --silent --show-error --cacert localhost.crt https://localhost:8443/api/delivery/warehouse | jq -e '.name | length > 0'
-      - name: Gateway answers 401 to an anonymous upgrade to the tracking hub
-        # A real WebSocket upgrade through Nginx, Kestrel and YARP: the gateway asks for a session before it forwards anything.
-        run: |
-          status="$(curl -s -o /dev/null -w '%{http_code}' --cacert localhost.crt --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://localhost:8443/api/hubs/tracking)"
-          echo "status: $status"
-          test "$status" = 401
-      - name: Catalog lists the seeded edition of a sample video
-        # The snapshot travels Inventory, Kafka, Catalog: retry for up to 30 s. The k6 step above also creates Digital editions of
-        # this video (10 copies each), so the check looks for what only the seeded edition has: 1000 copies.
-        run: |
-          for attempt in $(seq 1 15); do
-            if curl --fail --silent --show-error 'http://localhost:8101/videos/00000000-0000-7000-8001-000000000011/editions' | grep -q '"copiesTotal":1000'; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "The sample video has no seeded edition (1000 copies) after 30 s" >&2
-          exit 1
+      - name: The gateway routes what the front door passes on
+        run: tests/smoke/routing.sh https://localhost:8443 localhost.crt
+      - name: The seed left the sample video, its edition and its files
+        run: tests/smoke/seed.sh http://localhost:8101 http://localhost:4566
       - name: The worker's FFmpeg is the one ADR 0018 measured, with libx264
         run: |
           version="$(docker compose -f compose.yaml -f compose.load.yaml exec -T media-worker ffmpeg -version)"
           echo "$version" | head -n 2
           case "$version" in "ffmpeg version 6.1.1-3ubuntu5 "*) ;; *) echo "Unexpected FFmpeg version" >&2; exit 1 ;; esac
           echo "$version" | grep -q -- '--enable-libx264'
-      - name: The seeded sample plays at 720p
-        run: curl --fail --silent --show-error http://localhost:4566/newstore-media/hls/sample/master.m3u8 | grep -q 'RESOLUTION=1280x720'
-      - name: The seeded video's playback URL answers anonymously
-        # Catalog builds playbackUrl from the video's HLS path; the player fetches exactly this address.
-        run: |
-          url="$(curl --fail --silent --show-error http://localhost:8101/videos/00000000-0000-7000-8001-000000000011 | jq -er '.playbackUrl')"
-          echo "playbackUrl: $url"
-          test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 200
       - name: Media, the worker, both Delivery instances and the courier are healthy
         run: |
           for service in media media-worker delivery delivery-b delivery-courier; do
@@ -232,8 +131,6 @@ jobs:
             echo "$service: $health"
             test "$health" = healthy
           done
-      - name: The sample's original is private
-        run: test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:4566/newstore-media/originals/sample.mp4)" = 403
       - name: Show logs
         if: failure()
         run: docker compose -f compose.yaml -f compose.load.yaml logs
@@ -319,26 +216,9 @@ jobs:
           echo "check-dashboards.sh still fails after 60 attempts (about 2 minutes)" >&2
           exit 1
       - name: The gateway refuses a flood
-        # 150 anonymous searches, 50 at a time, from one address: the token bucket (60 tokens, 20 back a second, ADR 0025) lets
-        # the first 60 and the refill through and answers the rest 429. [1-150] is curl's URL globbing: it makes 150 transfers,
-        # and #1 in the output name is the number of each. This overlay leaves the limiter on; compose.load.yaml turns it off.
-        run: |
-          flood="$RUNNER_TEMP/flood"
-          mkdir -p "$flood"
-          curl --silent --show-error --cacert localhost.crt --parallel --parallel-max 50 \
-            --output "$flood/#1.json" --write-out '%{http_code} %{filename_effective} %header{retry-after}\n' \
-            'https://localhost:8443/api/videos?n=[1-150]' > "$flood/answers.txt"
-          cut -d' ' -f1 "$flood/answers.txt" | sort | uniq -c
-          ok="$(grep -c '^200 ' "$flood/answers.txt" || true)"
-          refused=0
-          while read -r status file retry_after; do
-            if [ "$status" = 429 ] && [ -n "$retry_after" ] && grep -q 'urn:newstore:problem:too-many-requests' "$file"; then
-              refused=$((refused + 1))
-            fi
-          done < "$flood/answers.txt"
-          echo "200: $ok; 429 problems with Retry-After: $refused"
-          test "$ok" -ge 60
-          test "$refused" -ge 1
+        # 400 anonymous searches, 100 at a time, from one address: the token bucket (ADR 0025) lets 60 and the refill through and
+        # answers the rest 429 (tests/smoke/flood.sh). This overlay leaves the limiter on; compose.load.yaml turns it off.
+        run: tests/smoke/flood.sh https://localhost:8443 localhost.crt
       - name: Upload the report and traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
