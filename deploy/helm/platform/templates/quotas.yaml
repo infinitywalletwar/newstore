@@ -1,0 +1,29 @@
+{{- if .Values.quotas.enabled }}
+{{- $defaults := .Values.quotas.defaults }}
+{{- range $name, $quota := .Values.quotas.list }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: memory
+  namespace: {{ $name }}
+spec:
+  hard:
+    requests.memory: {{ $quota.requests }}
+    limits.memory: {{ $quota.limits }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: {{ $name }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        memory: {{ $defaults.memoryRequest }}
+        cpu: {{ $defaults.cpuRequest }}
+      default:
+        memory: {{ $defaults.memoryLimit }}
+{{- end }}
+{{- end }}

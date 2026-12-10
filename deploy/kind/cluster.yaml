@@ -1,0 +1,59 @@
+# The kind cluster: one control plane node and two workers (ADR 0028).
+#
+# A template: up.sh replaces each @NAME@ and passes the result to `kind create cluster`. Never apply this file by hand.
+#   @NODE_IMAGE@               KIND_NODE_IMAGE from versions.env, by digest
+#   @CONTROL_PLANE_RESERVED@   memory the control plane node's kubelet keeps from pods, in MiB
+#   @WORKER_RESERVED@          the same for each worker
+#
+# The fence. A kind node is a container, and its kubelet sees the whole VM's memory as the node's capacity. The kubelet
+# computes allocatable as capacity minus the reservations minus the eviction threshold ("Reserve Compute Resources" in
+# the Kubernetes docs), so each node reserves what is left of the VM after its share: up.sh sets system-reserved to the
+# VM's memory minus 1,536 MiB on the control plane node and minus 5,120 MiB on each worker. The pods' cgroup on a node
+# is capped at the same number; ADR 0028 has the measurement. Never raise a share and never remove a reservation
+# (AGENTS.md, "Cluster").
+#
+# The reservation is a kubelet flag in each node's kubeadm configuration, not a KubeletConfiguration patch: kind reads
+# a KubeletConfiguration "only from the first node, which will apply to all nodes", and the two shares differ.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: newstore
+networking:
+  # kind's default, written down because the gateway's trusted network (env.podCidr) must match it.
+  podSubnet: 10.244.0.0/16
+nodes:
+  - role: control-plane
+    image: @NODE_IMAGE@
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            system-reserved: "memory=@CONTROL_PLANE_RESERVED@Mi"
+    # The Mac's ports, on 127.0.0.1 only. Each reaches a NodePort Service through this node, so such a Service keeps
+    # externalTrafficPolicy: Cluster: no pod of ours runs on this node (its taint stays).
+    extraPortMappings:
+      - { containerPort: 30443, hostPort: 8443, listenAddress: 127.0.0.1 } # the Gateway's https listener
+      - { containerPort: 30180, hostPort: 8180, listenAddress: 127.0.0.1 } # the Gateway's keycloak listener
+      - { containerPort: 30566, hostPort: 4566, listenAddress: 127.0.0.1 } # Floci
+      - { containerPort: 30105, hostPort: 8105, listenAddress: 127.0.0.1 } # FakePay
+      - { containerPort: 30300, hostPort: 3000, listenAddress: 127.0.0.1 } # Grafana
+      - { containerPort: 30090, hostPort: 9090, listenAddress: 127.0.0.1 } # Prometheus
+  - role: worker
+    image: @NODE_IMAGE@
+    # Pods with a volume select this node, so local-path volumes stay where their pod runs.
+    labels:
+      newstore/stateful: "true"
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            system-reserved: "memory=@WORKER_RESERVED@Mi"
+  - role: worker
+    image: @NODE_IMAGE@
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            system-reserved: "memory=@WORKER_RESERVED@Mi"

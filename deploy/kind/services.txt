@@ -1,0 +1,2 @@
+# The releases of newstore's own services, one per line in install order: <release> <namespace> <chart directory>.
+# up.sh's step services installs them; a task that adds a service adds its line here.

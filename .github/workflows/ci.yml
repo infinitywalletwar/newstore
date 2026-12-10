@@ -360,3 +360,22 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose -f compose.yaml -f compose.e2e.yaml down --volumes
+
+  kind-smoke:
+    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). Later tasks add their checks.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/kind-up
+        with:
+          values: load
+      - name: The cluster refuses what it should
+        # Three Ready nodes, each node's allocatable at its share, and newstore's LimitRange, quota, pod security and
+        # default-deny policy, each proved by what it refuses.
+        run: deploy/kind/check-cluster.sh
+      - name: Show the cluster
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 60

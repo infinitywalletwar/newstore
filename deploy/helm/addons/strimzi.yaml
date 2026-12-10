@@ -1,0 +1,7 @@
+# Chart strimzi-kafka-operator from https://strimzi.io/charts/ at STRIMZI_VERSION, release strimzi in strimzi.
+# The operator watches its own namespace by default; the Kafka cluster lives in data (Task 4).
+watchNamespaces: [data]
+# The Phase 5 memory budget: 256 / 384 MiB (the chart's default is 384 / 384). The chart's CPU request and limit stay.
+resources:
+  requests: { memory: 256Mi }
+  limits: { memory: 384Mi }
