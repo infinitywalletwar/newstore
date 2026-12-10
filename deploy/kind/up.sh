@@ -8,6 +8,7 @@
 # Steps, in order: cluster, addons
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 steps=(cluster addons)
@@ -29,6 +30,8 @@ for step in "$from" "$only"; do
         exit 2
     fi
 done
+
+refuse_beside_compose
 
 # kind's kubelet configuration sets evictionHard for disk only, and the kubelet then sets every other hard threshold,
 # memory.available among them, to zero ("Node-pressure Eviction" in the Kubernetes docs). So allocatable is capacity
