@@ -1,0 +1,9 @@
+# Wrong values the library must refuse (check-charts.sh): helm template options, " # ", and the sentence it must print.
+--set workloads.catalog.autoscaling.mode=keda # workloads.catalog.autoscaling.mode is "keda": it must be none (a fixed number of copies) or hpa.
+--set workloads.catalog.autoscaling.min=4 # workloads.catalog.autoscaling.min (4) is above its max (3): lower min or raise max.
+--set workloads.catalog.secrets[0].env=ConnectionStrings__Catalog --set workloads.catalog.secrets[0].secret=catalog-db # workloads.catalog.secrets[0] (env ConnectionStrings__Catalog) has no key: name the key of Secret catalog-db to read.
+--set workloads.catalog.secrets[0].secret=catalog-db --set workloads.catalog.secrets[0].key=connection-string # workloads.catalog.secrets[0] (Secret catalog-db) has no env: name the environment variable that receives it.
+--set workloads.catalog.component=null # workloads.catalog has no component: it is the label app.kubernetes.io/component (api, worker, courier or web).
+--set workloads.catalog.service=false --set workloads.catalog.nodePort=30101 # workloads.catalog has service: false, so it can have neither routes nor a nodePort: both need its Service.
+--set workloads.catalog.service=false --set workloads.catalog.routes[0].name=x # workloads.catalog has service: false, so it can have neither routes nor a nodePort: both need its Service.
+--set image.tag= # image.tag is empty: up.sh sets it to the images' tag with --set image.tag=<tag>.

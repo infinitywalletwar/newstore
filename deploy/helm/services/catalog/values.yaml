@@ -1,0 +1,31 @@
+# Catalog: what the service decides. The environment's addresses come from deploy/helm/env/kind.yaml (.Values.env),
+# and the library chart newstore-service writes the objects. Settings are compose.yaml's for catalog, with the cluster's
+# addresses.
+workloads:
+  catalog:
+    component: api
+    image: catalog
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 192Mi } }
+    config:
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # Where a browser reaches the public media files; playback and thumbnail URLs start with it.
+      Catalog__MediaBaseUrl: "{{ .Values.env.s3PublicUrl }}/newstore-media"
+      # Tokens carry the public issuer; the keys come from the address a pod can reach (ADR 0012).
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+    secrets:
+      - { env: ConnectionStrings__Catalog, secret: catalog-db, key: connection-string }
+      - { env: ConnectionStrings__Redis, secret: redis-connection, key: connection-string }
+    clients: { postgres: true, kafka: true, redis: true }
+    # The gateway routes the shop's reads; Inventory and Media look up a video's owner (AddClientsPolicy in Program.cs).
+    callers: { workloads: [gateway, inventory, media], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+migration: { enabled: true, workload: catalog, args: [migrate, seed] }

@@ -498,3 +498,7 @@ tests/e2e/playwright-report/
 
 # Made in CI by the e2e job (a sample video and a broken file)
 tests/e2e/fixtures/
+
+# Helm copies a chart's file:// dependency (the library chart) here on `helm dependency update`
+deploy/helm/services/*/charts/
+deploy/helm/services/*/Chart.lock

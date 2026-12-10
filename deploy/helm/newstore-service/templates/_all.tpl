@@ -1,0 +1,36 @@
+{{/*
+Everything a service's chart renders: templates/all.yaml in the service's chart is this one include.
+For each workload: ServiceAccount, ConfigMap <name>-config, Deployment, Service (unless service: false),
+PodDisruptionBudget (two copies or more), HorizontalPodAutoscaler (autoscaling.mode hpa) and NetworkPolicy.
+Then the migration hook, when migration.enabled.
+*/}}
+{{- define "newstore-service.all" -}}
+{{- include "newstore-service.validate" . }}
+{{- range $name, $w := .Values.workloads }}
+{{- $ctx := dict "root" $ "name" $name "w" $w "component" $w.component }}
+---
+{{ include "newstore-service.serviceAccount" $ctx }}
+---
+{{ include "newstore-service.configMap" $ctx }}
+---
+{{ include "newstore-service.deployment" $ctx }}
+{{- if $w.service }}
+---
+{{ include "newstore-service.service" $ctx }}
+{{- end }}
+{{- if ge (int (include "newstore-service.leastCopies" $ctx)) 2 }}
+---
+{{ include "newstore-service.podDisruptionBudget" $ctx }}
+{{- end }}
+{{- if eq $w.autoscaling.mode "hpa" }}
+---
+{{ include "newstore-service.horizontalPodAutoscaler" $ctx }}
+{{- end }}
+---
+{{ include "newstore-service.networkPolicy" $ctx }}
+{{- end }}
+{{- if (.Values.migration | default dict).enabled }}
+---
+{{ include "newstore-service.migration" . }}
+{{- end }}
+{{- end }}

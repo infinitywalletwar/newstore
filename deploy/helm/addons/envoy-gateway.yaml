@@ -9,3 +9,11 @@ deployment:
     resources:
       requests: { memory: 128Mi }
       limits: { memory: 256Mi }
+certgen:
+  job:
+    # The hook Job that makes the controller's certificates; it comes and goes, outside the 128 / 256 above. The chart
+    # sets no resources, and envoy-gateway-system has no LimitRange, so without these it would be unbounded
+    # (check-budget.sh lists it as a transient hook Job).
+    resources:
+      requests: { memory: 32Mi }
+      limits: { memory: 64Mi }

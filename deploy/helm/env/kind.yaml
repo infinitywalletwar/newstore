@@ -1,0 +1,14 @@
+# deploy/helm/env/kind.yaml: what the environment decides. up.sh adds --set image.tag=<tag>.
+image: { registry: "localhost:5001/newstore", tag: "", pullPolicy: IfNotPresent }   # quoted: the Mac's Ruby 2.6 YAML parser reads a ":" in a flow mapping as a key
+env:
+  publicOrigin: https://localhost:8443
+  issuer: http://localhost:8180/realms/newstore
+  keycloakUrl: http://keycloak.identity:8080
+  kafkaBootstrapServers: kafka-kafka-bootstrap.data:9092
+  otlpEndpoint: http://collector.observability:4317
+  s3Url: http://floci.stubs:4566
+  s3PublicUrl: http://localhost:4566
+  fakepayUrl: http://fakepay.stubs:8080
+  fakepayPublicUrl: http://localhost:8105
+  podCidr: 10.244.0.0/16
+  gateway: { name: newstore, namespace: edge }

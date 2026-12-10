@@ -1,0 +1,7 @@
+apiVersion: v2
+name: newstore-service
+description: >-
+  The objects every newstore service needs, written once: the Deployment with its probes, shutdown and security
+  context, the Service, ServiceAccount, ConfigMap, disruption budget, autoscaler, network policy and the migration hook.
+type: library
+version: 0.1.0

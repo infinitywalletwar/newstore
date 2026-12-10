@@ -45,6 +45,28 @@ jobs:
       - run: npm test -- --watch=false
       - run: npm run build
 
+  charts:
+    # Every chart under deploy/helm/, without a cluster: lint, render, schema-check and assert; then the memory budget
+    # and the no-secret-in-git rule (AGENTS.md, "Cluster").
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned Helm
+        # The runner ships Helm 3; the charts are checked with the Helm that installs them. render.sh needs the
+        # runner's Ruby (YAML to JSON) and jq.
+        run: |
+          source deploy/kind/versions.env
+          archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$archive"
+          curl -fsSL "https://get.helm.sh/$archive.sha256sum" | sha256sum --check
+          tar -xzf "$archive" linux-amd64/helm
+          sudo mv linux-amd64/helm /usr/local/bin/helm
+          helm version --short && ruby --version && jq --version
+      - run: deploy/helm/tests/check-charts.sh
+      - run: deploy/helm/tests/check-budget.sh
+      - run: deploy/helm/tests/check-secrets.sh
+
   compose-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -254,8 +276,24 @@ jobs:
         # Three Ready nodes, each node's allocatable at its share, and newstore's LimitRange, quota, pod security and
         # default-deny policy, each proved by what it refuses.
         run: deploy/kind/check-cluster.sh
+      - name: Catalog runs on the cluster
+        # Two Ready pods, none restarted, and the search through a port-forward, as an operator reaches one service
+        # (ADR 0028). Against the throwaway Postgres and Kafka of up.sh's step scratch until Task 4.
+        run: |
+          selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
+          kubectl -n newstore get pods -l "$selector" -o wide
+          kubectl -n newstore get pods -l "$selector" -o json | jq -e '
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 2' > /dev/null
+          kubectl -n newstore get pods -l "$selector" -o json | jq -e '
+            [.items[].status.containerStatuses[].restartCount] | add == 0' > /dev/null
+          kubectl -n newstore port-forward svc/catalog 8101:8080 > /dev/null &
+          forward=$!
+          trap 'kill "$forward"' EXIT
+          for _ in $(seq 30); do curl -s -o /dev/null http://localhost:8101/health/live && break; sleep 1; done
+          curl -fsS 'http://localhost:8101/videos?q=sourdough' | jq -e '.total == 1'
       - name: Show the cluster
         if: failure()
         run: |
           kubectl get pods -A -o wide
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
+          kubectl -n newstore logs job/catalog-migrate --tail=40 || true

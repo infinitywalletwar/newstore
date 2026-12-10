@@ -545,7 +545,7 @@ Branch `phase-5/library-chart`. Uses the Mac's cluster after Task 1 has merged. 
 | SIGTERM reaches `dotnet` in a shared process namespace | 7 | The same `tini` change, or `shareProcessNamespace` off with `tini`; stop and tell the main session which |
 | The CI runner has Ruby for `render.sh` | 2 | A pinned `yq` container |
 
-- [ ] **Step 1: A failing chart check**
+- [x] **Step 1: A failing chart check**
 
 Write the four scripts and `catalog.assert.jq` before any template. The assertions, each one `jq -e` line with a message:
 - a Deployment `catalog` with 2 replicas, the three probes on the paths and numbers of Global Constraints, a `preStop` sleep of 5, a grace period of 45, `maxUnavailable: 0`, `maxSurge: 1`;
@@ -558,23 +558,23 @@ Write the four scripts and `catalog.assert.jq` before any template. The assertio
 
 Run `deploy/helm/tests/check-charts.sh`. Expected: it fails, "chart deploy/helm/services/catalog not found".
 
-- [ ] **Step 2: The library chart and Catalog's chart**
+- [x] **Step 2: The library chart and Catalog's chart**
 
 Write them until `check-charts.sh` exits 0. Then the negative renders: each wrong value of "Templates refuse" fails `helm template` with its sentence; a `password=` planted in a copy of the values fails `check-secrets.sh`; a 4 GiB request planted in a copy fails `check-budget.sh`. Expected: every one is refused, and each refusal names its cause. Commit: `feat(helm): a library chart for our services, and Catalog's chart`.
 
-- [ ] **Step 3: The `charts` job**
+- [x] **Step 3: The `charts` job**
 
 A job that runs `check-charts.sh`, `check-budget.sh` and `check-secrets.sh` with the pinned Helm. Expected: green, under 3 minutes. Commit: `ci: lint, render and validate every chart`.
 
-- [ ] **Step 4: Catalog on the cluster, against a throwaway Postgres**
+- [x] **Step 4: Catalog on the cluster, against a throwaway Postgres**
 
 After Task 1 has merged: `git merge origin/main`, then `deploy/kind/up.sh`. `throwaway-postgres.sh` starts one `postgres` pod in a namespace `scratch`, creates the `catalog` role and database with a password it makes up (`openssl rand -hex 16`) and writes `newstore/catalog-db`. Install the release. Expected: the hook Job completes, two `catalog` pods are `Ready` on different workers, and through `kubectl port-forward svc/catalog 8101:8080` the search `curl -s 'http://localhost:8101/videos?q=sourdough'` has `"total":1`. Kafka, Redis and Keycloak do not exist yet: Catalog is ready without them (readiness has Postgres only), and the walkthrough shows its consumer's retries as the cluster's answer to `depends_on`. Commit: `feat(kind): Catalog runs on the cluster`.
 
-- [ ] **Step 5: First install on an empty namespace (Review Focus 2)**
+- [x] **Step 5: First install on an empty namespace (Review Focus 2)**
 
 `helm uninstall catalog`, delete the hook's leftovers, and install again with `helm upgrade --install --rollback-on-failure --wait` ([Helm 4](https://helm.sh/docs/overview/)). Expected: the hook's ServiceAccount and ConfigMap exist before its Job starts (`kubectl get events --sort-by=.lastTimestamp`), and the release ends `deployed`.
 
-- [ ] **Step 6: A migration with a wrong password (Review Focus 2, and the PID 1 item)**
+- [x] **Step 6: A migration with a wrong password (Review Focus 2, and the PID 1 item)**
 
 Change the password in `catalog-db` and run `helm upgrade` with a new image tag. Expected:
 - the Job's pods end `Error` within its deadline; none spins at 100 % CPU (`kubectl top pod`), and the container's exit code is 134 or another non-zero code, not a kill at the deadline;
@@ -583,11 +583,11 @@ Change the password in `catalog-db` and run `helm upgrade` with a new image tag.
 
 If the Job spins, apply the fallback and repeat. Restore the password. Put the output in the walkthrough.
 
-- [ ] **Step 7: A deleted pod exits by itself (Review Focus 3)**
+- [x] **Step 7: A deleted pod exits by itself (Review Focus 3)**
 
 `kubectl delete pod` one Catalog pod and time it. Expected: it is gone in under 15 s (5 s of `preStop` and a quick stop), its log has the host's "Application is shutting down" line, and `kubectl get events` shows no `Killing` with a grace-period expiry. A pod that takes 45 s was killed: apply the fallback.
 
-- [ ] **Step 8: CI, ADR, pull request**
+- [x] **Step 8: CI, ADR, pull request**
 
 1. **`kind-smoke`** gains: the throwaway Postgres, the release, "two Catalog pods are Ready and none restarted", the search through a port-forward. Task 4 removes the throwaway.
 2. **ADR 0029:** Decision: a library chart and a thin chart and release per service; a script installs them in order. Alternatives, each with its page: an umbrella chart; one generic chart; Helmfile; Argo CD or Flux (and why the charts stay ready for them: declarative, no manual step). The migration: a hook Job against an init container against a plain Job, with EF Core's lock quoted ([applying migrations](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying#migration-locking)). Consequences: hooks are not part of the release's history; a migration must work with the code already running (expand, migrate, contract).

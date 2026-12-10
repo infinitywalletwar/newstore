@@ -1,0 +1,77 @@
+{{/*
+Shared pieces. The per-workload templates take a dict:
+  root      the chart's top-level context ($), for .Values and .Release
+  name      the workload's name (a key of .Values.workloads)
+  w         the workload's values
+  component its app.kubernetes.io/component: the workload's, or "migrate" for the migration hook
+*/}}
+
+{{/* The four labels every object carries. */}}
+{{- define "newstore-service.labels" -}}
+app.kubernetes.io/name: {{ .name }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/part-of: newstore
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/*
+What a Service, a disruption budget and a spread select. The component is part of it, so the migration Job's pods,
+which carry the workload's name, never receive traffic or count as a copy.
+*/}}
+{{- define "newstore-service.selectorLabels" -}}
+app.kubernetes.io/name: {{ .name }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/* The fewest copies a workload runs: its replicas, or its autoscaler's minimum. */}}
+{{- define "newstore-service.leastCopies" -}}
+{{- if eq .w.autoscaling.mode "hpa" }}{{ .w.autoscaling.min }}{{ else }}{{ .w.replicas }}{{ end -}}
+{{- end }}
+
+{{/* The ConfigMap's data: config values, each rendered with tpl so it may use {{ .Values.env.* }}. */}}
+{{- define "newstore-service.configData" -}}
+{{- range $key, $value := .w.config }}
+{{ $key }}: {{ tpl (toString $value) $.root | quote }}
+{{- end }}
+{{- end }}
+
+{{/* Refuses a values file the templates would turn into a wrong object, with a sentence that names the fix. */}}
+{{- define "newstore-service.validate" -}}
+{{- $root := . -}}
+{{- range $name, $w := .Values.workloads }}
+{{- if not $w.component }}
+{{- fail (printf "workloads.%s has no component: it is the label app.kubernetes.io/component (api, worker, courier or web)." $name) }}
+{{- end }}
+{{- $scaling := $w.autoscaling | default dict }}
+{{- if not (has $scaling.mode (list "none" "hpa")) }}
+{{- fail (printf "workloads.%s.autoscaling.mode is %q: it must be none (a fixed number of copies) or hpa." $name (toString $scaling.mode)) }}
+{{- end }}
+{{- if gt (int $scaling.min) (int $scaling.max) }}
+{{- fail (printf "workloads.%s.autoscaling.min (%d) is above its max (%d): lower min or raise max." $name (int $scaling.min) (int $scaling.max)) }}
+{{- end }}
+{{- range $index, $secret := $w.secrets }}
+{{- if not $secret.env }}
+{{- fail (printf "workloads.%s.secrets[%d] (Secret %s) has no env: name the environment variable that receives it." $name $index (toString $secret.secret)) }}
+{{- end }}
+{{- if not $secret.key }}
+{{- fail (printf "workloads.%s.secrets[%d] (env %s) has no key: name the key of Secret %s to read." $name $index (toString $secret.env) (toString $secret.secret)) }}
+{{- end }}
+{{- end }}
+{{- if and (not $w.service) (or $w.routes $w.nodePort) }}
+{{- fail (printf "workloads.%s has service: false, so it can have neither routes nor a nodePort: both need its Service." $name) }}
+{{- end }}
+{{- if $w.routes }}
+{{- fail (printf "workloads.%s.routes: the library has no HTTPRoute template yet; add one to newstore-service first." $name) }}
+{{- end }}
+{{- $callers := $w.callers | default dict }}
+{{- if or $callers.envoy $callers.k6 }}
+{{- fail (printf "workloads.%s.callers: envoy and k6 need their pods' labels in the library's network policy first." $name) }}
+{{- end }}
+{{- end }}
+{{- with .Values.migration }}
+{{- if and .enabled (not (hasKey $root.Values.workloads (toString .workload))) }}
+{{- fail (printf "migration.workload %q is not one of workloads: the migration Job runs a workload's image with its settings." (toString .workload)) }}
+{{- end }}
+{{- end }}
+{{- end }}
