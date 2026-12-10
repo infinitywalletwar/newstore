@@ -5,9 +5,9 @@ import { buyDvd, registerBuyer, routeMapTiles } from './helpers';
 // Grafana answers without a sign-in, and its proxy reaches each store's own API by the data source's id (AGENTS.md, Commands).
 const GRAFANA = 'http://localhost:3000';
 
-// The services of one DVD purchase's trace (each container's OTEL_SERVICE_NAME). Not catalog, media-worker or delivery-courier:
+// The services of one DVD purchase's trace (each container's OTEL_SERVICE_NAME; Nginx's `otel_service_name`, its role, is front-door). Not catalog, media-worker or delivery-courier:
 // none of them works on the Pay call or on an event that call causes.
-const SERVICES = ['nginx', 'gateway', 'orders', 'inventory', 'payments', 'fakepay', 'media', 'delivery'];
+const SERVICES = ['front-door', 'gateway', 'orders', 'inventory', 'payments', 'fakepay', 'media', 'delivery'];
 
 // Tempo's answer for one trace (GET /api/traces/<id>, OpenTelemetry JSON), cut to what the test reads: `batches` is the list of
 // resource spans: a resource's attributes (service.name among them) and the spans it sent. A service may have more than one.
