@@ -104,7 +104,7 @@ while read -r chart release namespace values; do
   echo "$chart" >> "$covered"
   helm dependency update --skip-refresh "$chart" > /dev/null
   pins=""
-  [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins)"
+  [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins) --set floci.visitorCidr=192.0.2.1/32"
   # shellcheck disable=SC2086 # pins is several options
   helm lint --strict "$chart" --kube-version "$kube_version" -f "$values" --set image.tag=check $pins > "$work/lint.txt" \
     || { cat "$work/lint.txt"; fail "$relative: helm lint"; }
@@ -129,7 +129,9 @@ if [[ -f "$here/platform.assert.jq" ]]; then
   while read -r chart release namespace values; do
     [[ "$chart" == "$helm_dir/platform" ]] && render_ours "$chart" "$release" "$namespace" "$values"
   done < <(our_installs) | jq -s 'add' > "$work/platform.json"
-  check_lines platform "$here/platform.assert.jq" "$work/platform.json"
+  check_lines platform "$here/platform.assert.jq" "$work/platform.json" \
+    --arg floci_image "$FLOCI_IMAGE" --arg aws_cli_image "$AWS_CLI_IMAGE" --arg postgres_image "$POSTGRES_IMAGE" \
+    --arg redis_image "$REDIS_IMAGE" --arg kafka_version "$KAFKA_VERSION"
 fi
 
 while IFS= read -r chart_file; do

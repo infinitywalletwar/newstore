@@ -40,10 +40,6 @@ networkPolicies:
   enabled: false
   defaultDeny: [newstore, data, identity, stubs]
 
-# The cluster's pod network (deploy/kind/cluster.yaml). A policy that admits a node port's visitors admits every
-# address outside it.
-podCidr: 10.244.0.0/16
-
 # Every value below that names an image or a version is empty here: up.sh sets it from deploy/kind/versions.env
 # (lib.sh, platform_pins), and a template refuses to render without it.
 
@@ -53,6 +49,9 @@ floci:
   enabled: false
   image: ""
   nodePort: 30566
+  # Where the node port's visitors come from: the kind Docker network's gateway, as a /32. up.sh reads it from Docker
+  # with --set, because it differs between the Mac and CI.
+  visitorCidr: ""
   storage: 1Gi
   resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }
 
@@ -81,6 +80,8 @@ secretStore:
   refreshInterval: 1h
   # The Secret up.sh makes with Floci's fixed access key (test data, ADR 0031).
   credentials: { namespace: stubs, name: floci-credentials }
+  # The namespaces whose ExternalSecrets may read the store: those that hold a Secret of the Phase 5 plan's table.
+  namespaces: [data, identity, newstore, stubs]
   # The realm's confidential clients. Each secret reaches Keycloak (identity/keycloak-clients) and the service
   # (newstore/<client>-client) from one key of the store.
   keycloakClients: [gateway, orders, inventory, media]

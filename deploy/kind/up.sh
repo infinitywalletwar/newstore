@@ -138,9 +138,14 @@ step_addons() {
 step_stubs() {
     k -n stubs create secret generic floci-credentials --dry-run=client -o yaml \
         --from-literal=access-key-id=test --from-literal=secret-access-key=test | k apply -f - > /dev/null
+    # The Mac's (or the CI runner's) requests to 127.0.0.1:4566 reach Floci from the kind network's gateway; Floci's
+    # policy admits that one address, so no pod gets in through the node port (ADR 0031).
+    local gateway
+    gateway="$(docker network inspect kind | jq -r '[.[0].IPAM.Config[].Gateway | select(test("^[0-9.]+$"))][0]')"
     # shellcheck disable=SC2046 # platform_pins is several options
     h upgrade --install platform-stubs "$repo_root/deploy/helm/platform" --namespace default \
-        -f "$repo_root/deploy/helm/platform/profiles/stubs.yaml" $(platform_pins) --wait --timeout 5m > /dev/null
+        -f "$repo_root/deploy/helm/platform/profiles/stubs.yaml" $(platform_pins) --set "floci.visitorCidr=$gateway/32" \
+        --wait --timeout 5m > /dev/null
     k -n stubs logs job/secret-seed | tail -n 1
 }
 

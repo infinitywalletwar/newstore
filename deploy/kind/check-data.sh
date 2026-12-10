@@ -2,8 +2,10 @@
 # Checks the secret store and the data layer by what each lets through and what it refuses, from pods inside the
 # cluster (a port-forward would pass any policy, ADR 0028). CI's kind-smoke runs it after up.sh.
 #
-#   the store:  the ClusterSecretStore is valid and every ExternalSecret has synced its Secret;
-#   Floci:      a pod labelled as the seed reaches it, another pod in stubs cannot, and the Mac reaches its node port;
+#   the store:  the ClusterSecretStore is valid and every ExternalSecret has synced its Secret; one in a namespace
+#               outside the store's conditions gets nothing;
+#   Floci:      a pod labelled as the seed reaches it, another pod in stubs cannot, the Mac reaches its node port, and
+#               a pod cannot reach it through the node port at any node's address;
 #   Postgres:   seven databases, each owned by its role, and max_connections 250; with orders-db's connection
 #               string a client connects to orders and is refused by catalog (ADR 0002); a pod without the client
 #               label cannot open the port;
@@ -25,6 +27,8 @@ cleanup() {
     for pod in ${started[@]+"${started[@]}"}; do
         k -n "${pod%%/*}" delete pod "${pod#*/}" --ignore-not-found --wait=false > /dev/null
     done
+    k -n edge delete externalsecret check-store-condition --ignore-not-found > /dev/null
+    k -n edge delete secret check-store-condition --ignore-not-found > /dev/null
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -32,7 +36,8 @@ trap cleanup EXIT
 fail() { echo "FAIL $*" >&2; exit 1; }
 
 # Runs a one-shot pod to its end and prints its log; succeeds when the pod's command did. The pod passes the restricted
-# Pod Security Standard, so it runs in any namespace.
+# Pod Security Standard, so it runs in any namespace. With node_name set, the pod runs on that node.
+node_name=""
 #   $1 namespace  $2 name  $3 image  $4 labels (JSON)  $5 env (JSON)  $6 … the command
 once() {
     local ns="$1" name="$2" image="$3" labels="$4" env="$5" command phase
@@ -43,7 +48,7 @@ once() {
     k apply -f - > /dev/null <<EOF
 { "apiVersion": "v1", "kind": "Pod",
   "metadata": { "name": "$name", "namespace": "$ns", "labels": $labels },
-  "spec": {
+  "spec": { $( [ -n "$node_name" ] && printf '"nodeName": "%s",' "$node_name" )
     "restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
     "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "seccompProfile": { "type": "RuntimeDefault" } },
     "containers": [ { "name": "main", "image": "$image", "command": $command, "env": $env,
@@ -76,6 +81,24 @@ jq -r '.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status
     > "$work/unsynced.txt"
 [ ! -s "$work/unsynced.txt" ] || fail "ExternalSecrets not synced: $(cat "$work/unsynced.txt")"
 echo "the store is valid; $(jq '.items | length' "$work/es.json") ExternalSecrets have synced their Secrets"
+# The store serves only the namespaces of its conditions: an ExternalSecret in edge asks for Keycloak's admin and gets
+# nothing.
+k apply -f - > /dev/null <<EOF
+{ "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+  "metadata": { "name": "check-store-condition", "namespace": "edge" },
+  "spec": { "refreshInterval": "1h", "secretStoreRef": { "kind": "ClusterSecretStore", "name": "newstore" },
+    "target": { "name": "check-store-condition" },
+    "data": [ { "secretKey": "password", "remoteRef": { "key": "newstore/keycloak/admin", "property": "password" } } ] } }
+EOF
+for _ in $(seq 1 10); do
+    k -n edge get secret check-store-condition > /dev/null 2>&1 && break
+    sleep 1
+done
+reason="$(k -n edge get externalsecret check-store-condition -o jsonpath='{.status.conditions[0].reason}')"
+if k -n edge get secret check-store-condition > /dev/null 2>&1; then
+    fail "an ExternalSecret in edge read newstore/keycloak/admin from the store"
+fi
+echo "denied: an ExternalSecret in edge gets no Secret from the store (${reason:-no status})"
 
 echo "== Floci admits the seed and the node port's visitors, and no other pod"
 connects stubs check-floci-seed '{ "app.kubernetes.io/name": "secret-seed" }' floci.stubs 4566 \
@@ -87,6 +110,19 @@ fi
 echo "denied: an unlabelled pod in stubs cannot open floci.stubs:4566"
 curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:4566/_floci/health || fail "the Mac cannot reach Floci's node port"
 echo "allowed: the Mac reaches Floci on 127.0.0.1:4566 (the node port)"
+# A pod can reach a node's address too, and through a node port its packets may be translated to an address outside
+# the pod network on the way to Floci. From a pod on each worker, every node's address must be refused (measured: with
+# a broader rule, a pod on newstore-worker2 got in through its own node's address).
+node_ips="$(k get nodes -o jsonpath='{.items[*].status.addresses[?(@.type=="InternalIP")].address}')"
+for node_name in $(k get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}'); do
+    for node_ip in $node_ips; do
+        if connects newstore check-floci-nodeport '{ "app": "check-floci-nodeport" }' "$node_ip" 30566; then
+            fail "a pod on $node_name reached Floci through the node port at $node_ip:30566"
+        fi
+        echo "denied: a pod on $node_name cannot reach Floci through the node port at $node_ip:30566"
+    done
+done
+node_name=""
 
 echo "== Postgres: a database and a role per service"
 k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null || fail "cluster/postgres is not Ready"

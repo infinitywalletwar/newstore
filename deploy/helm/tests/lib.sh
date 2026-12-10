@@ -43,7 +43,8 @@ template_ours() {
     local chart="$1" release="$2" namespace="$3" values="$4" pins=""
     shift 4
     # The platform chart gets its versions from versions.env, as up.sh passes them.
-    [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins)"
+    # and a stand-in for the address up.sh reads from Docker (TEST-NET-1).
+    [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins) --set floci.visitorCidr=192.0.2.1/32"
     helm dependency update --skip-refresh "$chart" > /dev/null
     # shellcheck disable=SC2086 # pins is several options
     helm template "$release" "$chart" --namespace "$namespace" --kube-version "$kube_version" -f "$values" \

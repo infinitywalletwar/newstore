@@ -1,7 +1,8 @@
 {{- if .Values.floci.enabled }}
 {{- $floci := .Values.floci }}
 # Floci in stubs: the local S3 and the secret store. Its data is a volume, so the store keeps its secrets when the pod
-# is replaced (a lost store would give every service a new password that Postgres does not know).
+# is replaced. A lost store would make the next seed create new values: Postgres and Redis's Secret would take them,
+# and every running pod would keep the old ones until it restarted (ADR 0031).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -66,6 +67,9 @@ spec:
           persistentVolumeClaim: { claimName: floci-data }
 ---
 # The Mac reaches Floci on 127.0.0.1:4566 through this node port (a presigned URL, the browser's video files).
+# Local: kube-proxy keeps the visitor's address and serves only from this node's own Floci pod. With Cluster it would
+# translate every visitor, a pod included, to a node's address, which the policy below cannot tell from the Mac
+# (measured, ADR 0031). So the Mac's 4566 maps to the stateful worker, where Floci runs (deploy/kind/cluster.yaml).
 apiVersion: v1
 kind: Service
 metadata:
@@ -74,6 +78,7 @@ metadata:
   labels: { app.kubernetes.io/name: floci, app.kubernetes.io/part-of: newstore }
 spec:
   type: NodePort
+  externalTrafficPolicy: Local
   selector: { app.kubernetes.io/name: floci }
   ports:
     - { name: api, port: 4566, targetPort: api, nodePort: {{ $floci.nodePort }}, protocol: TCP }
@@ -104,8 +109,9 @@ spec:
           podSelector:
             matchExpressions:
               - { key: app.kubernetes.io/name, operator: In, values: [media, media-worker] }
-        # A node port's visitor arrives from outside the pod network; every pod is inside it.
+        # A node port's visitor: the Mac's 127.0.0.1:4566 reaches the node through Docker, and with
+        # externalTrafficPolicy: Local Floci sees it come from the kind network's gateway (measured, ADR 0031). A
+        # broader block would also admit a pod that goes through a node's address.
         - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [{{ .Values.podCidr }}]
+            cidr: {{ required "floci.visitorCidr is empty: up.sh sets it to the kind network's gateway." $floci.visitorCidr }}
 {{- end }}
