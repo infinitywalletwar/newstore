@@ -116,8 +116,8 @@ step_addons() {
     while read -r release namespace var; do
         values_file="$repo_root/deploy/helm/addons/$release.yaml"
         if [ "$release" = gateway-crds ]; then
-            # Rendered and applied server-side, as Envoy Gateway's Helm guide does: these CRDs are too large for a Helm
-            # release record (helm/helm#12277).
+            # Rendered and applied server-side, as Envoy Gateway's Helm guide does "due to a known Helm limitation
+            # related to large CRDs in the templates/ directory" (helm/helm#12277).
             # shellcheck disable=SC2046 # chart_args is several arguments
             h template "$release" $(chart_args "$var") -f "$values_file" | k apply --server-side -f - > /dev/null
             k wait --for=condition=Established crd --all --timeout=1m > /dev/null
