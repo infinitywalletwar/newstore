@@ -1,0 +1,166 @@
+{{- if .Values.keycloak.enabled }}
+{{- $k := .Values.keycloak }}
+{{- $image := required "keycloak.image is empty: up.sh sets it from KEYCLOAK_IMAGE in deploy/kind/versions.env with --set-string keycloak.image=<image>." $k.image }}
+{{- $labels := dict "app.kubernetes.io/name" "keycloak" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/part-of" "newstore" "app.kubernetes.io/component" "identity" }}
+{{- $selector := dict "app.kubernetes.io/name" "keycloak" "app.kubernetes.io/instance" .Release.Name }}
+---
+# The realm file Compose imports too, with each client's secret left as a placeholder Keycloak fills from keycloak-clients
+# at import. It holds the sample users' passwords, which are test data (ADR 0033).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+data:
+  newstore-realm.json: {{ .Files.Get "files/newstore-realm.json" | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  selector: {{- toYaml $selector | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# The StatefulSet's governing Service. It has no cluster IP: the pod's own name resolves through it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-headless
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- toYaml $selector | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: keycloak
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  # One copy: the sessions live in this pod's memory and the realm's users in Postgres (ADR 0033).
+  replicas: 1
+  serviceName: keycloak-headless
+  selector:
+    matchLabels: {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml (merge (dict) $selector $labels) | nindent 8 }}
+    spec:
+      serviceAccountName: keycloak
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: keycloak
+          image: {{ $image }}
+          # Production mode, not start-dev: it needs a hostname, a database and plain HTTP switched on by hand.
+          args: [start, --import-realm]
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9000 }
+          env:
+            - { name: KC_HOSTNAME, value: {{ $k.publicUrl | quote }} }
+            # Pods fetch the keys and the token endpoint at http://keycloak.identity:8080, so the back-channel URLs follow
+            # the request while tokens keep the public issuer (ADR 0012).
+            - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true" }
+            # Production mode refuses plain HTTP unless it is switched on; the Gateway ends TLS (it serves HTTP on 8180).
+            - { name: KC_HTTP_ENABLED, value: "true" }
+            # The Gateway is a proxy that ends nothing for Keycloak: it passes X-Forwarded-* headers.
+            - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_HEALTH_ENABLED, value: "true" }
+            - { name: KC_DB, value: postgres }
+            - { name: KC_DB_URL, value: {{ printf "jdbc:postgresql://%s:5432/%s" $k.database.host $k.database.name | quote }} }
+            - { name: KC_DB_POOL_MAX_SIZE, value: {{ $k.database.poolMaxSize | quote }} }
+            - name: KC_DB_USERNAME
+              valueFrom: { secretKeyRef: { name: keycloak-db, key: username } }
+            - name: KC_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: keycloak-db, key: password } }
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom: { secretKeyRef: { name: keycloak-admin, key: username } }
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: keycloak-admin, key: password } }
+          # GATEWAY_CLIENT_SECRET, ORDERS_CLIENT_SECRET, INVENTORY_CLIENT_SECRET and MEDIA_CLIENT_SECRET: the realm file's placeholders.
+          envFrom:
+            - secretRef: { name: keycloak-clients }
+          volumeMounts:
+            # One file, not the directory: a ConfigMap directory holds symlinks, and the import reads regular files only.
+            - { name: realm, mountPath: /opt/keycloak/data/import/newstore-realm.json, subPath: newstore-realm.json, readOnly: true }
+          # Health and metrics are on the management port, which the Service does not expose (Keycloak's reverse proxy guide).
+          startupProbe:
+            httpGet: { path: /health/started, port: management }
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health/live, port: management }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health/ready, port: management }
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 2
+          resources: {{- toYaml $k.resources | nindent 12 }}
+          # The root filesystem stays writable: start builds Quarkus's configuration into /opt/keycloak at every start.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: realm
+          configMap: { name: keycloak-realm }
+---
+# Keycloak admits the Gateway's proxy pods (browsers) and every pod of newstore (the services' keys and tokens), on 8080
+# only. The management port 9000 is for the kubelet's probes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $selector | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: 8080, protocol: TCP }
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $k.proxyPods.namespace }}
+          podSelector:
+            matchLabels: {{- toYaml $k.proxyPods.labels | nindent 14 }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: newstore
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak
+  namespace: identity
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  parentRefs:
+    - { name: {{ $k.route.gateway }}, namespace: {{ $k.route.namespace }}, sectionName: {{ $k.route.listener }} }
+  rules:
+    - backendRefs:
+        - { name: keycloak, port: 8080 }
+{{- end }}

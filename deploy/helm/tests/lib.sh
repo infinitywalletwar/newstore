@@ -40,8 +40,14 @@ template_ours() {
     local chart="$1" release="$2" namespace="$3" values="$4"
     shift 4
     helm dependency update --skip-refresh "$chart" > /dev/null
+    # The platform chart names no image: up.sh passes each from versions.env, and so do these checks (the options a
+    # caller gives come last and win).
+    local images=()
+    if [[ "$chart" == "$helm_dir/platform" ]]; then
+        images=(--set-string "keycloak.image=$KEYCLOAK_IMAGE")
+    fi
     helm template "$release" "$chart" --namespace "$namespace" --kube-version "$kube_version" -f "$values" \
-        --set image.tag=check "$@"
+        --set image.tag=check "${images[@]+"${images[@]}"}" "$@"
 }
 
 # The same as JSON, with each object's namespace filled in where the template leaves it to the release.

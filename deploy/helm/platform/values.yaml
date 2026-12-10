@@ -39,3 +39,20 @@ quotas:
 networkPolicies:
   enabled: false
   defaultDeny: [newstore, data, identity, stubs]
+
+# Keycloak in production mode on the cluster's Postgres, with newstore's realm (ADR 0033). The image comes from
+# KEYCLOAK_IMAGE in deploy/kind/versions.env: up.sh sets it with --set-string keycloak.image=, the chart never names a version.
+keycloak:
+  enabled: false
+  image: ""
+  # The address a browser reaches Keycloak at, and the one every token carries as its issuer (ADR 0012).
+  publicUrl: http://localhost:8180
+  database: { host: postgres-rw.data, name: keycloak, poolMaxSize: 15 }
+  resources: { requests: { cpu: 200m, memory: 640Mi }, limits: { memory: 1024Mi } }
+  # The Gateway's proxy pods (Envoy Gateway labels them with the Gateway that owns them), admitted on 8080 besides newstore's pods.
+  proxyPods:
+    namespace: envoy-gateway-system
+    labels:
+      gateway.envoyproxy.io/owning-gateway-name: newstore
+      gateway.envoyproxy.io/owning-gateway-namespace: edge
+  route: { gateway: newstore, namespace: edge, listener: keycloak }
