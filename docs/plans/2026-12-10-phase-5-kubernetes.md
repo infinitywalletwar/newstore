@@ -570,11 +570,11 @@ A job that runs `check-charts.sh`, `check-budget.sh` and `check-secrets.sh` with
 
 After Task 1 has merged: `git merge origin/main`, then `deploy/kind/up.sh`. `throwaway-postgres.sh` starts one `postgres` pod in a namespace `scratch`, creates the `catalog` role and database with a password it makes up (`openssl rand -hex 16`) and writes `newstore/catalog-db`. Install the release. Expected: the hook Job completes, two `catalog` pods are `Ready` on different workers, and through `kubectl port-forward svc/catalog 8101:8080` the search `curl -s 'http://localhost:8101/videos?q=sourdough'` has `"total":1`. Kafka, Redis and Keycloak do not exist yet: Catalog is ready without them (readiness has Postgres only), and the walkthrough shows its consumer's retries as the cluster's answer to `depends_on`. Commit: `feat(kind): Catalog runs on the cluster`.
 
-- [ ] **Step 5: First install on an empty namespace (Review Focus 2)**
+- [x] **Step 5: First install on an empty namespace (Review Focus 2)**
 
 `helm uninstall catalog`, delete the hook's leftovers, and install again with `helm upgrade --install --rollback-on-failure --wait` ([Helm 4](https://helm.sh/docs/overview/)). Expected: the hook's ServiceAccount and ConfigMap exist before its Job starts (`kubectl get events --sort-by=.lastTimestamp`), and the release ends `deployed`.
 
-- [ ] **Step 6: A migration with a wrong password (Review Focus 2, and the PID 1 item)**
+- [x] **Step 6: A migration with a wrong password (Review Focus 2, and the PID 1 item)**
 
 Change the password in `catalog-db` and run `helm upgrade` with a new image tag. Expected:
 - the Job's pods end `Error` within its deadline; none spins at 100 % CPU (`kubectl top pod`), and the container's exit code is 134 or another non-zero code, not a kill at the deadline;
@@ -583,7 +583,7 @@ Change the password in `catalog-db` and run `helm upgrade` with a new image tag.
 
 If the Job spins, apply the fallback and repeat. Restore the password. Put the output in the walkthrough.
 
-- [ ] **Step 7: A deleted pod exits by itself (Review Focus 3)**
+- [x] **Step 7: A deleted pod exits by itself (Review Focus 3)**
 
 `kubectl delete pod` one Catalog pod and time it. Expected: it is gone in under 15 s (5 s of `preStop` and a quick stop), its log has the host's "Application is shutting down" line, and `kubectl get events` shows no `Killing` with a grace-period expiry. A pod that takes 45 s was killed: apply the fallback.
 
