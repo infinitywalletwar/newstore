@@ -3,24 +3,25 @@
 #
 # Usage: deploy/helm/tests/check-charts.sh        (needs helm, jq, ruby and docker; no cluster)
 #
-# For every chart, with the kind values and a stand-in image tag:
+# For every install of a chart of ours (lib.sh, our_installs: each service chart with the kind values and a stand-in
+# image tag, the platform chart once per profile):
 #   1. helm lint --strict;
-#   2. helm template, piped to kubeconform in its container (-strict), with Kubernetes' schemas and the custom
-#      resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is listed, not skipped silently;
-#   3. for a chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh's output.
+#   2. helm template, piped to kubeconform in its container (-strict, against the cluster's Kubernetes version), with
+#      Kubernetes' schemas and the custom resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is
+#      listed, not skipped silently;
+#   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh.
+# A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
 # the same chart rendered with one more config value for the chart's workload, to see what a config change does.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
-helm_dir="$(dirname "$here")"
-repo="$(cd "$helm_dir/../.." && pwd)"
-# shellcheck source=deploy/kind/versions.env
-source "$repo/deploy/kind/versions.env"
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+here="$tests_dir"
+repo="$repo_root"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-kind_values=(-f "$helm_dir/env/kind.yaml" --set image.tag=check)
 failures=0
 fail() {
   echo "FAIL: $*" >&2
@@ -38,7 +39,7 @@ done
 
 validate() { # <rendered.yaml>: kubeconform, then the kinds it could not check
   docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -output json -ignore-missing-schemas \
-    -schema-location default -schema-location "$KUBECONFORM_CRD_SCHEMAS" < "$1" > "$work/kubeconform.json" || true
+    -kubernetes-version "${kube_version#v}" -schema-location default -schema-location "$KUBECONFORM_CRD_SCHEMAS" < "$1" > "$work/kubeconform.json" || true
   # kubeconform exits 1 on an invalid object; a missing summary means it did not run at all (no image, no network).
   jq -e -r '.summary | "  kubeconform: \(.valid) valid, \(.invalid) invalid, \(.errors) errors, \(.skipped) skipped"' \
     "$work/kubeconform.json" || { echo "INVALID: kubeconform gave no report"; return 1; }
@@ -55,8 +56,8 @@ validate() { # <rendered.yaml>: kubeconform, then the kinds it could not check
 assert() { # <chart-dir> <assertion file>
   local chart="$1" assertions="$2" workload
   workload="$(basename "$chart")"
-  "$here/render.sh" "$chart" "${kind_values[@]}" > "$work/rendered.json"
-  "$here/render.sh" "$chart" "${kind_values[@]}" \
+  "$here/render.sh" "$chart" > "$work/rendered.json"
+  "$here/render.sh" "$chart" \
     --set-string "workloads.$workload.config.ChecksumCheck=changed" > "$work/changed.json"
   while IFS= read -r line; do
     [[ -z "${line// /}" || "$line" == \#* ]] && continue
@@ -69,25 +70,34 @@ assert() { # <chart-dir> <assertion file>
   done < "$assertions"
 }
 
-while IFS= read -r chart_file; do
-  chart="$(dirname "$chart_file")"
+covered="$work/covered.txt"
+: > "$covered"
+while read -r chart release namespace values; do
   relative="${chart#"$repo"/}"
-  echo "== $relative"
+  echo "== $relative ($release, ${values#"$repo"/})"
+  echo "$chart" >> "$covered"
   helm dependency update --skip-refresh "$chart" > /dev/null
-  if grep -q '^type: library' "$chart_file"; then
-    # A library chart renders nothing by itself; its templates are checked through the charts that include them.
-    helm lint --strict "$chart" > "$work/lint.txt" || { cat "$work/lint.txt"; fail "$relative: helm lint"; }
-    continue
-  fi
-  helm lint --strict "$chart" "${kind_values[@]}" > "$work/lint.txt" || { cat "$work/lint.txt"; fail "$relative: helm lint"; }
-  if helm template "$(basename "$chart")" "$chart" --namespace newstore "${kind_values[@]}" > "$work/rendered.yaml"; then
+  helm lint --strict "$chart" --kube-version "$kube_version" -f "$values" --set image.tag=check > "$work/lint.txt" \
+    || { cat "$work/lint.txt"; fail "$relative: helm lint"; }
+  if template_ours "$chart" "$release" "$namespace" "$values" > "$work/rendered.yaml"; then
     validate "$work/rendered.yaml" || fail "$relative: kubeconform"
   else
     fail "$relative: helm template"
   fi
   assertions="$here/$(basename "$chart").assert.jq"
-  if [[ -f "$assertions" ]]; then
+  if [[ "$chart" == "$helm_dir"/services/* && -f "$assertions" ]]; then
     assert "$chart" "$assertions"
+  fi
+done < <(our_installs)
+
+while IFS= read -r chart_file; do
+  chart="$(dirname "$chart_file")"
+  relative="${chart#"$repo"/}"
+  if grep -q '^type: library' "$chart_file"; then
+    echo "== $relative (library)"
+    helm lint --strict "$chart" > "$work/lint.txt" || { cat "$work/lint.txt"; fail "$relative: helm lint"; }
+  elif ! grep -qxF "$chart" "$covered"; then
+    fail "$relative is a chart that no install in tests/lib.sh (our_installs) renders"
   fi
 done < <(find "$helm_dir" -name Chart.yaml -not -path '*/charts/*' | sort)
 

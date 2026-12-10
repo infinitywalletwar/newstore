@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a secret value is in git: in a values file, in a ConfigMap a chart of ours renders, or as a Secret with
-# data that a chart of ours renders (AGENTS.md, "Cluster": a chart names the Secret it reads and never holds a value).
+# data that a chart of ours renders (every install of lib.sh's our_installs) (AGENTS.md, "Cluster": a chart names the Secret it reads and never holds a value).
 #
 # Usage: deploy/helm/tests/check-secrets.sh [values file …]   (needs helm, jq and ruby; no cluster)
 #        With arguments it checks those values files only, e.g. a copy with a planted password.
@@ -15,14 +15,13 @@
 set -euo pipefail
 shopt -s nullglob
 
-here="$(cd "$(dirname "$0")" && pwd)"
-helm_dir="$(dirname "$here")"
-repo="$(cd "$helm_dir/../.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+here="$tests_dir"
+repo="$repo_root"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# shellcheck disable=SC2016 # $stdin is Ruby's, not the shell's
-to_json() { ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream($stdin.read).compact)'; }
 
 # Emits "<location>\t<why>" for each finding in a JSON array of documents; $prefix starts the location.
 findings() {
@@ -62,14 +61,13 @@ fi
 
 : > "$work/findings.txt"
 for file in "${values_files[@]}"; do
-  to_json < "$file" | findings "${file#"$repo"/}:" >> "$work/findings.txt"
+  yaml_to_json < "$file" | findings "${file#"$repo"/}:" >> "$work/findings.txt"
 done
 if [[ $# -eq 0 ]]; then
-  for chart in "$helm_dir"/services/*/; do
-    chart="${chart%/}"
-    "$here/render.sh" "$chart" -f "$helm_dir/env/kind.yaml" --set image.tag=check > "$work/rendered.json"
+  while read -r chart release namespace values; do
+    render_ours "$chart" "$release" "$namespace" "$values" > "$work/rendered.json"
     rendered_findings "${chart#"$repo"/}" "$work/rendered.json" >> "$work/findings.txt"
-  done
+  done < <(our_installs)
 fi
 
 # Every allowed location needs its reason.

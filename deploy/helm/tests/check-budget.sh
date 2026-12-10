@@ -4,26 +4,31 @@
 # Usage: deploy/helm/tests/check-budget.sh [values file …]   (needs helm, jq and ruby; no cluster)
 #        Extra values files are added to every service chart's render, e.g. a copy with a planted request.
 #
-# It reads rendered objects only: every chart of ours with the kind values. A pod's memory is the sum of its
-# containers' (or its largest init container's, if that is more), with a LimitRange's defaults for a container that
-# names none, times its copies. It fails when:
+# It reads rendered objects only: every install of a chart of ours (lib.sh, our_installs), and every add-on of
+# deploy/kind/lib.sh at its pin with its values file. A pod's memory is the sum of its containers' (or its largest
+# init container's, if that is more), with a LimitRange's defaults for a container that names none, times its copies;
+# a DaemonSet's pod counts once per node. It fails when:
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
 #   2. limits at rest plus Kubernetes itself are above 14,541 MiB (limits may overcommit, up to the ceiling);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      or hook Job there) and, in newstore, the k6 Job;
 #   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
-#      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for.
+#      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for;
+#   5. a container has no memory request or limit and no LimitRange gives one.
+# A hook Job (a chart's helm.sh/hook) runs during an install or upgrade and is gone at rest; each is listed with its
+# numbers, and counts as the surge pod of its namespace's quota.
 set -euo pipefail
 shopt -s nullglob
 
-here="$(cd "$(dirname "$0")" && pwd)"
-helm_dir="$(dirname "$here")"
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# MiB. Kubernetes itself (the kubelets and the control plane's static pods) is the plan's estimate until ADR 0028
-# records Task 1's measurement; the ceilings and the k6 Job are Global Constraints of the Phase 5 plan.
-kubernetes=1650
+# MiB. Kubernetes itself (the control plane node's static pods, and each node's kubelet, containerd, kindnet and
+# kube-proxy) as docker stats measured it (ADR 0028). The ceilings and the k6 Job are Global Constraints of the
+# Phase 5 plan.
+kubernetes=1668
 requests_ceiling=12288
 limits_ceiling=14541
 k6_job_requests=512
@@ -36,11 +41,18 @@ for file in "$@"; do
   extra_values+=(-f "$file")
 done
 
-# Every service chart, rendered as up.sh installs it: into newstore, with the kind values.
-for chart in "$helm_dir"/services/*/; do
-  "$here/render.sh" "$chart" -f "$helm_dir/env/kind.yaml" --set image.tag=check ${extra_values[@]+"${extra_values[@]}"} \
-    | jq '[.[] | .metadata.namespace //= "newstore"]'
-done | jq -s 'add // []' > "$work/objects.json"
+{
+  while read -r chart release namespace values; do
+    if [[ "$chart" == "$helm_dir"/services/* ]]; then
+      render_ours "$chart" "$release" "$namespace" "$values" ${extra_values[@]+"${extra_values[@]}"}
+    else
+      render_ours "$chart" "$release" "$namespace" "$values"
+    fi
+  done < <(our_installs)
+  while read -r release namespace var; do
+    render_addon "$release" "$namespace" "$var"
+  done < <(addons)
+} | jq -s 'add // []' > "$work/objects.json"
 
 jq -r \
   --argjson kubernetes "$kubernetes" --argjson requests_ceiling "$requests_ceiling" \
@@ -96,6 +108,7 @@ jq -r \
       (if $limits > $limits_ceiling then "FAIL limits at rest are above \($limits_ceiling) MiB" else empty end),
       "requests with every autoscaler at its maximum: \($requests_most) MiB of \($requests_ceiling)",
       (if $requests_most > $requests_ceiling then "FAIL requests at the autoscalers'"'"' maximum are above \($requests_ceiling) MiB" else empty end),
+      ($pods[] | select(.hook) | "transient, a hook Job: \(.namespace) \(.name), \(.requests) / \(.limits) MiB"),
       ($namespaces[] as $ns
         | ($pods | map(select(.namespace == $ns))) as $here
         | ([$here[] | select(.hook | not) | .rest * .requests] | add // 0) as $r

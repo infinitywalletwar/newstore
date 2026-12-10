@@ -1,24 +1,21 @@
 #!/usr/bin/env bash
-# Prints a chart's rendered objects as one JSON array, so a check can ask jq about them.
+# Prints a service chart's rendered objects as one JSON array, so a check can ask jq about them.
 #
 # Usage: deploy/helm/tests/render.sh <chart-dir> [helm template options …]
-#        e.g. render.sh deploy/helm/services/catalog -f deploy/helm/env/kind.yaml --set image.tag=check
+#        e.g. render.sh deploy/helm/services/catalog --set workloads.catalog.replicas=3
 #
-# The release is named after the chart's directory and rendered into the namespace newstore, as up.sh installs it.
-# Hooks are included: the migration Job is part of what a chart writes. The Mac has no yq, so Ruby's YAML and JSON
-# libraries turn helm's YAML stream into JSON (`YAML.load_stream`); empty documents are dropped.
+# The chart is rendered as up.sh installs it: the release named after the chart's directory, in the namespace
+# newstore, with deploy/helm/env/kind.yaml and a stand-in image tag (check). Hooks are included: the migration Job is
+# part of what a chart writes.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
   echo "usage: $0 <chart-dir> [helm template options …]" >&2
   exit 2
 fi
-chart="$1"
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+chart="${1%/}"
 shift
 
-# A service chart takes the library from ../../newstore-service (a file:// dependency), which helm copies into the
-# chart's charts/ directory; git ignores that copy, so it is made again here.
-helm dependency update --skip-refresh "$chart" > /dev/null
-# shellcheck disable=SC2016 # $stdin is Ruby's, not the shell's
-helm template "$(basename "$chart")" "$chart" --namespace newstore "$@" \
-  | ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream($stdin.read).compact)'
+render_ours "$chart" "$(basename "$chart")" newstore "$helm_dir/env/kind.yaml" "$@"
