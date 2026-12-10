@@ -6,11 +6,12 @@
 #        With arguments it checks those values files only, e.g. a copy with a planted password.
 #
 # What looks like a credential:
-#   - a value with "password=" in it, in any case (a connection string with its password);
+#   - a value with "password=", "pwd=" or "psw=" in it, in any case (a connection string with its password; Npgsql
+#     reads PSW and PWD as Password, NpgsqlConnectionStringBuilder);
 #   - a private key ("-----BEGIN … PRIVATE KEY-----");
 #   - a non-empty literal under a key with a word password, passwd, secret, token, key, apikey or credentials in it,
-#     split at camelCase, "_", "-", "." and "__" (so Auth__ClientSecret is one and keycloakUrl is not). The entries of
-#     a workload's `secrets` list are exempt: `secret` and `key` there name a Secret and its key, not a value.
+#     split at camelCase, "_", "-", "." and "__" (so Auth__ClientSecret is one and keycloakUrl is not). In an entry of
+#     a workload's `secrets` list only `secret` and `key` are exempt: they name a Secret and its key, not a value.
 # A known exception is a line of secrets-allowed.txt: the location this script prints, then "#" and the reason.
 set -euo pipefail
 shopt -s nullglob
@@ -34,10 +35,11 @@ findings() {
     def check($path; $value):
       ($path | map(tostring) | join(".")) as $where
       | ($value | tostring) as $text
-      | if ($text | test("password\\s*="; "i")) then "\($prefix)\($where)\tholds a password="
+      | if ($text | test("(password|pwd|psw)\\s*="; "i")) then "\($prefix)\($where)\tholds a password="
         elif ($text | test("-----BEGIN [A-Z ]*PRIVATE KEY-----")) then "\($prefix)\($where)\tholds a private key"
         elif ($path[-1] | named_like_a_credential) and ($value | type) != "boolean" and $text != ""
-          and (($path | length) >= 3 and $path[-3] == "secrets" and ($path[-2] | type) == "number" | not)
+          and (($path | length) >= 3 and $path[-3] == "secrets" and ($path[-2] | type) == "number"
+            and ($path[-1] == "secret" or $path[-1] == "key") | not)
           then "\($prefix)\($where)\tis a literal under a key named like a credential"
         else empty end;
     .[] | . as $doc | paths(scalars) as $p | check($p; $doc | getpath($p))'

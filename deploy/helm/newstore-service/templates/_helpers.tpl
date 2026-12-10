@@ -40,6 +40,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "newstore-service.validate" -}}
 {{- $root := . -}}
 {{- range $name, $w := .Values.workloads }}
+{{- if not $w.component }}
+{{- fail (printf "workloads.%s has no component: it is the label app.kubernetes.io/component (api, worker, courier or web)." $name) }}
+{{- end }}
 {{- $scaling := $w.autoscaling | default dict }}
 {{- if not (has $scaling.mode (list "none" "hpa")) }}
 {{- fail (printf "workloads.%s.autoscaling.mode is %q: it must be none (a fixed number of copies) or hpa." $name (toString $scaling.mode)) }}
@@ -48,6 +51,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- fail (printf "workloads.%s.autoscaling.min (%d) is above its max (%d): lower min or raise max." $name (int $scaling.min) (int $scaling.max)) }}
 {{- end }}
 {{- range $index, $secret := $w.secrets }}
+{{- if not $secret.env }}
+{{- fail (printf "workloads.%s.secrets[%d] (Secret %s) has no env: name the environment variable that receives it." $name $index (toString $secret.secret)) }}
+{{- end }}
 {{- if not $secret.key }}
 {{- fail (printf "workloads.%s.secrets[%d] (env %s) has no key: name the key of Secret %s to read." $name $index (toString $secret.env) (toString $secret.secret)) }}
 {{- end }}

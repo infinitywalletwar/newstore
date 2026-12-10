@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # Adds up the memory the cluster's pods ask for and fails when it breaks the memory rule (AGENTS.md, "Cluster").
 #
-# Usage: deploy/helm/tests/check-budget.sh [values file …]   (needs helm, jq and ruby; no cluster)
-#        Extra values files are added to every service chart's render, e.g. a copy with a planted request.
+# Usage: deploy/helm/tests/check-budget.sh [values file …] [--objects manifest.yaml …]   (needs helm, jq and ruby)
+#        A values file is added to every service chart's render, e.g. a copy with a planted request; --objects adds
+#        the objects of a manifest as they are, e.g. a planted custom resource. Neither needs a cluster.
 #
 # It reads rendered objects only: every install of a chart of ours (lib.sh, our_installs), and every add-on of
 # deploy/kind/lib.sh at its pin with its values file. A pod's memory is the sum of its containers' (or its largest
 # init container's, if that is more), with a LimitRange's defaults for a container that names none, times its copies;
-# a DaemonSet's pod counts once per node. It fails when:
+# a DaemonSet's pod counts once per node. An operator's pods are read from its custom resource: CloudNativePG's
+# Cluster, Strimzi's KafkaNodePool and Envoy Gateway's EnvoyProxy. It fails when:
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
 #   2. limits at rest plus Kubernetes itself are above 14,541 MiB (limits may overcommit, up to the ceiling);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      or hook Job there) and, in newstore, the k6 Job;
 #   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
 #      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for;
-#   5. a container has no memory request or limit and no LimitRange gives one.
+#   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none.
 # A hook Job (a chart's helm.sh/hook) runs during an install or upgrade and is gone at rest; each is listed with its
 # numbers, and counts as the surge pod of its namespace's quota.
 set -euo pipefail
@@ -37,8 +39,12 @@ k6_job_limits=1024
 nodes=3
 
 extra_values=()
-for file in "$@"; do
-  extra_values+=(-f "$file")
+extra_objects=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --objects) extra_objects+=("$2"); shift 2 ;;
+    *) extra_values+=(-f "$1"); shift ;;
+  esac
 done
 
 {
@@ -52,6 +58,9 @@ done
   while read -r release namespace var; do
     render_addon "$release" "$namespace" "$var"
   done < <(addons)
+  for file in ${extra_objects[@]+"${extra_objects[@]}"}; do
+    yaml_to_json < "$file"
+  done
 } | jq -s 'add // []' > "$work/objects.json"
 
 jq -r \
@@ -76,7 +85,7 @@ jq -r \
   | ([$all[] | select(.kind == "HorizontalPodAutoscaler")
       | {("\(.metadata.namespace)/\(.spec.scaleTargetRef.kind)/\(.spec.scaleTargetRef.name)"):
           {min: (.spec.minReplicas // 1), max: .spec.maxReplicas}}] | add // {}) as $scalers
-  | [$all[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job")
+  | ([$all[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job")
       | .metadata.namespace as $ns
       | $scalers["\($ns)/\(.kind)/\(.metadata.name)"] as $scaler
       | .spec.template.spec as $pod
@@ -91,7 +100,25 @@ jq -r \
         rest: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.min // .spec.replicas // 1) end),
         most: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.max // .spec.replicas // 1) end),
         requests: memory("requests"), limits: memory("limits")
-      }] as $all_pods
+      }]
+  # The pods an operator runs, read from its custom resource (ruling P4): copies × the resources it asks for.
+  # The copies default to 1 where the schema says so (CloudNativePG: instances; Envoy Gateway: "Defaults to 1");
+  # a Strimzi node pool must name its replicas. An EnvoyProxy is counted in its own namespace; neither that
+  # namespace nor the one its pods run in has a quota.
+  + [$all[]
+      | (if (.apiVersion | startswith("postgresql.cnpg.io/")) and .kind == "Cluster" then
+           {copies: (.spec.instances // 1), resources: .spec.resources}
+         elif (.apiVersion | startswith("kafka.strimzi.io/")) and .kind == "KafkaNodePool" then
+           {copies: .spec.replicas, resources: .spec.resources}
+         elif (.apiVersion | startswith("gateway.envoyproxy.io/")) and .kind == "EnvoyProxy" then
+           .spec.provider.kubernetes.envoyDeployment
+           | {copies: (.replicas // 1), resources: .container.resources}
+         else empty end) as $custom
+      | {
+          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false,
+          rest: $custom.copies, most: $custom.copies,
+          requests: ($custom.resources.requests.memory | mib), limits: ($custom.resources.limits.memory | mib)
+        }]) as $all_pods
   | ($all_pods | map(select(.requests == null or .limits == null))) as $unbounded
   | ($all_pods | map(.requests //= 0 | .limits //= 0)) as $pods
   | ($pods | map(select(.hook | not))) as $resident
@@ -101,7 +128,7 @@ jq -r \
   | (total(.most * .requests) + $kubernetes) as $requests_most
   | ($resident | map(.namespace) | unique) as $namespaces
   | [
-      ($unbounded[] | "FAIL \(.namespace) \(.name): a container has no memory request or limit, and no LimitRange gives one"),
+      ($unbounded[] | "FAIL \(.namespace) \(.name): a container or custom resource has no memory request or limit, and no LimitRange gives one"),
       "requests at rest: \($requests) MiB of \($requests_ceiling) (Kubernetes itself \($kubernetes))",
       (if $requests > $requests_ceiling then "FAIL requests at rest are above \($requests_ceiling) MiB" else empty end),
       "limits at rest: \($limits) MiB of \($limits_ceiling)",
