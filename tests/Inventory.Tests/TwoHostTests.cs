@@ -2,6 +2,7 @@ using System.Text.Json;
 
 using Confluent.Kafka;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 using NewStore.Contracts.Inventory;
@@ -21,6 +22,9 @@ public sealed class TwoHostTests(ConditionalUpdateFixture fixture, KafkaServer k
     public async Task Two_hosts_release_an_expired_reservation_once()
     {
         await using var second = fixture.StartSecondHost();
+        // A second host of its own that runs on the fixture's clock: one Advance wakes both sweepers.
+        Assert.NotSame(fixture.Services, second.Services);
+        Assert.Same(fixture.Clock, second.Services.GetRequiredService<TimeProvider>());
         var errorsBefore = ErrorCount();
         using var client = fixture.CreateClient();
         var edition = await client.CreateEditionAsync(copies: 40);

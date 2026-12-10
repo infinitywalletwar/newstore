@@ -127,8 +127,8 @@ public static class GatewayOptionsExtensions
         IPAddress.TryParse(value, out var address) && string.Equals(address.ToString(), value, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// A network in CIDR form with at least one bit of prefix. <c>IPNetwork.TryParse</c> needs the <c>/prefix</c> and refuses an address
-    /// with bits set after it, so <c>10.244.0.0</c> and <c>10.244.1.7/16</c> fail; a prefix of 0 would trust every sender.
+    /// A network in CIDR form with at least one bit of prefix. <c>IPNetwork.TryParse</c> needs the <c>/prefix</c>, so <c>10.244.0.0</c>
+    /// and <c>pods</c> fail; a prefix of 0 would trust every sender, so <c>0.0.0.0/0</c> and <c>::/0</c>, which parse, are refused here.
     /// </summary>
     private static bool IsNetwork(string value) => IPNetwork.TryParse(value, out var network) && network.PrefixLength > 0;
 }

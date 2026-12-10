@@ -48,18 +48,18 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
         try
         {
             await Scenario.EventuallyAsync(
-                async () => await MemberCountAsync(admin, scenario.ClientId, ct) == 1, s_wait, "the consumer has joined its group");
+                async () => await MemberCountAsync(admin, scenario.ClientId) == 1, s_wait, "the consumer has joined its group");
         }
         finally
         {
-            // The session timeout is 45 s (librdkafka's default, not changed here): a member that only vanished would stay
-            // that long. Leaving the group takes seconds, because Close() sends LeaveGroup.
+            // The session timeout is 45 s (librdkafka's default, "session.timeout.ms", not changed here): a member that only vanished
+            // would stay that long. Close() "alerts the group coordinator that the consumer is exiting the group", so it leaves at once.
             await host.StopAsync(ct);
             host.Dispose();
         }
 
         await Scenario.EventuallyAsync(
-            async () => await MemberCountAsync(admin, scenario.ClientId, ct) == 0, TimeSpan.FromSeconds(5), "the group has no member");
+            async () => await MemberCountAsync(admin, scenario.ClientId) == 0, TimeSpan.FromSeconds(5), "the group has no member");
     }
 
     [Fact]
@@ -116,10 +116,9 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
         Assert.Equal(Rows, distinct);
     }
 
-    private static async Task<int> MemberCountAsync(IAdminClient admin, string group, CancellationToken ct)
+    private static async Task<int> MemberCountAsync(IAdminClient admin, string group)
     {
         var result = await admin.DescribeConsumerGroupsAsync([group], new DescribeConsumerGroupsOptions { RequestTimeout = TimeSpan.FromSeconds(5) });
-        _ = ct;
         return result.ConsumerGroupDescriptions.Single().Members.Count;
     }
 

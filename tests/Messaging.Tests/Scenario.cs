@@ -117,7 +117,17 @@ internal sealed class Scenario
         var deadline = Stopwatch.StartNew();
         while (results.Count < count && deadline.Elapsed < timeout)
         {
-            var result = consumer.Consume(TimeSpan.FromMilliseconds(200));
+            ConsumeResult<string, string>? result;
+            try
+            {
+                result = consumer.Consume(TimeSpan.FromMilliseconds(200));
+            }
+            catch (ConsumeException ex) when (ex.Error.Code == ErrorCode.UnknownTopicOrPart)
+            {
+                // The topic was created a moment ago and this broker's metadata may not list it yet: ask again until the deadline.
+                continue;
+            }
+
             if (result is not null)
             {
                 results.Add(result);
