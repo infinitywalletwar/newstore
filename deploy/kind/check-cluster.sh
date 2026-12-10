@@ -6,6 +6,7 @@
 # Usage: deploy/kind/check-cluster.sh   (removes the two pods and the policy it creates, also when it fails)
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 ns=newstore

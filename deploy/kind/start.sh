@@ -5,6 +5,7 @@
 # Usage: deploy/kind/start.sh
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 refuse_beside_compose

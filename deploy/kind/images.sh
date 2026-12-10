@@ -9,6 +9,7 @@
 # never share a tag.
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 cd "$repo_root"
 

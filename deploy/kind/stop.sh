@@ -5,6 +5,7 @@
 # Usage: deploy/kind/stop.sh
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 nodes="$(kind get nodes --name "$cluster_name")"
@@ -14,4 +15,4 @@ if [ -z "$nodes" ]; then
 fi
 # shellcheck disable=SC2086 # one argument per node
 docker stop $nodes > /dev/null
-echo "stopped: $(echo $nodes)"
+echo "stopped: ${nodes//$'\n'/ }"

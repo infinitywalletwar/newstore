@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034 # the variables are for the scripts that source this file
 # Shared by the scripts in deploy/kind/. Source it; it does nothing on its own.
 # Written for bash 3.2 (the Mac's /bin/bash) as well as CI's bash 5: no associative arrays, no mapfile.
 

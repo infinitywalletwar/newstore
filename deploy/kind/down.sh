@@ -4,6 +4,7 @@
 # Usage: deploy/kind/down.sh [--registry]   (--registry also removes the registry container and its images)
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 case "${1:-}" in "" | --registry) ;; *) echo "unknown argument: $1" >&2; exit 2 ;; esac

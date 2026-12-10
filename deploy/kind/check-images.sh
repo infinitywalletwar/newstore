@@ -6,14 +6,18 @@
 # Usage: deploy/kind/check-images.sh   (needs Docker with buildx, Helm and jq; reads registries, changes nothing)
 set -euo pipefail
 
+# shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 failures=()
+checked=0
 
 # An image passes when its index lists both platforms. A single-platform manifest has no index, so it fails too.
 check_image() {
     local name="$1" image="$2" raw platforms
-    if ! raw="$(docker buildx imagetools inspect --raw "$image" 2>&1)"; then
+    checked=$(( checked + 1 ))
+    # < /dev/null: the callers read their lists from stdin, which docker must not take.
+    if ! raw="$(docker buildx imagetools inspect --raw "$image" 2>&1 < /dev/null)"; then
         failures+=("$name ($image): not found: ${raw##*$'\n'}")
         return
     fi
@@ -47,13 +51,13 @@ while read -r release namespace var; do
         failures+=("$release: helm template failed at ${!var}")
         continue
     fi
-    for image in $(grep -oE "$image_pattern" <<<"$rendered" | sort -u); do
+    while read -r image; do
         check_image "$release" "$image"
-    done
+    done < <(grep -oE "$image_pattern" <<<"$rendered" | sort -u)
 done < <(addons)
 
 if [ "${#failures[@]}" -gt 0 ]; then
     printf 'FAIL %s\n' "${failures[@]}" >&2
     exit 1
 fi
-echo "every pin exists, and every image, the add-ons' own included, has linux/arm64 and linux/amd64"
+echo "every pin exists, and all $checked images, the add-ons' own included, have linux/arm64 and linux/amd64"
