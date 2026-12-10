@@ -649,7 +649,7 @@ Commit: `feat(platform): Postgres from CloudNativePG, a database and a role per 
 
 Expected: `kubectl wait --for=condition=Ready kafka/kafka -n data` within 5 minutes; a throwaway client pod with the Kafka label lists topics on `kafka-kafka-bootstrap.data:9092` and one without it cannot connect; `redis-cli -a` with the Secret's password answers `PONG` and without it `NOAUTH`. Commit: `feat(platform): Kafka from Strimzi and a password-protected Redis`.
 
-- [ ] **Step 5: Catalog on the real data**
+- [x] **Step 5: Catalog on the real data**
 
 Remove the throwaway Postgres. Install `catalog` again. Expected: the hook migrates and seeds the real database; the pods are ready; `inventory.editions` and `media.videos` exist with 3 partitions each (`kafka-topics.sh --describe` in the Kafka pod); the search through a port-forward still has `"total":1`. Then measure: `kubectl top pods -n data` against the requests, into ADR 0030.
 

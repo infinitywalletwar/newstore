@@ -5,13 +5,13 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster, addons, stubs, platform, scratch (until Task 4: a throwaway Postgres and Kafka), services
+# Steps, in order: cluster, addons, stubs, platform, services
 set -euo pipefail
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster addons stubs platform scratch services)
+steps=(cluster addons stubs platform services)
 values=""
 from=""
 only=""
@@ -156,12 +156,6 @@ step_platform() {
     k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null
     k wait --for=condition=Ready kafka/kafka -n data --timeout=5m > /dev/null
     echo "platform: Postgres and Kafka are ready"
-}
-
-# A stand-in for Task 4's data layer: one Postgres and one Kafka in the namespace scratch, and the Secrets Catalog
-# reads. Task 4 deletes this step and the script.
-step_scratch() {
-    "$repo_root/deploy/helm/tests/throwaway-postgres.sh"
 }
 
 # newstore's own services, one release each in the order of services.txt (ADR 0029). The images are built and pushed

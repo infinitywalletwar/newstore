@@ -278,7 +278,7 @@ jobs:
         run: deploy/kind/check-cluster.sh
       - name: Catalog runs on the cluster
         # Two Ready pods, none restarted, and the search through a port-forward, as an operator reaches one service
-        # (ADR 0028). Against the throwaway Postgres and Kafka of up.sh's step scratch until Task 4.
+        # (ADR 0028). Against the real data layer: CloudNativePG's Postgres and Strimzi's Kafka.
         run: |
           selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
           kubectl -n newstore get pods -l "$selector" -o wide
