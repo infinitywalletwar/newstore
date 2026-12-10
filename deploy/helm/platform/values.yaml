@@ -49,6 +49,9 @@ keycloak:
   publicUrl: http://localhost:8180
   database: { host: postgres-rw.data, name: keycloak, poolMaxSize: 15 }
   resources: { requests: { cpu: 200m, memory: 640Mi }, limits: { memory: 1024Mi } }
+  # Where the Gateway's proxy pods come from: the pod network of deploy/kind/cluster.yaml. Their addresses are not fixed, so the
+  # whole network is trusted to set X-Forwarded-* headers; addresses outside it are not.
+  trustedProxies: 10.244.0.0/16
   # The Gateway's proxy pods (Envoy Gateway labels them with the Gateway that owns them), admitted on 8080 besides newstore's pods.
   proxyPods:
     namespace: envoy-gateway-system

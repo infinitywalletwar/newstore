@@ -48,6 +48,17 @@ our_installs() {
     done
 }
 
+# The parts of the platform chart that have an assertion file (tests/platform-<part>.assert.jq), one per line. A profile
+# turns a part on only later, so checks that read rendered objects render these parts too: <part> is "--set <part>.enabled=true".
+platform_parts() {
+    local file name
+    for file in "$tests_dir"/platform-*.assert.jq; do
+        [[ -e "$file" ]] || continue
+        name="$(basename "$file" .assert.jq)"
+        echo "${name#platform-}"
+    done
+}
+
 # Renders one install of ours as YAML: <chart dir> <release> <namespace> <values file> [more helm options …].
 # A service chart takes the library as a file:// dependency, which helm copies into its charts/ directory; git ignores
 # that copy, so it is made again here.

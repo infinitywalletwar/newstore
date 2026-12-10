@@ -24,6 +24,8 @@ shopt -s nullglob
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# Read the installs first: a failure inside a process substitution would end the loop quietly, with the rest unchecked.
+installs="$(our_installs)" || exit 1
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -54,7 +56,7 @@ done
     else
       render_ours "$chart" "$release" "$namespace" "$values"
     fi
-  done < <(our_installs)
+  done <<< "$installs"
   while read -r release namespace var; do
     render_addon "$release" "$namespace" "$var"
   done < <(addons)

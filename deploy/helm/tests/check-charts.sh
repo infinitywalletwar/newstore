@@ -24,6 +24,8 @@ set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# Read the installs first: a failure inside a process substitution would end the loop quietly, with the rest unchecked.
+installs="$(our_installs)" || exit 1
 here="$tests_dir"
 repo="$repo_root"
 work="$(mktemp -d)"
@@ -133,7 +135,7 @@ while read -r chart release namespace values; do
   if [[ "$chart" == "$helm_dir"/services/* && -f "$refusals" ]]; then
     refuse "$chart" "$release" "$namespace" "$values" "$refusals"
   fi
-done < <(our_installs)
+done <<< "$installs"
 
 # A part of the platform chart that no profile turns on yet is rendered here with its flag set.
 for assertions in "$here"/platform-*.assert.jq "$here"/platform-*.refusals; do

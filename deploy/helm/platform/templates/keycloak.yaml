@@ -54,7 +54,8 @@ metadata:
   namespace: identity
   labels: {{- toYaml $labels | nindent 4 }}
 spec:
-  # One copy: the sessions live in this pod's memory and the realm's users in Postgres (ADR 0033).
+  # One copy, for the memory budget (640 / 1,024 MiB each) and because a second copy was never tried here. Users, realm and
+  # user sessions are in Postgres, so a restart loses none of them (ADR 0033).
   replicas: 1
   serviceName: keycloak-headless
   selector:
@@ -81,10 +82,12 @@ spec:
             # Pods fetch the keys and the token endpoint at http://keycloak.identity:8080, so the back-channel URLs follow
             # the request while tokens keep the public issuer (ADR 0012).
             - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true" }
-            # Production mode refuses plain HTTP unless it is switched on; the Gateway ends TLS (it serves HTTP on 8180).
+            # Production mode refuses plain HTTP unless it is switched on; the Gateway's listener on 8180 speaks plain HTTP.
             - { name: KC_HTTP_ENABLED, value: "true" }
-            # The Gateway is a proxy that ends nothing for Keycloak: it passes X-Forwarded-* headers.
+            # The Gateway is a proxy that ends nothing for Keycloak: it passes X-Forwarded-* headers. Only addresses of the pod
+            # network may set them (the option's default trusts every address).
             - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_PROXY_TRUSTED_ADDRESSES, value: {{ $k.trustedProxies | quote }} }
             - { name: KC_HEALTH_ENABLED, value: "true" }
             - { name: KC_DB, value: postgres }
             - { name: KC_DB_URL, value: {{ printf "jdbc:postgresql://%s:5432/%s" $k.database.host $k.database.name | quote }} }
