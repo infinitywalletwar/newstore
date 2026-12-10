@@ -1,0 +1,167 @@
+using System.Text.Json;
+
+using Confluent.Kafka;
+using Confluent.Kafka.Admin;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+using NewStore.Messaging.Outbox;
+using NewStore.ServiceDefaults;
+
+namespace NewStore.Messaging.Tests;
+
+/// <summary>
+/// What a pod does on SIGTERM, as far as messaging goes (Phase 5, topic "probes and graceful shutdown"). <c>StopAsync</c> is what
+/// the host runs when <c>ConsoleLifetime</c> gets the signal, so these tests stop a host the same way.
+/// </summary>
+public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
+{
+    private static readonly TimeSpan s_wait = TimeSpan.FromSeconds(30);
+
+    [Fact]
+    public void Service_defaults_write_the_shutdown_timeout_down()
+    {
+        // The chart's grace period (45 s) is the preStop sleep (5 s) plus this value plus room: the two numbers belong together.
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.AddServiceDefaults();
+        using var host = builder.Build();
+
+        var hostOptions = host.Services.GetRequiredService<IOptions<HostOptions>>().Value;
+
+        Assert.Equal(ServiceDefaultsExtensions.ShutdownTimeout, hostOptions.ShutdownTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(30), ServiceDefaultsExtensions.ShutdownTimeout);
+    }
+
+    [Fact]
+    public async Task Stopping_a_consumer_leaves_the_group_at_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scenario = await Scenario.CreateAsync(postgres, kafka);
+        var host = await scenario.StartHostAsync(
+            scenario.ClientId,
+            b => b.AddHandler<ThingCreated, CreateThingHandler>(scenario.Topic),
+            services: s => s.AddSingleton(new HandlerProbe()));
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = scenario.BootstrapServers }).Build();
+        try
+        {
+            await Scenario.EventuallyAsync(
+                async () => await MemberCountAsync(admin, scenario.ClientId, ct) == 1, s_wait, "the consumer has joined its group");
+        }
+        finally
+        {
+            // The session timeout is 45 s (librdkafka's default, not changed here): a member that only vanished would stay
+            // that long. Leaving the group takes seconds, because Close() sends LeaveGroup.
+            await host.StopAsync(ct);
+            host.Dispose();
+        }
+
+        await Scenario.EventuallyAsync(
+            async () => await MemberCountAsync(admin, scenario.ClientId, ct) == 0, TimeSpan.FromSeconds(5), "the group has no member");
+    }
+
+    [Fact]
+    public async Task Stopping_the_relay_leaves_unsent_rows_for_another_relay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const int Rows = 600;
+        var scenario = await Scenario.CreateAsync(postgres, kafka);
+        var ids = new List<Guid>();
+        await using (var seed = scenario.OpenContext())
+        {
+            for (var i = 0; i < Rows; i++)
+            {
+                var created = ThingCreated.New($"thing-{i}");
+                ids.Add(created.EventId);
+                seed.Add(new OutboxMessage
+                {
+                    Id = created.EventId,
+                    Topic = scenario.Topic,
+                    Key = created.ThingId.ToString(),
+                    Type = typeof(ThingCreated).FullName!,
+                    Payload = JsonSerializer.Serialize(created),
+                    OccurredAt = created.OccurredAt,
+                });
+            }
+
+            await seed.SaveChangesAsync(ct);
+        }
+
+        // One row per batch, so a stop finds the relay with most of the table still unsent.
+        using var first = await scenario.StartHostAsync("relay-a", options: o => o.RelayBatchSize = 1);
+        await using var probe = scenario.OpenContext();
+        await Scenario.EventuallyAsync(
+            async () => await probe.Set<OutboxMessage>().AsNoTracking().AnyAsync(m => m.PublishedAt != null, ct),
+            s_wait,
+            "the first relay has published a row");
+
+        await first.StopAsync(ct);
+
+        var leftBehind = await probe.Set<OutboxMessage>().AsNoTracking().CountAsync(m => m.PublishedAt == null, ct);
+        Assert.InRange(leftBehind, 1, Rows - 1);
+
+        // A second relay, as another pod, takes what is left.
+        using var second = await scenario.StartHostAsync("relay-b", options: o => o.RelayBatchSize = 50);
+        await Scenario.EventuallyAsync(
+            async () => !await probe.Set<OutboxMessage>().AsNoTracking().AnyAsync(m => m.PublishedAt == null, ct),
+            s_wait,
+            "the second relay has published every row");
+
+        // Every message reached the topic. A message may be there twice (a stop between Kafka's acknowledgement and the commit is
+        // a duplicate, which the consumer's inbox absorbs), so the test counts duplicates and does not limit them.
+        var (distinct, total) = await ReadTopicAsync(scenario, ids, s_wait);
+        TestContext.Current.SendDiagnosticMessage($"{Rows} rows, {distinct} distinct message ids on the topic, {total - distinct} duplicate(s).");
+        Assert.Equal(Rows, distinct);
+    }
+
+    private static async Task<int> MemberCountAsync(IAdminClient admin, string group, CancellationToken ct)
+    {
+        var result = await admin.DescribeConsumerGroupsAsync([group], new DescribeConsumerGroupsOptions { RequestTimeout = TimeSpan.FromSeconds(5) });
+        _ = ct;
+        return result.ConsumerGroupDescriptions.Single().Members.Count;
+    }
+
+    /// <summary>Reads the topic until every id was seen or the time ran out, then a little more, to count duplicates.</summary>
+    private static async Task<(int Distinct, int Total)> ReadTopicAsync(Scenario scenario, List<Guid> expected, TimeSpan timeout)
+    {
+        using var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
+        {
+            BootstrapServers = scenario.BootstrapServers,
+            GroupId = $"shutdown-reader-{Guid.NewGuid():N}",
+            AutoOffsetReset = AutoOffsetReset.Earliest,
+            EnableAutoCommit = false,
+        }).Build();
+        consumer.Subscribe(scenario.Topic);
+
+        var want = expected.ToHashSet();
+        var seen = new HashSet<Guid>();
+        var total = 0;
+        var deadline = DateTime.UtcNow + timeout;
+        var allSeenAt = (DateTime?)null;
+        while (DateTime.UtcNow < deadline && (allSeenAt is null || DateTime.UtcNow < allSeenAt + TimeSpan.FromSeconds(2)))
+        {
+            var result = consumer.Consume(TimeSpan.FromMilliseconds(200));
+            if (result is null)
+            {
+                await Task.Yield();
+                continue;
+            }
+
+            total++;
+            var id = Guid.Parse(Scenario.Header(result, "message-id"));
+            if (want.Contains(id))
+            {
+                seen.Add(id);
+            }
+
+            if (seen.Count == want.Count)
+            {
+                allSeenAt ??= DateTime.UtcNow;
+            }
+        }
+
+        return (seen.Count, total);
+    }
+}
