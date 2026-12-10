@@ -333,7 +333,8 @@ newstore/
 │       └── Contracts/    NewStore.Contracts: the events other services consume, one folder per producer
 ├── web/              the Angular app
 │   src/app: auth/ (session state, CSRF header, guard), videos/, orders/, copies/, api/ (JSON types); the Nginx image builds and serves it
-│   Dockerfile and nginx/ (the front door's configuration, its security headers and the script that makes its certificate)
+│   Dockerfile (two targets: front-door, Compose's Nginx, and files, the cluster's files-only Nginx) and nginx/ (the front door's
+│   configuration, its security headers, the script that makes its certificate, and files.conf for the cluster)
 │   studio/ (video creation, resumable uploads straight to S3, processing status), videos/ also holds the hls.js player; copies/ has the Download button
 │   maps/ (the Leaflet map with OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (the tracking page and the SignalR client); copies/ also shows each DVD's delivery status
 ├── .github/workflows/  ci.yml (every pull request) and nightly.yml (the 1 GB upload, nightly and on demand)
