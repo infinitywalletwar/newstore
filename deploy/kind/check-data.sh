@@ -60,8 +60,8 @@ EOF
 }
 
 # Can a pod with these labels open a TCP connection? $1 namespace, $2 name, $3 labels, $4 host, $5 port.
-# Three tries: the network policies learn a new pod's labels a moment after it starts, so a first refusal of a pod that
-# should pass is not yet an answer.
+# Three tries: during Task 4, check-cluster.sh sometimes saw a pod it had just started treated as if no policy covered it
+# yet, so a first refusal of a pod that should pass is not yet an answer. A pod that should be refused fails all three.
 connects() {
     # shellcheck disable=SC2016 # $0 and $1 are the pod's
     once "$1" "$2" "$BUSYBOX_IMAGE" "$3" '[]' sh -c \
