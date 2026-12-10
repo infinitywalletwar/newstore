@@ -139,9 +139,16 @@ step_stubs() {
     k -n stubs create secret generic floci-credentials --dry-run=client -o yaml \
         --from-literal=access-key-id=test --from-literal=secret-access-key=test | k apply -f - > /dev/null
     # The Mac's (or the CI runner's) requests to 127.0.0.1:4566 reach Floci from the kind network's gateway; Floci's
-    # policy admits that one address, so no pod gets in through the node port (ADR 0031).
+    # policy admits that one address, so no pod gets in through the node port (ADR 0031). The node's own default route
+    # names it: Docker's network metadata may list no IPv4 gateway (CI's did not).
     local gateway
-    gateway="$(docker network inspect kind | jq -r '[.[0].IPAM.Config[].Gateway | select(test("^[0-9.]+$"))][0]')"
+    gateway="$(docker exec "$cluster_name-worker" ip -4 route show default | awk '$1 == "default" { print $3; exit }')"
+    if [[ ! "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "no IPv4 default gateway on $cluster_name-worker ('$gateway'); Floci's policy needs it (ADR 0031)" >&2
+        docker exec "$cluster_name-worker" ip -4 route >&2 || true
+        exit 1
+    fi
+    echo "Floci's node port admits $gateway, the kind network's gateway"
     # shellcheck disable=SC2046 # platform_pins is several options
     h upgrade --install platform-stubs "$repo_root/deploy/helm/platform" --namespace default \
         -f "$repo_root/deploy/helm/platform/profiles/stubs.yaml" $(platform_pins) --set "floci.visitorCidr=$gateway/32" \

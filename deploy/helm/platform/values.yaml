@@ -49,8 +49,8 @@ floci:
   enabled: false
   image: ""
   nodePort: 30566
-  # Where the node port's visitors come from: the kind Docker network's gateway, as a /32. up.sh reads it from Docker
-  # with --set, because it differs between the Mac and CI.
+  # Where the node port's visitors come from: the kind Docker network's gateway, as a /32. up.sh reads it from a
+  # node's default route and passes it with --set, because it differs between the Mac and CI.
   visitorCidr: ""
   storage: 1Gi
   resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }

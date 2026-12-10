@@ -73,16 +73,32 @@ pod check-client '{}' '["sleep", "600"]' | k apply -f - > /dev/null
 k -n "$ns" wait --for=condition=Ready pod/check-server pod/check-client --timeout=2m > /dev/null
 server_ip="$(k -n "$ns" get pod check-server -o jsonpath='{.status.podIP}')"
 reach() { k -n "$ns" exec check-client -- wget -q -O - -T 3 "http://$server_ip:8080/" 2> /dev/null; }
+# A refusal by a policy drops the packets, so wget times out; any other failure (the server not listening yet, an exec
+# error) is not a refusal.
+# (busybox's wget says "download timed out"; with pipefail a grep in a pipe would see exec's exit code, so no pipe.)
+refused() {
+    local answer
+    answer="$(k -n "$ns" exec check-client -- wget -q -O - -T 3 "http://$server_ip:8080/" 2>&1 || true)"
+    [[ "$answer" == *"timed out"* ]]
+}
+# The server answers inside its own pod, where no policy applies, so a timeout below is the policy and not the server.
+for _ in $(seq 1 10); do
+    [ "$(k -n "$ns" exec check-server -- wget -q -O - -T 2 http://127.0.0.1:8080/ 2> /dev/null)" = ok ] && break
+    sleep 1
+done
+[ "$(k -n "$ns" exec check-server -- wget -q -O - -T 2 http://127.0.0.1:8080/ 2> /dev/null)" = ok ] \
+    || fail "check-server does not answer on its own port"
 # kindnet enforces policies with kube-network-policies, which sends to its policy check only the packets of pod
 # addresses in the nftables set podips-v4, and rewrites that set at most once a second. A pod's address joins the set
-# a moment after the pod is Ready (measured: 0.1 to 0.8 s on the Mac, ADR 0028), and until then its connections pass.
-# So the check waits up to policy_deadline seconds for the first refusal, and fails if the pod is still reachable
-# then; with no default-deny policy at all it is never refused, and fails.
+# a moment after the pod is Ready (measured on the Mac: 0.25 to 0.97 s after the pod got its address, 0.07 to 0.80 s
+# after it was Ready; ADR 0028), and until then its connections pass. So the check waits up to policy_deadline
+# seconds for the first refusal, and fails if the pod is still reachable then; with no default-deny policy at all it is
+# never refused, and fails.
 policy_deadline=30
 denied=no
 passed=0
 for _ in $(seq 1 "$policy_deadline"); do
-    if ! reach > /dev/null; then denied=yes; break; fi
+    if refused; then denied=yes; break; fi
     passed=$((passed + 1))
     sleep 1
 done

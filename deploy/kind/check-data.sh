@@ -81,8 +81,9 @@ jq -r '.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status
     > "$work/unsynced.txt"
 [ ! -s "$work/unsynced.txt" ] || fail "ExternalSecrets not synced: $(cat "$work/unsynced.txt")"
 echo "the store is valid; $(jq '.items | length' "$work/es.json") ExternalSecrets have synced their Secrets"
-# The store serves only the namespaces of its conditions: an ExternalSecret in edge asks for Keycloak's admin and gets
-# nothing.
+# The store serves only the namespaces of its conditions: an ExternalSecret in edge asks for Keycloak's admin. It must
+# exist, be refused (Ready False, SecretSyncedError), be refused for its namespace in the controller's log, and leave
+# no Secret, so a slow controller cannot make the check pass.
 k apply -f - > /dev/null <<EOF
 { "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
   "metadata": { "name": "check-store-condition", "namespace": "edge" },
@@ -90,15 +91,17 @@ k apply -f - > /dev/null <<EOF
     "target": { "name": "check-store-condition" },
     "data": [ { "secretKey": "password", "remoteRef": { "key": "newstore/keycloak/admin", "property": "password" } } ] } }
 EOF
-for _ in $(seq 1 10); do
-    k -n edge get secret check-store-condition > /dev/null 2>&1 && break
-    sleep 1
-done
-reason="$(k -n edge get externalsecret check-store-condition -o jsonpath='{.status.conditions[0].reason}')"
+k -n edge wait --for=jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'=SecretSyncedError \
+    externalsecret/check-store-condition --timeout=1m > /dev/null \
+    || fail "the ExternalSecret in edge did not report SecretSyncedError: $(k -n edge get externalsecret check-store-condition -o jsonpath='{.status.conditions}')"
+# The status says only "could not get secret data from provider"; the controller's log says why.
+k -n external-secrets logs deploy/external-secrets --since=5m | grep '"name":"check-store-condition"' \
+    | grep -q 'is not allowed from namespace \\"edge\\": denied by spec.condition' \
+    || fail "the ExternalSecret in edge failed, but not because of the store's conditions"
 if k -n edge get secret check-store-condition > /dev/null 2>&1; then
     fail "an ExternalSecret in edge read newstore/keycloak/admin from the store"
 fi
-echo "denied: an ExternalSecret in edge gets no Secret from the store (${reason:-no status})"
+echo "denied: an ExternalSecret in edge gets no Secret: SecretSyncedError, \"denied by spec.condition\""
 
 echo "== Floci admits the seed and the node port's visitors, and no other pod"
 connects stubs check-floci-seed '{ "app.kubernetes.io/name": "secret-seed" }' floci.stubs 4566 \
