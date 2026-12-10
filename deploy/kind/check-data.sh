@@ -60,8 +60,12 @@ EOF
 }
 
 # Can a pod with these labels open a TCP connection? $1 namespace, $2 name, $3 labels, $4 host, $5 port.
+# Three tries: the network policies learn a new pod's labels a moment after it starts, so a first refusal of a pod that
+# should pass is not yet an answer.
 connects() {
-    once "$1" "$2" "$BUSYBOX_IMAGE" "$3" '[]' nc -w 5 "$4" "$5" > /dev/null
+    # shellcheck disable=SC2016 # $0 and $1 are the pod's
+    once "$1" "$2" "$BUSYBOX_IMAGE" "$3" '[]' sh -c \
+        'for try in 1 2 3; do nc -w 3 "$0" "$1" < /dev/null && exit 0; sleep 1; done; exit 1' "$4" "$5" > /dev/null
 }
 
 echo "== the secret store"
@@ -104,9 +108,10 @@ orders_env='[ { "name": "CONNECTION", "valueFrom": { "secretKeyRef": { "name": "
 try_databases='
   field() { printf "%s" "$CONNECTION" | tr ";" "\n" | sed -n "s/^$1=//p"; }
   export PGHOST="$(field Host)" PGUSER="$(field Username)" PGPASSWORD="$(field Password)" PGCONNECT_TIMEOUT=5
-  for db in orders catalog; do
-    echo "$db: $(psql -At -d "$db" -c "SELECT current_user || chr(64) || current_database()" 2>&1 | tail -n 1)"
-  done'
+  ask() { psql -At -d "$1" -c "SELECT current_user || chr(64) || current_database()" 2>&1 | tail -n 1; }
+  for try in 1 2 3; do answer="$(ask orders)"; [ "$answer" = orders@orders ] && break; sleep 2; done
+  echo "orders: $answer"
+  echo "catalog: $(ask catalog)"'
 once newstore check-postgres-orders "$POSTGRES_IMAGE" "$client" "$orders_env" sh -c "$try_databases" \
     > "$work/orders.txt" || true
 cat "$work/orders.txt"
@@ -145,7 +150,8 @@ redis_env='[ { "name": "CONNECTION", "valueFrom": { "secretKeyRef": { "name": "r
 # shellcheck disable=SC2016 # the variables are the pod's
 try_redis='
   password="$(printf "%s" "$CONNECTION" | tr "," "\n" | sed -n "s/^password=//p")"
-  echo "with: $(redis-cli -h redis.data --no-auth-warning -a "$password" ping 2>&1)"
+  for try in 1 2 3; do answer="$(redis-cli -h redis.data --no-auth-warning -a "$password" ping 2>&1)"; [ "$answer" = PONG ] && break; sleep 2; done
+  echo "with: $answer"
   echo "without: $(redis-cli -h redis.data ping 2>&1)"'
 once newstore check-redis-client "$REDIS_IMAGE" "$redis_client" "$redis_env" sh -c "$try_redis" > "$work/redis.txt" || true
 cat "$work/redis.txt"

@@ -149,7 +149,7 @@ step_stubs() {
 step_platform() {
     # shellcheck disable=SC2046 # platform_pins is several options
     h upgrade --install platform "$repo_root/deploy/helm/platform" --namespace default \
-        -f "$repo_root/deploy/helm/platform/profiles/main.yaml" $(platform_pins) --wait --timeout 5m > /dev/null
+        -f "$repo_root/deploy/helm/platform/profiles/main.yaml" $(platform_pins) --wait --timeout 10m > /dev/null
     k wait --for=condition=Ready clustersecretstore/newstore --timeout=2m > /dev/null
     k wait --for=condition=Ready externalsecret --all -A --timeout=2m > /dev/null
     echo "platform: the store is valid and every ExternalSecret is synced"

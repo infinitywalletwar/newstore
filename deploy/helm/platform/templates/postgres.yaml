@@ -78,8 +78,8 @@ spec:
 {{- end }}
 ---
 # Who may open a connection to Postgres: the services' pods that carry the client label (their migration Jobs carry it
-# too), Keycloak, and the operator, which "must be able to connect to cluster pods" on 5432 and 8000 (the instance
-# manager's port); the instances may reach each other when there are more than one.
+# too), Keycloak, and the operator, which "must be able to connect to cluster pods" on 5432 and 8000 (CloudNativePG's
+# networking page); the instances may reach each other when there are more than one.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
