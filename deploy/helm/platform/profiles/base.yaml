@@ -1,0 +1,4 @@
+# The release platform-base (up.sh, step cluster): the namespaces and what each one refuses.
+namespaces: { enabled: true }
+quotas: { enabled: true }
+networkPolicies: { enabled: true }

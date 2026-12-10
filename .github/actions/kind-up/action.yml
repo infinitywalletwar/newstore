@@ -1,0 +1,46 @@
+name: kind-up
+description: >-
+  Installs the kind and Helm pinned in deploy/kind/versions.env, creates the cluster and installs everything with
+  deploy/kind/up.sh and one values set, then prints the disk. The kind jobs share it, so they cannot drift.
+inputs:
+  values:
+    description: The values set up.sh applies at install, load or e2e. A job picks one and never switches.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned kind and Helm
+      # The runner image ships its own kind and Helm versions; the jobs use the Mac's, from versions.env. Each download
+      # is checked against the checksum its project publishes next to it.
+      shell: bash
+      run: |
+        set -euo pipefail
+        . deploy/kind/versions.env
+        arch="$(dpkg --print-architecture)"
+        bin="$RUNNER_TEMP/bin"
+        mkdir -p "$bin"
+        cd "$RUNNER_TEMP"
+        curl -fsSLO "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-$arch"
+        curl -fsSLO "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-$arch.sha256sum"
+        sha256sum -c "kind-linux-$arch.sha256sum"
+        install -m 0755 "kind-linux-$arch" "$bin/kind"
+        curl -fsSLO "https://get.helm.sh/helm-$HELM_VERSION-linux-$arch.tar.gz"
+        curl -fsSLO "https://get.helm.sh/helm-$HELM_VERSION-linux-$arch.tar.gz.sha256sum"
+        sha256sum -c "helm-$HELM_VERSION-linux-$arch.tar.gz.sha256sum"
+        tar -xzf "helm-$HELM_VERSION-linux-$arch.tar.gz" "linux-$arch/helm"
+        install -m 0755 "linux-$arch/helm" "$bin/helm"
+        echo "$bin" >> "$GITHUB_PATH"
+    - name: Show the tools' versions
+      shell: bash
+      run: kind version && helm version --short && kubectl version --client
+    - name: Create the cluster and install everything
+      # up.sh prints the time each of its steps took.
+      shell: bash
+      env:
+        VALUES: ${{ inputs.values }}
+      run: deploy/kind/up.sh --values "$VALUES"
+    - name: Show the disk
+      # 14 GB of SSD is tight for the images held by Docker, the registry and the nodes (ADR 0028).
+      if: always()
+      shell: bash
+      run: df -h

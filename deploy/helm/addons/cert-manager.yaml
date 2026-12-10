@@ -1,0 +1,22 @@
+# Chart cert-manager from https://charts.jetstack.io at CERT_MANAGER_VERSION, release cert-manager in cert-manager.
+crds:
+  # The chart installs cert-manager's CRDs only when asked; its default is false.
+  enabled: true
+config:
+  gatewayAPI:
+    # cert-manager makes the front door's certificate from the Gateway's listener (Task 5). It checks for the Gateway
+    # API CRDs only at startup, so up.sh installs those first.
+    enabled: true
+# The Phase 5 memory budget: 128 / 256 MiB for the three pods together (the chart sets no resources). Split by what
+# each used ten minutes after install (ADR 0028): the controller 28 MiB, the CA injector 49, the webhook 14.
+resources:
+  requests: { memory: 40Mi }
+  limits: { memory: 96Mi }
+webhook:
+  resources:
+    requests: { memory: 32Mi }
+    limits: { memory: 64Mi }
+cainjector:
+  resources:
+    requests: { memory: 56Mi }
+    limits: { memory: 96Mi }

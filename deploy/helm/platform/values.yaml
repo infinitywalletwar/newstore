@@ -1,0 +1,41 @@
+# The platform chart's parts. Each part is one template file and one enabled flag, off here; a release turns its parts
+# on with its profile in profiles/ (docs/plans/2026-12-10-phase-5-kubernetes.md, Contracts, "The platform chart").
+
+# Every namespace of the cluster, with the Pod Security Standard it enforces. routes: the Gateway in edge admits this
+# namespace's HTTPRoutes (the label newstore/routes=allowed). An operator's namespace enforces nothing of ours: its
+# chart decides what its pods need.
+namespaces:
+  enabled: false
+  list:
+    newstore: { podSecurity: restricted, routes: true }
+    data: { podSecurity: restricted }
+    identity: { podSecurity: baseline, routes: true }
+    stubs: { podSecurity: baseline }
+    edge: { podSecurity: restricted }
+    # privileged: the collector's agent reads the node's log directory through a hostPath volume, which baseline forbids.
+    observability: { podSecurity: privileged }
+    envoy-gateway-system: {}
+    cert-manager: {}
+    external-secrets: {}
+    cnpg-system: {}
+    strimzi: {}
+    keda: {}
+
+# A ResourceQuota on memory per namespace: its pods at rest plus headroom (the Phase 5 plan's Global Constraints).
+# newstore's 1,248 MiB of headroom is for the k6 Job, a surge pod and the autoscalers' extra copies. Each namespace
+# with a quota also gets a LimitRange, so a pod that names no resources gets the defaults instead of a refusal.
+quotas:
+  enabled: false
+  list:
+    newstore: { requests: 5120Mi, limits: 6912Mi }
+    data: { requests: 1408Mi, limits: 1920Mi }
+    identity: { requests: 704Mi, limits: 1088Mi }
+    stubs: { requests: 448Mi, limits: 768Mi }
+    observability: { requests: 1408Mi, limits: 2560Mi }
+  defaults: { memoryRequest: 64Mi, memoryLimit: 128Mi, cpuRequest: 50m }
+
+# Namespaces whose pods accept no connection unless a NetworkPolicy allows it. Each part's allow rules live in that
+# part's own template, next to the pods they admit.
+networkPolicies:
+  enabled: false
+  defaultDeny: [newstore, data, identity, stubs]
