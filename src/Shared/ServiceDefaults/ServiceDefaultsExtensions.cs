@@ -13,6 +13,14 @@ namespace NewStore.ServiceDefaults;
 public static class ServiceDefaultsExtensions
 {
     /// <summary>
+    /// How long the host waits for its services to stop after SIGTERM, before it gives up. The generic host's default is also 30 s
+    /// ("default 30s", <see href="https://learn.microsoft.com/dotnet/core/extensions/generic-host#host-shutdown-in-web-server-scenarios"/>),
+    /// but it is written here because the cluster's numbers depend on it: a pod's <c>preStop</c> sleep (5 s) plus this is less than
+    /// its <c>terminationGracePeriodSeconds</c> (45 s), and a changed default must not move that unnoticed.
+    /// </summary>
+    public static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// Registers what every service shares: the "self" liveness check, telemetry, RFC 9457 problem details
     /// for error responses and the OpenAPI document.
     /// </summary>
@@ -33,6 +41,8 @@ public static class ServiceDefaultsExtensions
         // capped to that value" and "Since Linux 5.4, the default in this file is 4096; in earlier kernels, the default value is 128"
         // (https://man7.org/linux/man-pages/man2/listen.2.html). 4096 is therefore the most that has an effect on a kernel with the default.
         builder.Services.Configure<SocketTransportOptions>(options => options.Backlog = 4096);
+
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = ShutdownTimeout);
 
         builder.Services.AddProblemDetails();
         builder.Services.AddOpenApi();

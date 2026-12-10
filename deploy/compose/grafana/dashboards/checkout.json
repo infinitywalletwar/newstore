@@ -157,7 +157,7 @@
           "refId": "A",
           "datasource": { "type": "tempo", "uid": "tempo" },
           "queryType": "traceql",
-          "query": "{ resource.service.name = \"nginx\" && span.http.target =~ \"/api/orders/.+/pay\" }",
+          "query": "{ resource.service.name = \"front-door\" && span.http.target =~ \"/api/orders/.+/pay\" }",
           "limit": 20,
           "tableType": "traces"
         }
