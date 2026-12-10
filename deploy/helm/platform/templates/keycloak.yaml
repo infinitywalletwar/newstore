@@ -101,7 +101,7 @@ spec:
           envFrom:
             - secretRef: { name: keycloak-clients }
           volumeMounts:
-            # One file, not the directory: a ConfigMap directory holds symlinks, and the import reads regular files only.
+            # One file (subPath), not the ConfigMap as a directory: the import reads regular files only (Keycloak's import page).
             - { name: realm, mountPath: /opt/keycloak/data/import/newstore-realm.json, subPath: newstore-realm.json, readOnly: true }
           # Health and metrics are on the management port, which the Service does not expose (Keycloak's reverse proxy guide).
           startupProbe:
