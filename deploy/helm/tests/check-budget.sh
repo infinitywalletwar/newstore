@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Adds up the memory the cluster's pods ask for and fails when it breaks the memory rule (AGENTS.md, "Cluster").
+#
+# Usage: deploy/helm/tests/check-budget.sh [values file …]   (needs helm, jq and ruby; no cluster)
+#        Extra values files are added to every service chart's render, e.g. a copy with a planted request.
+#
+# It reads rendered objects only: every chart of ours with the kind values. A pod's memory is the sum of its
+# containers' (or its largest init container's, if that is more), with a LimitRange's defaults for a container that
+# names none, times its copies. It fails when:
+#   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
+#   2. limits at rest plus Kubernetes itself are above 14,541 MiB (limits may overcommit, up to the ceiling);
+#   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
+#      or hook Job there) and, in newstore, the k6 Job;
+#   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
+#      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for.
+set -euo pipefail
+shopt -s nullglob
+
+here="$(cd "$(dirname "$0")" && pwd)"
+helm_dir="$(dirname "$here")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# MiB. Kubernetes itself (the kubelets and the control plane's static pods) is the plan's estimate until ADR 0028
+# records Task 1's measurement; the ceilings and the k6 Job are Global Constraints of the Phase 5 plan.
+kubernetes=1650
+requests_ceiling=12288
+limits_ceiling=14541
+k6_job_requests=512
+k6_job_limits=1024
+# A DaemonSet runs a pod on each of the three nodes.
+nodes=3
+
+extra_values=()
+for file in "$@"; do
+  extra_values+=(-f "$file")
+done
+
+# Every service chart, rendered as up.sh installs it: into newstore, with the kind values.
+for chart in "$helm_dir"/services/*/; do
+  "$here/render.sh" "$chart" -f "$helm_dir/env/kind.yaml" --set image.tag=check ${extra_values[@]+"${extra_values[@]}"} \
+    | jq '[.[] | .metadata.namespace //= "newstore"]'
+done | jq -s 'add // []' > "$work/objects.json"
+
+jq -r \
+  --argjson kubernetes "$kubernetes" --argjson requests_ceiling "$requests_ceiling" \
+  --argjson limits_ceiling "$limits_ceiling" --argjson k6_requests "$k6_job_requests" --argjson k6_limits "$k6_job_limits" --argjson nodes "$nodes" '
+  # A memory quantity in MiB: 192Mi, 1Gi, 512M, or bytes.
+  def mib: if . == null then null
+    else tostring | capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n | tonumber) * ({
+      "": (1 / 1048576), k: (1000 / 1048576), M: (1000000 / 1048576), G: (1000000000 / 1048576),
+      Ki: (1 / 1024), Mi: 1, Gi: 1024, Ti: 1048576 }[.u])
+    end;
+  def hook: (.metadata.annotations // {})["helm.sh/hook"] != null;
+
+  . as $all
+  # The LimitRange defaults of each namespace, for a container that names no memory.
+  | ([$all[] | select(.kind == "LimitRange") | {(.metadata.namespace): (.spec.limits[] | select(.type == "Container"))}]
+     | add // {}) as $defaults
+  | ([$all[] | select(.kind == "ResourceQuota")
+      | {(.metadata.namespace): {requests: (.spec.hard["requests.memory"] | mib), limits: (.spec.hard["limits.memory"] | mib)}}]
+     | add // {}) as $quotas
+  # The autoscalers: copies at rest are the minimum, and the most are the maximum.
+  | ([$all[] | select(.kind == "HorizontalPodAutoscaler")
+      | {("\(.metadata.namespace)/\(.spec.scaleTargetRef.kind)/\(.spec.scaleTargetRef.name)"):
+          {min: (.spec.minReplicas // 1), max: .spec.maxReplicas}}] | add // {}) as $scalers
+  | [$all[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job")
+      | .metadata.namespace as $ns
+      | $scalers["\($ns)/\(.kind)/\(.metadata.name)"] as $scaler
+      | .spec.template.spec as $pod
+      # null when a container has no value and no LimitRange default: the sum would be a guess.
+      | def memory($which): ([$pod.containers[]
+            | (.resources[$which].memory | mib) // ($defaults[$ns] | if $which == "requests" then .defaultRequest else .default end | .memory | mib)]
+            | if any(. == null) then null else add end) as $sum
+          | ([$pod.initContainers[]? | (.resources[$which].memory | mib) // 0] | max // 0) as $init
+          | if $sum == null then null else [$sum, $init] | max end;
+      {
+        namespace: $ns, name: "\(.kind)/\(.metadata.name)", hook: hook,
+        rest: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.min // .spec.replicas // 1) end),
+        most: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.max // .spec.replicas // 1) end),
+        requests: memory("requests"), limits: memory("limits")
+      }] as $all_pods
+  | ($all_pods | map(select(.requests == null or .limits == null))) as $unbounded
+  | ($all_pods | map(.requests //= 0 | .limits //= 0)) as $pods
+  | ($pods | map(select(.hook | not))) as $resident
+  | def total(f): ([$resident[] | f] | add // 0);
+  (total(.rest * .requests) + $kubernetes) as $requests
+  | (total(.rest * .limits) + $kubernetes) as $limits
+  | (total(.most * .requests) + $kubernetes) as $requests_most
+  | ($resident | map(.namespace) | unique) as $namespaces
+  | [
+      ($unbounded[] | "FAIL \(.namespace) \(.name): a container has no memory request or limit, and no LimitRange gives one"),
+      "requests at rest: \($requests) MiB of \($requests_ceiling) (Kubernetes itself \($kubernetes))",
+      (if $requests > $requests_ceiling then "FAIL requests at rest are above \($requests_ceiling) MiB" else empty end),
+      "limits at rest: \($limits) MiB of \($limits_ceiling)",
+      (if $limits > $limits_ceiling then "FAIL limits at rest are above \($limits_ceiling) MiB" else empty end),
+      "requests with every autoscaler at its maximum: \($requests_most) MiB of \($requests_ceiling)",
+      (if $requests_most > $requests_ceiling then "FAIL requests at the autoscalers'"'"' maximum are above \($requests_ceiling) MiB" else empty end),
+      ($namespaces[] as $ns
+        | ($pods | map(select(.namespace == $ns))) as $here
+        | ([$here[] | select(.hook | not) | .rest * .requests] | add // 0) as $r
+        | ([$here[] | select(.hook | not) | .rest * .limits] | add // 0) as $l
+        | ([$here[] | select(.hook | not) | .most * .requests] | add // 0) as $rm
+        | ($here | max_by(.requests)) as $surge
+        | (if $ns == "newstore" then [$k6_requests, $k6_limits] else [0, 0] end) as $k6
+        | ($r + $surge.requests + $k6[0]) as $r_need
+        | ($l + $surge.limits + $k6[1]) as $l_need
+        | "\($ns): at rest \($r) / \($l) MiB; with one surge pod (\($surge.name))\(if $ns == "newstore" then " and the k6 Job" else "" end) \($r_need) / \($l_need)",
+          (if $quotas[$ns] == null then "  \($ns) has no quota in the rendered charts"
+           else
+             "  quota \($quotas[$ns].requests) / \($quotas[$ns].limits) MiB",
+             (if $r_need > $quotas[$ns].requests then "FAIL \($ns): \($r_need) MiB of requests needed, quota \($quotas[$ns].requests)" else empty end),
+             (if $l_need > $quotas[$ns].limits then "FAIL \($ns): \($l_need) MiB of limits needed, quota \($quotas[$ns].limits)" else empty end),
+             (if $rm > $quotas[$ns].requests then "  note: at its autoscalers'"'"' maximum \($ns) asks \($rm) MiB; the quota refuses \($rm - $quotas[$ns].requests) of it" else empty end)
+           end)
+      )
+    ] | .[]
+' "$work/objects.json" | tee "$work/report.txt"
+
+if grep -q '^FAIL' "$work/report.txt"; then
+  exit 1
+fi
+echo "the memory budget holds"

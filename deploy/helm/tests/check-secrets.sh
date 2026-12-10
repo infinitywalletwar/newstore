@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Fails when a secret value is in git: in a values file, in a ConfigMap a chart of ours renders, or as a Secret with
+# data that a chart of ours renders (AGENTS.md, "Cluster": a chart names the Secret it reads and never holds a value).
+#
+# Usage: deploy/helm/tests/check-secrets.sh [values file …]   (needs helm, jq and ruby; no cluster)
+#        With arguments it checks those values files only, e.g. a copy with a planted password.
+#
+# What looks like a credential:
+#   - a value with "password=" in it, in any case (a connection string with its password);
+#   - a private key ("-----BEGIN … PRIVATE KEY-----");
+#   - a non-empty literal under a key with a word password, passwd, secret, token, key, apikey or credentials in it,
+#     split at camelCase, "_", "-", "." and "__" (so Auth__ClientSecret is one and keycloakUrl is not). The entries of
+#     a workload's `secrets` list are exempt: `secret` and `key` there name a Secret and its key, not a value.
+# A known exception is a line of secrets-allowed.txt: the location this script prints, then "#" and the reason.
+set -euo pipefail
+shopt -s nullglob
+
+here="$(cd "$(dirname "$0")" && pwd)"
+helm_dir="$(dirname "$here")"
+repo="$(cd "$helm_dir/../.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# shellcheck disable=SC2016 # $stdin is Ruby's, not the shell's
+to_json() { ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream($stdin.read).compact)'; }
+
+# Emits "<location>\t<why>" for each finding in a JSON array of documents; $prefix starts the location.
+findings() {
+  jq -r --arg prefix "$1" '
+    def words: [splits("__|[_.\\-]") | gsub("(?<a>[a-z0-9])(?<b>[A-Z])"; "\(.a) \(.b)") | splits(" ")]
+      | map(ascii_downcase);
+    def named_like_a_credential:
+      type == "string" and (words | any(. == "password" or . == "passwd" or . == "secret" or . == "token"
+        or . == "key" or . == "apikey" or . == "credentials"));
+    def check($path; $value):
+      ($path | map(tostring) | join(".")) as $where
+      | ($value | tostring) as $text
+      | if ($text | test("password\\s*="; "i")) then "\($prefix)\($where)\tholds a password="
+        elif ($text | test("-----BEGIN [A-Z ]*PRIVATE KEY-----")) then "\($prefix)\($where)\tholds a private key"
+        elif ($path[-1] | named_like_a_credential) and ($value | type) != "boolean" and $text != ""
+          and (($path | length) >= 3 and $path[-3] == "secrets" and ($path[-2] | type) == "number" | not)
+          then "\($prefix)\($where)\tis a literal under a key named like a credential"
+        else empty end;
+    .[] | . as $doc | paths(scalars) as $p | check($p; $doc | getpath($p))'
+}
+
+# Rendered objects: a ConfigMap is checked like a values file; a Secret with data is a value in git.
+rendered_findings() { # <chart location> <rendered.json>
+  jq -r --arg chart "$1" '
+    .[] | select(.kind == "Secret" and (((.data // {}) | length) + ((.stringData // {}) | length)) > 0)
+    | "\($chart):Secret/\(.metadata.name)\trenders a Secret with data"' "$2"
+  jq -c '[.[] | select(.kind == "ConfigMap") | {(.metadata.name): .data}]' "$2" | findings "$1:ConfigMap/"
+}
+
+if [[ $# -gt 0 ]]; then
+  values_files=("$@")
+else
+  values_files=()
+  while IFS= read -r file; do values_files+=("$file"); done < <(
+    find "$helm_dir" -name '*.yaml' -not -path '*/templates/*' -not -path '*/charts/*' -not -name Chart.yaml | sort)
+fi
+
+: > "$work/findings.txt"
+for file in "${values_files[@]}"; do
+  to_json < "$file" | findings "${file#"$repo"/}:" >> "$work/findings.txt"
+done
+if [[ $# -eq 0 ]]; then
+  for chart in "$helm_dir"/services/*/; do
+    chart="${chart%/}"
+    "$here/render.sh" "$chart" -f "$helm_dir/env/kind.yaml" --set image.tag=check > "$work/rendered.json"
+    rendered_findings "${chart#"$repo"/}" "$work/rendered.json" >> "$work/findings.txt"
+  done
+fi
+
+# Every allowed location needs its reason.
+allowed="$here/secrets-allowed.txt"
+if grep -v '^[[:space:]]*#' "$allowed" | grep -v '^[[:space:]]*$' | grep -v '[^[:space:]][[:space:]]*#.*[^[:space:]]' > "$work/no-reason.txt"; then
+  sed 's/^/FAIL secrets-allowed.txt has a line without a reason: /' "$work/no-reason.txt" >&2
+  exit 1
+fi
+sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$allowed" > "$work/allowed.txt"
+
+status=0
+while IFS=$'\t' read -r location why; do
+  if grep -qxF "$location" "$work/allowed.txt"; then
+    echo "allowed: $location ($why)"
+  else
+    echo "FAIL $location $why" >&2
+    status=1
+  fi
+done < "$work/findings.txt"
+
+if [[ $status -eq 0 ]]; then
+  echo "no secret value found"
+fi
+exit "$status"

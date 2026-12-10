@@ -545,7 +545,7 @@ Branch `phase-5/library-chart`. Uses the Mac's cluster after Task 1 has merged. 
 | SIGTERM reaches `dotnet` in a shared process namespace | 7 | The same `tini` change, or `shareProcessNamespace` off with `tini`; stop and tell the main session which |
 | The CI runner has Ruby for `render.sh` | 2 | A pinned `yq` container |
 
-- [ ] **Step 1: A failing chart check**
+- [x] **Step 1: A failing chart check**
 
 Write the four scripts and `catalog.assert.jq` before any template. The assertions, each one `jq -e` line with a message:
 - a Deployment `catalog` with 2 replicas, the three probes on the paths and numbers of Global Constraints, a `preStop` sleep of 5, a grace period of 45, `maxUnavailable: 0`, `maxSurge: 1`;
