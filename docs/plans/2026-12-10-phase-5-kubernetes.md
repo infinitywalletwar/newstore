@@ -645,7 +645,7 @@ Write `postgres.yaml`, every database's `ExternalSecret`s and the `data` policie
 
 Commit: `feat(platform): Postgres from CloudNativePG, a database and a role per service`.
 
-- [ ] **Step 4: Kafka and Redis**
+- [x] **Step 4: Kafka and Redis**
 
 Expected: `kubectl wait --for=condition=Ready kafka/kafka -n data` within 5 minutes; a throwaway client pod with the Kafka label lists topics on `kafka-kafka-bootstrap.data:9092` and one without it cannot connect; `redis-cli -a` with the Secret's password answers `PONG` and without it `NOAUTH`. Commit: `feat(platform): Kafka from Strimzi and a password-protected Redis`.
 

@@ -153,6 +153,9 @@ step_platform() {
     k wait --for=condition=Ready clustersecretstore/newstore --timeout=2m > /dev/null
     k wait --for=condition=Ready externalsecret --all -A --timeout=2m > /dev/null
     echo "platform: the store is valid and every ExternalSecret is synced"
+    k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null
+    k wait --for=condition=Ready kafka/kafka -n data --timeout=5m > /dev/null
+    echo "platform: Postgres and Kafka are ready"
 }
 
 # A stand-in for Task 4's data layer: one Postgres and one Kafka in the namespace scratch, and the Secrets Catalog

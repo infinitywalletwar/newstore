@@ -6,7 +6,11 @@
 #   Floci:      a pod labelled as the seed reaches it, another pod in stubs cannot, and the Mac reaches its node port;
 #   Postgres:   seven databases, each owned by its role, and max_connections 250; with orders-db's connection
 #               string a client connects to orders and is refused by catalog (ADR 0002); a pod without the client
-#               label cannot open the port.
+#               label cannot open the port;
+#   Kafka:      Ready; a pod with the client label lists topics on the bootstrap address, and one without it cannot
+#               open the port;
+#   Redis:      with the Secret's password it answers PONG, without it NOAUTH; a pod without the label cannot open
+#               the port.
 #
 # Usage: deploy/kind/check-data.sh   (removes the pods it starts, also when it fails)
 set -euo pipefail
@@ -119,4 +123,36 @@ if connects newstore check-postgres-other '{ "app": "check-postgres-other" }' po
     fail "a pod without the client label opened postgres-rw.data:5432"
 fi
 echo "denied: a pod without the label cannot open postgres-rw.data:5432"
+echo "== Kafka admits only pods with the client label"
+k wait --for=condition=Ready kafka/kafka -n data --timeout=5m > /dev/null || fail "kafka/kafka is not Ready"
+# The broker's own image has Kafka's tools; the pod borrows it, so no other image is pinned for this.
+kafka_image="$(k -n data get pods -l strimzi.io/cluster=kafka,strimzi.io/kind=Kafka -o jsonpath='{.items[0].spec.containers[0].image}')"
+kafka_client='{ "newstore/kafka-client": "true" }'
+tools_env='[ { "name": "KAFKA_HEAP_OPTS", "value": "-Xmx128m" }, { "name": "LOG_DIR", "value": "/tmp" } ]'
+once newstore check-kafka-client "$kafka_image" "$kafka_client" "$tools_env" \
+    /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-kafka-bootstrap.data:9092 --list > "$work/topics.txt" \
+    || fail "a pod labelled newstore/kafka-client cannot list topics: $(tail -n 3 "$work/topics.txt")"
+echo "allowed: a pod labelled newstore/kafka-client lists the topics on kafka-kafka-bootstrap.data:9092:" \
+    "$(grep -v '^$' "$work/topics.txt" | tr '\n' ' ')"
+if connects newstore check-kafka-other '{ "app": "check-kafka-other" }' kafka-kafka-bootstrap.data 9092; then
+    fail "a pod without the client label opened kafka-kafka-bootstrap.data:9092"
+fi
+echo "denied: a pod without the label cannot open kafka-kafka-bootstrap.data:9092"
+
+echo "== Redis asks for its password and admits only pods with the client label"
+redis_client='{ "newstore/redis-client": "true" }'
+redis_env='[ { "name": "CONNECTION", "valueFrom": { "secretKeyRef": { "name": "redis-connection", "key": "connection-string" } } } ]'
+# shellcheck disable=SC2016 # the variables are the pod's
+try_redis='
+  password="$(printf "%s" "$CONNECTION" | tr "," "\n" | sed -n "s/^password=//p")"
+  echo "with: $(redis-cli -h redis.data --no-auth-warning -a "$password" ping 2>&1)"
+  echo "without: $(redis-cli -h redis.data ping 2>&1)"'
+once newstore check-redis-client "$REDIS_IMAGE" "$redis_client" "$redis_env" sh -c "$try_redis" > "$work/redis.txt" || true
+cat "$work/redis.txt"
+grep -qx 'with: PONG' "$work/redis.txt" || fail "Redis does not answer PONG to its password"
+grep -q '^without: NOAUTH' "$work/redis.txt" || fail "Redis answers without its password"
+if connects newstore check-redis-other '{ "app": "check-redis-other" }' redis.data 6379; then
+    fail "a pod without the client label opened redis.data:6379"
+fi
+echo "denied: a pod without the label cannot open redis.data:6379"
 echo "every check passed"

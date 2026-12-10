@@ -109,6 +109,27 @@ postgres:
     - { name: delivery, workloads: [{ name: delivery, poolSize: 5 }, { name: delivery-courier, poolSize: 4 }] }
     - { name: keycloak, workloads: [{ name: keycloak, poolSize: 15, namespace: identity }] }
 
+# Kafka in data, run by Strimzi (ADR 0030): one node pool, dual-role, with no Entity Operator, so the services still
+# create their own topics (ADR 0008). The config is the Phase 5 plan's "Kafka on kind"; on EKS the factors are 3 and
+# min.insync.replicas 2, and the services' topics follow (they ask for the broker's default factor).
+kafka:
+  enabled: false
+  version: ""
+  replicas: 1
+  storage: 2Gi
+  # The Phase 5 memory budget: 768 / 1,024 MiB, with a 512 MiB heap.
+  resources: { requests: { cpu: 200m, memory: 768Mi }, limits: { memory: 1Gi } }
+  heap: 512m
+  config:
+    default.replication.factor: 1
+    min.insync.replicas: 1
+    offsets.topic.replication.factor: 1
+    transaction.state.log.replication.factor: 1
+    transaction.state.log.min.isr: 1
+    # As compose.yaml: a topic is made by the service that declares it, never by a first produce or fetch.
+    auto.create.topics.enable: false
+    group.initial.rebalance.delay.ms: 0
+
 # Redis in data: one copy, no persistence, a password from the store (Decision 8 of the Phase 5 design).
 redis:
   enabled: false

@@ -1,0 +1,68 @@
+{{- if .Values.kafka.enabled }}
+{{- $kafka := .Values.kafka }}
+# Kafka's nodes: one pool whose nodes are both KRaft controller and broker, on the stateful worker.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  namespace: data
+  labels:
+    strimzi.io/cluster: kafka
+spec:
+  replicas: {{ $kafka.replicas }}
+  roles: [controller, broker]
+  storage:
+    type: persistent-claim
+    size: {{ $kafka.storage }}
+    # Keep the volume when the pool shrinks: a topic's data outlives a node.
+    deleteClaim: false
+  resources:
+    {{- toYaml $kafka.resources | nindent 4 }}
+  jvmOptions:
+    -Xms: {{ $kafka.heap }}
+    -Xmx: {{ $kafka.heap }}
+  template:
+    pod:
+      # A pod with a volume runs on the stateful worker (Contracts, "The cluster").
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: newstore/stateful, operator: In, values: ["true"] }
+---
+# The cluster: one plain listener on 9092, kafka-kafka-bootstrap.data:9092, and no Entity Operator.
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: kafka
+  namespace: data
+spec:
+  kafka:
+    version: {{ include "platform.pin" (list $kafka.version "kafka.version") | quote }}
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+        # Strimzi writes a NetworkPolicy for each listener, open to every namespace unless peers are named. These
+        # are the pods that may connect: the services with the client label, the collector (it reads consumer lag)
+        # and KEDA (it scales Delivery by lag).
+        networkPolicyPeers:
+          - namespaceSelector:
+              matchLabels: { kubernetes.io/metadata.name: newstore }
+            podSelector:
+              matchLabels: { newstore/kafka-client: "true" }
+          - namespaceSelector:
+              matchLabels: { kubernetes.io/metadata.name: observability }
+            podSelector:
+              matchLabels: { app.kubernetes.io/instance: collector }
+          - namespaceSelector:
+              matchLabels: { kubernetes.io/metadata.name: keda }
+            podSelector:
+              matchLabels: { app.kubernetes.io/name: keda-operator }
+    config:
+      {{- range $key, $value := $kafka.config }}
+      {{ $key }}: {{ $value }}
+      {{- end }}
+{{- end }}
