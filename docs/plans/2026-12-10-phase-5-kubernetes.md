@@ -627,15 +627,15 @@ Branch `phase-5/secrets-and-data`. Owns the Mac's cluster in wave B. Read: topic
 | CloudNativePG's Jobs and pods pass `data`'s quota and the `restricted` level | 3 | `baseline` for `data`, and defaults from the LimitRange |
 | Strimzi 1.3.1 and its Kafka pod pass the same two | 4 | The same |
 
-- [ ] **Step 1: Floci, the seed and one secret, end to end**
+- [x] **Step 1: Floci, the seed and one secret, end to end**
 
 Write `floci.yaml`, `secret-seed.yaml`, `secret-store.yaml` with one `ExternalSecret` (`redis-auth`), and the assertions for them. `up.sh --from stubs`. Expected: the Job completes; `kubectl get clustersecretstore newstore` is `Valid`; `kubectl get externalsecret -n data redis-auth` is `SecretSynced`; the Secret has a 32-character password. If the store never becomes valid, read the operator's log, try the documented endpoint variables once more, then switch to the fallback and record what failed. Commit: `feat(platform): a secret store on Floci, filled once, read by External Secrets`.
 
-- [ ] **Step 2: The seed runs twice**
+- [x] **Step 2: The seed runs twice**
 
 Record `kubectl get secret -n data redis-auth -o jsonpath='{.data.password}' | shasum`. Run the Job again (`up.sh --only stubs`), wait for a refresh of the `ExternalSecret`. Expected: the same hash. Delete the Floci pod and wait for it. Expected: the same hash (the volume kept the store). A changed hash means a restart would lock every service out of Postgres: fix the seed before going on.
 
-- [ ] **Step 3: Postgres**
+- [x] **Step 3: Postgres**
 
 Write `postgres.yaml`, every database's `ExternalSecret`s and the `data` policies. Expected after `up.sh --from platform`:
 - `kubectl wait --for=condition=Ready cluster/postgres -n data` succeeds within 5 minutes;

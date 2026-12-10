@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Checks the secret store and the data layer by what each lets through and what it refuses, from pods inside the
+# cluster (a port-forward would pass any policy, ADR 0028). CI's kind-smoke runs it after up.sh.
+#
+#   the store:  the ClusterSecretStore is valid and every ExternalSecret has synced its Secret;
+#   Floci:      a pod labelled as the seed reaches it, another pod in stubs cannot, and the Mac reaches its node port;
+#   Postgres:   seven databases, each owned by its role, and max_connections 250; with orders-db's connection
+#               string a client connects to orders and is refused by catalog (ADR 0002); a pod without the client
+#               label cannot open the port.
+#
+# Usage: deploy/kind/check-data.sh   (removes the pods it starts, also when it fails)
+set -euo pipefail
+
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+work="$(mktemp -d)"
+started=()
+cleanup() {
+    local pod
+    for pod in ${started[@]+"${started[@]}"}; do
+        k -n "${pod%%/*}" delete pod "${pod#*/}" --ignore-not-found --wait=false > /dev/null
+    done
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() { echo "FAIL $*" >&2; exit 1; }
+
+# Runs a one-shot pod to its end and prints its log; succeeds when the pod's command did. The pod passes the restricted
+# Pod Security Standard, so it runs in any namespace.
+#   $1 namespace  $2 name  $3 image  $4 labels (JSON)  $5 env (JSON)  $6 … the command
+once() {
+    local ns="$1" name="$2" image="$3" labels="$4" env="$5" command phase
+    shift 5
+    command="$(jq -cn '$ARGS.positional' --args -- "$@")"
+    k -n "$ns" delete pod "$name" --ignore-not-found --wait=true > /dev/null
+    started+=("$ns/$name")
+    k apply -f - > /dev/null <<EOF
+{ "apiVersion": "v1", "kind": "Pod",
+  "metadata": { "name": "$name", "namespace": "$ns", "labels": $labels },
+  "spec": {
+    "restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
+    "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "seccompProfile": { "type": "RuntimeDefault" } },
+    "containers": [ { "name": "main", "image": "$image", "command": $command, "env": $env,
+      "resources": { "requests": { "cpu": "50m", "memory": "128Mi" }, "limits": { "memory": "256Mi" } },
+      "securityContext": { "allowPrivilegeEscalation": false, "capabilities": { "drop": ["ALL"] } } } ] } }
+EOF
+    for _ in $(seq 1 90); do
+        phase="$(k -n "$ns" get pod "$name" -o jsonpath='{.status.phase}')"
+        case "$phase" in Succeeded | Failed) break ;; esac
+        sleep 2
+    done
+    k -n "$ns" logs "$name" 2>&1 || true
+    [ "$phase" = Succeeded ]
+}
+
+# Can a pod with these labels open a TCP connection? $1 namespace, $2 name, $3 labels, $4 host, $5 port.
+connects() {
+    once "$1" "$2" "$BUSYBOX_IMAGE" "$3" '[]' nc -w 5 "$4" "$5" > /dev/null
+}
+
+echo "== the secret store"
+k wait --for=condition=Ready clustersecretstore/newstore --timeout=1m > /dev/null || fail "the store newstore is not valid"
+k get externalsecret -A -o json > "$work/es.json"
+jq -r '.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)
+    | "\(.metadata.namespace)/\(.metadata.name): \(.status.conditions[0].message // "no status")"' "$work/es.json" \
+    > "$work/unsynced.txt"
+[ ! -s "$work/unsynced.txt" ] || fail "ExternalSecrets not synced: $(cat "$work/unsynced.txt")"
+echo "the store is valid; $(jq '.items | length' "$work/es.json") ExternalSecrets have synced their Secrets"
+
+echo "== Floci admits the seed and the node port's visitors, and no other pod"
+connects stubs check-floci-seed '{ "app.kubernetes.io/name": "secret-seed" }' floci.stubs 4566 \
+    || fail "a pod labelled as the seed cannot reach floci:4566"
+echo "allowed: a pod labelled as the seed reaches floci.stubs:4566"
+if connects stubs check-floci-other '{ "app": "check-floci-other" }' floci.stubs 4566; then
+    fail "an unlabelled pod in stubs reached floci:4566"
+fi
+echo "denied: an unlabelled pod in stubs cannot open floci.stubs:4566"
+curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:4566/_floci/health || fail "the Mac cannot reach Floci's node port"
+echo "allowed: the Mac reaches Floci on 127.0.0.1:4566 (the node port)"
+
+echo "== Postgres: a database and a role per service"
+k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null || fail "cluster/postgres is not Ready"
+primary="$(k -n data get cluster postgres -o jsonpath='{.status.currentPrimary}')"
+k -n data exec "$primary" -c postgres -- psql -At -c 'SHOW max_connections' \
+    -c "SELECT datname || ' ' || pg_get_userbyid(datdba) FROM pg_database
+        WHERE datname NOT IN ('postgres', 'app') AND NOT datistemplate ORDER BY 1" > "$work/databases.txt"
+cat "$work/databases.txt"
+[ "$(head -n 1 "$work/databases.txt")" = 250 ] || fail "max_connections is not 250"
+[ "$(tail -n +2 "$work/databases.txt" | awk '$1 == $2' | wc -l | tr -d ' ')" = 7 ] \
+    || fail "not seven databases each owned by the role of its name"
+echo "seven databases, each owned by its role; max_connections 250"
+
+echo "== Postgres: orders-db's connection string opens orders and is refused by catalog"
+# The pod turns the connection string into psql's variables itself, so the password never leaves the cluster.
+client='{ "newstore/postgres-client": "true" }'
+orders_env='[ { "name": "CONNECTION", "valueFrom": { "secretKeyRef": { "name": "orders-db", "key": "connection-string" } } } ]'
+# shellcheck disable=SC2016 # the variables are the pod's
+try_databases='
+  field() { printf "%s" "$CONNECTION" | tr ";" "\n" | sed -n "s/^$1=//p"; }
+  export PGHOST="$(field Host)" PGUSER="$(field Username)" PGPASSWORD="$(field Password)" PGCONNECT_TIMEOUT=5
+  for db in orders catalog; do
+    echo "$db: $(psql -At -d "$db" -c "SELECT current_user || chr(64) || current_database()" 2>&1 | tail -n 1)"
+  done'
+once newstore check-postgres-orders "$POSTGRES_IMAGE" "$client" "$orders_env" sh -c "$try_databases" \
+    > "$work/orders.txt" || true
+cat "$work/orders.txt"
+grep -qx 'orders: orders@orders' "$work/orders.txt" || fail "orders-db's connection string does not open orders"
+grep -q '^catalog: .*no pg_hba.conf entry\|^catalog: .*rejects connection' "$work/orders.txt" \
+    || fail "orders' role was not refused by the database catalog"
+echo "allowed: orders@orders; refused: orders' role on catalog, by pg_hba"
+
+echo "== Postgres admits only pods with the client label"
+connects newstore check-postgres-client "$client" postgres-rw.data 5432 \
+    || fail "a pod labelled newstore/postgres-client cannot open postgres-rw.data:5432"
+echo "allowed: a pod labelled newstore/postgres-client opens postgres-rw.data:5432"
+if connects newstore check-postgres-other '{ "app": "check-postgres-other" }' postgres-rw.data 5432; then
+    fail "a pod without the client label opened postgres-rw.data:5432"
+fi
+echo "denied: a pod without the label cannot open postgres-rw.data:5432"
+echo "every check passed"
