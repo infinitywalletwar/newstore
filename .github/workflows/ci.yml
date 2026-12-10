@@ -45,6 +45,28 @@ jobs:
       - run: npm test -- --watch=false
       - run: npm run build
 
+  charts:
+    # Every chart under deploy/helm/, without a cluster: lint, render, schema-check and assert; then the memory budget
+    # and the no-secret-in-git rule (AGENTS.md, "Cluster").
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned Helm
+        # The runner ships Helm 3; the charts are checked with the Helm that installs them. render.sh needs the
+        # runner's Ruby (YAML to JSON) and jq.
+        run: |
+          source deploy/kind/versions.env
+          archive="helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$archive"
+          curl -fsSL "https://get.helm.sh/$archive.sha256sum" | sha256sum --check
+          tar -xzf "$archive" linux-amd64/helm
+          sudo mv linux-amd64/helm /usr/local/bin/helm
+          helm version --short && ruby --version && jq --version
+      - run: deploy/helm/tests/check-charts.sh
+      - run: deploy/helm/tests/check-budget.sh
+      - run: deploy/helm/tests/check-secrets.sh
+
   compose-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
