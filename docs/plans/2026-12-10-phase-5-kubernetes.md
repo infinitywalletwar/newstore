@@ -653,7 +653,7 @@ Expected: `kubectl wait --for=condition=Ready kafka/kafka -n data` within 5 minu
 
 Remove the throwaway Postgres. Install `catalog` again. Expected: the hook migrates and seeds the real database; the pods are ready; `inventory.editions` and `media.videos` exist with 3 partitions each (`kafka-topics.sh --describe` in the Kafka pod); the search through a port-forward still has `"total":1`. Then measure: `kubectl top pods -n data` against the requests, into ADR 0030.
 
-- [ ] **Step 6: CI, ADRs, pull request**
+- [x] **Step 6: CI, ADRs, pull request**
 
 1. **`kind-smoke`** gains the waits of steps 3 and 4, "every `ExternalSecret` is synced", and the two label checks. `check-secrets.sh` runs over the three profiles.
 2. **ADR 0030:** operators for Postgres and Kafka against plain StatefulSets and against Bitnami's charts; one instance of each and what high availability would add; PostgreSQL 18.7 on kind against Compose's 19.0, and Kafka 4.3.2 against 4.4.0, with the support tables linked; no Entity Operator, so the services still own their topics (ADR 0008); PgBouncer and RDS Proxy named for Phase 6.

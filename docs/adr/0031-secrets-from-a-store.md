@@ -1,0 +1,46 @@
+# 0031. Secrets come from a store through External Secrets; a seed Job fills the store once
+
+## Status
+
+Accepted
+
+## Date
+
+2026-12-10
+
+## Context
+
+On Compose every password is a literal in `compose.yaml` (`orders/orders`, `admin/admin`), which AGENTS.md accepts because Compose publishes ports on 127.0.0.1 only. On the cluster the same values would sit in values files, and Phase 6 would carry them to AWS. A password is also shared by two parties that must agree: Postgres's role and the service's connection string, Keycloak's client and the service that signs in as it, Redis and its clients. The Phase 5 rule is "no secret value in git, a values file included".
+
+## Decision
+
+**Where a value lives.** In one secret store of the AWS Secrets Manager kind: Floci's Secrets Manager on kind, AWS's in Phase 6. Each key holds a JSON object (`newstore/postgres/orders` is `{"username": "orders", "password": "…"}`), as the Phase 5 plan's Secrets table lists them. Floci keeps the store on a volume (`FLOCI_STORAGE_MODE=persistent`), so it outlives Floci's pod.
+
+**Who writes it.** The seed Job (`deploy/helm/platform/templates/secret-seed.yaml`), a Helm `post-install,post-upgrade` hook of the release `platform-stubs`. "If the `--wait` flag is set, the library will wait until all resources are in a ready state and will not run the `post-install` hook until they are ready" ([chart hooks](https://helm.sh/docs/topics/charts_hooks/)), so Floci answers before the Job starts. For each key it asks the store (`describe-secret`) and creates the key only when the answer is `ResourceNotFoundException`, with 32 random letters and digits from `/dev/urandom`; it never changes a key that exists. It prints key names, never values. It plays the part Terraform plays in Phase 6.
+
+**Who reads it, and how it reaches the process.**
+
+1. External Secrets' controller, through one `ClusterSecretStore` named `newstore` (`provider.aws.service: SecretsManager`). On kind its endpoint variables point it at Floci: "You can define custom AWS endpoints if you want to use regional, vpc or custom endpoints", among them `AWS_SECRETSMANAGER_ENDPOINT` ([AWS access, custom endpoints](https://external-secrets.io/latest/provider/aws-access/#custom-endpoints)), set in `deploy/helm/addons/external-secrets.yaml`.
+2. An `ExternalSecret` in the namespace of each Secret builds it from the store with a template, so a connection string is assembled by the operator (`Host=postgres-rw.data;Database=orders;Username=orders;Password={{ .password }};Maximum Pool Size=10`) and never written in a values file. Every `ExternalSecret` lives in `deploy/helm/platform/`, because each value has two readers there: `postgres-role-orders` in `data` for CloudNativePG and `orders-db` in `newstore` for the service come from the same key.
+3. A pod reads a Secret by name (`secretKeyRef`) into an environment variable, the same `ConnectionStrings__Orders` Compose sets. A service's chart names the Secret; it never holds a value. Inside the cluster, who can read a Secret is who can `get` Secrets in its namespace: our pods mount no ServiceAccount token (ADR 0029), and Kubernetes keeps Secrets "by default, stored unencrypted in the API server's underlying data store (etcd)" ([Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)); our kind API server runs without `--encryption-provider-config` (read from its pod's command).
+
+**How it is rotated: by hand, in three steps.** (1) Write the new value to the store (`aws secretsmanager put-secret-value`). (2) Let External Secrets refresh: every `refreshInterval` (1 h), or at once with the annotation `force-sync`. CloudNativePG applies a role's new password at once, because its Secret carries `cnpg.io/reload: "true"` ([declarative role management](https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.2/docs/src/declarative_role_management.md)). (3) `kubectl rollout restart` the readers, which read the Secret only when a container starts. Measured on 2026-12-10 with Redis: after steps 1 and 2 `redis-auth` had the new value, the running Redis pod still answered its own probe with the old one, and a client with the new password got `WRONGPASS`; after a rollout of Redis and Catalog the client got `PONG` and Catalog was ready. Between steps 2 and 3 the service and the server disagree, so on a live system a rotation needs the old and the new credential to be valid together for a while (for example two roles that take turns); that is Phase 6's. Reloader would do step 3 by itself: "A Kubernetes controller to watch changes in ConfigMap and Secrets and do rolling upgrades on Pods", with `reloader.stakater.com/auto: "true"` on a Deployment ([stakater/Reloader](https://github.com/stakater/Reloader)). It is named, not installed: one more controller on a fenced cluster, for a step we take rarely.
+
+**The two exceptions, both test data.**
+
+- **Floci's fixed access key, `test`/`test`.** Floci has no setting for its own key ([Floci's configuration](https://github.com/floci-io/floci) lists none). Measured on the cluster: Secrets Manager accepted a made-up key, and S3 with `FLOCI_SERVICES_S3_ENFORCE_AUTH` refused it with `InvalidAccessKeyId`, while `test`/`test` worked; Floci's S3 page names the accepted keys: "an access key that is neither `test` nor registered in Floci IAM" is refused ([Floci S3](https://floci.io/floci/services/s3/)). So the store's credentials and Media's S3 key are that fixed key. `deploy/kind/up.sh` makes it as the Secret `stubs/floci-credentials`; the seed copies it into the key `newstore/s3`, so Media still reads its S3 key from the store. A random key would protect nothing: Floci accepts any key for Secrets Manager.
+- **The realm's sample users** (Task 6): their passwords equal their user names so the owner and the browser tests can sign in. They must not reach a public cluster.
+
+## Alternatives considered
+
+- **The Secrets Store CSI driver:** the provider mounts the values as files in the pod, and no Secret is needed. CloudNativePG reads a role's password from a Secret, though, and the driver's sync to a Secret depends on a pod: "The secrets will only sync once you start a pod mounting the secrets", and "When all the pods consuming the secret are deleted, the Kubernetes secret is also deleted" ([Sync as Kubernetes Secret](https://secrets-store-csi-driver.sigs.k8s.io/topics/sync-as-kubernetes-secret)).
+- **Sealed Secrets or SOPS: encrypted values in git.** Sealed Secrets is "A Kubernetes controller and tool for one-way encrypted Secrets"; a SealedSecret "is safe to store - even inside a public repository" and "can be decrypted only by the controller running in the target cluster" ([sealed-secrets](https://github.com/bitnami-labs/sealed-secrets)). SOPS "encrypts configuration files while keeping the structure visible", with keys from age, PGP or a cloud KMS ([SOPS](https://getsops.io/)). Both fit GitOps. Both make git the source of truth and a key held by the cluster or a KMS the thing to protect, and a value is rotated by a commit. With a store, AWS's own rotation and audit apply in Phase 6, and nothing in git changes.
+- **Mounted files instead of environment variables.** The key-per-file provider "uses a directory's files as configuration key-value pairs. The key is the file name" ([configuration, key-per-file](https://learn.microsoft.com/aspnet/core/fundamentals/configuration/#key-per-file-configuration-provider)), and a mounted Secret is updated in the volume "using an eventually-consistent approach" ([Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)). It avoids a value in the process's environment and could reload a value without a restart. For connection strings, which the pools read at start, the gain is small, and every service's startup would change; a signing key is the case where it pays.
+- **Values files with the passwords, as Compose has them.** Simplest, and what every chart tutorial does. It breaks the rule, and Phase 6 would carry the values to AWS.
+
+## Consequences
+
+- **What changes in Phase 6: the store object only.** The `ClusterSecretStore` gets AWS's own authentication instead of a key in a Secret, the two endpoint variables leave the operator's values, and Terraform creates the keys instead of the seed Job. The `ExternalSecret`s and the charts stay.
+- **A lost store is a lockout.** If the store's volume went, the next seed would make new values, Postgres would take them, and every running pod would hold old ones until restarted. Floci's volume is why a second seed or a new Floci pod changes nothing (measured: the hash of `redis-auth` stayed the same after `up.sh --only stubs` and after deleting Floci's pod).
+- **`check-secrets.sh` keeps git clean.** It fails CI on a credential in a values file or a rendered ConfigMap or Secret; `platform.assert.jq` checks that every `ExternalSecret` template reads a field of the store and that the seed writes only random values, Floci's key and user names.
+- **A new secret is a key and an `ExternalSecret`.** A key the seed should create is one line of `secretSeed.keys` (or a row of `postgres.roles`, or a client of `secretStore.keycloakClients`); its readers are `ExternalSecret`s next to it.
