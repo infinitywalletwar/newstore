@@ -1,0 +1,5 @@
+apiVersion: v2
+name: platform
+description: newstore's own cluster objects, one part per template file, installed as three releases with fixed profiles.
+type: application
+version: 0.1.0

@@ -1,0 +1,14 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- range .Values.networkPolicies.defaultDeny }}
+---
+# Selects every pod of the namespace and allows no ingress, so a pod is reached only through an allow rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: {{ . }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+{{- end }}
+{{- end }}

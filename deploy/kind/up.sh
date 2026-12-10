@@ -43,6 +43,7 @@ step_cluster() {
         create_cluster
     fi
     use_registry_on_every_node
+    install_platform_base
     check_the_fence
 }
 
@@ -96,6 +97,14 @@ data:
     host: "localhost:$registry_port"
     help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
 EOF
+}
+
+# The release platform-base: every namespace, with its quota, LimitRange, pod security level and default-deny policy.
+# Release records live in default (Contracts, "The platform chart").
+install_platform_base() {
+    h upgrade --install platform-base "$repo_root/deploy/helm/platform" --namespace default \
+        -f "$repo_root/deploy/helm/platform/profiles/base.yaml" --wait --timeout 2m > /dev/null
+    echo "platform-base: the namespaces, quotas, limit ranges and default-deny policies are in place"
 }
 
 started=false
