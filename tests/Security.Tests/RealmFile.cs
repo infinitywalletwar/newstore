@@ -16,11 +16,18 @@ internal static class RealmFile
             .GetProperty("credentials")[0].GetProperty("value").GetString()!;
     }
 
-    public static string Secret(string clientId)
+    /// <summary>
+    /// The variables a Keycloak container needs to import the realm: each client's secret is a placeholder such as
+    /// <c>${ORDERS_CLIENT_SECRET}</c>, and the container sets it to the client id, as compose.yaml does.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ClientSecretVariables()
     {
         using var realm = JsonDocument.Parse(File.ReadAllText(Path));
-        return realm.RootElement.GetProperty("clients").EnumerateArray()
-            .Single(c => c.GetProperty("clientId").GetString() == clientId)
-            .GetProperty("secret").GetString()!;
+        return realm.RootElement.GetProperty("clients").EnumerateArray().ToDictionary(
+            client => client.GetProperty("secret").GetString()!.TrimStart('$').Trim('{', '}'),
+            client => client.GetProperty("clientId").GetString()!);
     }
+
+    /// <summary>The secret a client has in a container started with <see cref="ClientSecretVariables"/>.</summary>
+    public static string Secret(string clientId) => ClientSecretVariables().Values.Single(id => id == clientId);
 }

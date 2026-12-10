@@ -100,9 +100,10 @@ jobs:
       - name: Floci is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:4566/_floci/health
       - name: Keycloak issues a service token
-        # The secret comes from the realm file Keycloak imported, so the file and the running server cannot disagree unnoticed.
+        # The secret is the variable Keycloak imported the realm with (the realm file holds a placeholder), so the stack and
+        # the check read one value.
         run: |
-          secret=$(jq -r '.clients[] | select(.clientId == "orders") | .secret' deploy/compose/keycloak/newstore-realm.json)
+          secret=$(docker compose -f compose.yaml -f compose.load.yaml config --format json | jq -er '.services.keycloak.environment.ORDERS_CLIENT_SECRET')
           tests/smoke/service-token.sh http://localhost:8180 orders "$secret"
       - name: Show the runner's CPU
         # Reserve latency in this job ranged 2.3 to 5.6 s on the same code (#102); the CPU model and count show whether the slow
