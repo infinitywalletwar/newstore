@@ -1,0 +1,58 @@
+{{- /*
+What Envoy does on the gateway's two routes (ADR 0032), the jobs Nginx's limits and error pages do in Compose
+(ADR 0024). A policy names its target with a local reference, so it lives here, next to the routes the library
+renders. Each replaces only Envoy's own replies (source Local): a 413 or 503 the gateway itself sends passes as it is,
+as in Compose, where Nginx intercepts no upstream status.
+The bodies are the ones web/nginx/nginx.conf returns.
+*/ -}}
+{{- $ctx := dict "root" $ "name" "gateway" "component" "api" }}
+{{- $unavailable := dict
+  "match" (dict "statusCodes" (list (dict "type" "Value" "value" 503)))
+  "source" "Local"
+  "response" (dict
+    "contentType" "application/problem+json"
+    "body" (dict "type" "Inline" "inline" "{\"type\":\"urn:newstore:problem:unavailable\",\"title\":\"The service is not available. Try again in a moment.\",\"status\":503}")
+    "header" (dict "set" (list (dict "name" "Retry-After" "value" "5")))) }}
+---
+# /api, /auth and the sign-in callbacks: at most 1 MiB of a request body (Nginx's client_max_body_size 1m). Envoy
+# buffers the body and refuses a larger one with 413 before the gateway sees a byte.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: gateway-api
+  labels:
+    {{- include "newstore-service.labels" $ctx | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: gateway-api
+  requestBuffer:
+    limit: 1Mi
+  responseOverride:
+    - match:
+        statusCodes:
+          - { type: Value, value: 413 }
+      source: Local
+      response:
+        contentType: application/problem+json
+        body:
+          type: Inline
+          inline: '{"type":"urn:newstore:problem:too-large","title":"The request is too large.","status":413}'
+    {{- list $unavailable | toYaml | nindent 4 }}
+---
+# The hub: no request buffer, because a buffered route refuses the WebSocket upgrade; the same 503 when no gateway pod
+# is ready.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: gateway-hubs
+  labels:
+    {{- include "newstore-service.labels" $ctx | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: gateway-hubs
+  responseOverride:
+    {{- list $unavailable | toYaml | nindent 4 }}
