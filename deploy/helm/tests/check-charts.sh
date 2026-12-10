@@ -9,7 +9,9 @@
 #   2. helm template, piped to kubeconform in its container (-strict, against the cluster's Kubernetes version), with
 #      Kubernetes' schemas and the custom resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is
 #      listed, not skipped silently;
-#   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh.
+#   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh;
+#   4. for a service chart with a refusal file (tests/<chart>.refusals), each line's helm options must make helm
+#      template fail with the line's sentence: the library refuses a wrong value, and says which.
 # A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
 # the same chart rendered with one more config value for the chart's workload, to see what a config change does.
@@ -70,6 +72,22 @@ assert() { # <chart-dir> <assertion file>
   done < "$assertions"
 }
 
+refuse() { # <chart-dir> <release> <namespace> <values> <refusal file>
+  local chart="$1" release="$2" namespace="$3" values="$4" refusals="$5" line options message option_words
+  while IFS= read -r line; do
+    [[ -z "${line// /}" || "$line" == \#* ]] && continue
+    options="${line% \# *}" message="${line##* \# }"
+    read -r -a option_words <<< "$options"
+    if template_ours "$chart" "$release" "$namespace" "$values" "${option_words[@]}" > /dev/null 2> "$work/refusal.txt"; then
+      fail "$(basename "$chart"): rendered although it should refuse: $options"
+    elif grep -qF -- "$message" "$work/refusal.txt"; then
+      echo "  refused: $message"
+    else
+      fail "$(basename "$chart"): $options was refused, but not with: $message ($(head -n 1 "$work/refusal.txt"))"
+    fi
+  done < "$refusals"
+}
+
 covered="$work/covered.txt"
 : > "$covered"
 while read -r chart release namespace values; do
@@ -87,6 +105,10 @@ while read -r chart release namespace values; do
   assertions="$here/$(basename "$chart").assert.jq"
   if [[ "$chart" == "$helm_dir"/services/* && -f "$assertions" ]]; then
     assert "$chart" "$assertions"
+  fi
+  refusals="$here/$(basename "$chart").refusals"
+  if [[ "$chart" == "$helm_dir"/services/* && -f "$refusals" ]]; then
+    refuse "$chart" "$release" "$namespace" "$values" "$refusals"
   fi
 done < <(our_installs)
 
