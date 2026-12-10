@@ -23,13 +23,16 @@ yaml_to_json() {
 # A service chart gets the kind values (and a stand-in image tag, see render_ours); the platform chart one release per
 # profile.
 our_installs() {
-    local chart profile
+    local chart profile release
     for chart in "$helm_dir"/services/*/; do
         chart="${chart%/}"
         echo "$chart $(basename "$chart") newstore $helm_dir/env/kind.yaml"
     done
     for profile in "$helm_dir"/platform/profiles/*.yaml; do
-        echo "$helm_dir/platform platform-$(basename "$profile" .yaml) default $profile"
+        # main.yaml is the release platform; the others are platform-<profile> (Contracts, "The platform chart").
+        release="platform-$(basename "$profile" .yaml)"
+        [[ "$release" == platform-main ]] && release=platform
+        echo "$helm_dir/platform $release default $profile"
     done
 }
 
@@ -37,11 +40,14 @@ our_installs() {
 # A service chart takes the library as a file:// dependency, which helm copies into its charts/ directory; git ignores
 # that copy, so it is made again here.
 template_ours() {
-    local chart="$1" release="$2" namespace="$3" values="$4"
+    local chart="$1" release="$2" namespace="$3" values="$4" pins=""
     shift 4
+    # The platform chart gets its versions from versions.env, as up.sh passes them.
+    [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins)"
     helm dependency update --skip-refresh "$chart" > /dev/null
+    # shellcheck disable=SC2086 # pins is several options
     helm template "$release" "$chart" --namespace "$namespace" --kube-version "$kube_version" -f "$values" \
-        --set image.tag=check "$@"
+        --set image.tag=check $pins "$@"
 }
 
 # The same as JSON, with each object's namespace filled in where the template leaves it to the release.

@@ -5,13 +5,13 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster, addons, scratch (until Task 4: a throwaway Postgres and Kafka), services
+# Steps, in order: cluster, addons, stubs, platform, scratch (until Task 4: a throwaway Postgres and Kafka), services
 set -euo pipefail
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster addons scratch services)
+steps=(cluster addons stubs platform scratch services)
 values=""
 from=""
 only=""
@@ -129,6 +129,30 @@ step_addons() {
             --wait --timeout 5m > /dev/null
         echo "$release: ${!var}"
     done < <(addons)
+}
+
+# The release platform-stubs: Floci, then the seed Job that creates every missing key of the secret store (a Helm
+# post-install hook, so it runs after Floci is ready). Floci has no setting for its own access key: Secrets Manager
+# accepts any, and S3 with its checks on accepts only its built-in test/test (or one made through its IAM). So the
+# key is that fixed one, test data that ADR 0031 names, made here as the Secret the seed Job and the store read.
+step_stubs() {
+    k -n stubs create secret generic floci-credentials --dry-run=client -o yaml \
+        --from-literal=access-key-id=test --from-literal=secret-access-key=test | k apply -f - > /dev/null
+    # shellcheck disable=SC2046 # platform_pins is several options
+    h upgrade --install platform-stubs "$repo_root/deploy/helm/platform" --namespace default \
+        -f "$repo_root/deploy/helm/platform/profiles/stubs.yaml" $(platform_pins) --wait --timeout 5m > /dev/null
+    k -n stubs logs job/secret-seed | tail -n 1
+}
+
+# The release platform: the secret store with its ExternalSecrets, and the data layer. Helm's --wait does not know
+# when an operator has finished, so each custom resource is waited for by its own condition.
+step_platform() {
+    # shellcheck disable=SC2046 # platform_pins is several options
+    h upgrade --install platform "$repo_root/deploy/helm/platform" --namespace default \
+        -f "$repo_root/deploy/helm/platform/profiles/main.yaml" $(platform_pins) --wait --timeout 5m > /dev/null
+    k wait --for=condition=Ready clustersecretstore/newstore --timeout=2m > /dev/null
+    k wait --for=condition=Ready externalsecret --all -A --timeout=2m > /dev/null
+    echo "platform: the store is valid and every ExternalSecret is synced"
 }
 
 # A stand-in for Task 4's data layer: one Postgres and one Kafka in the namespace scratch, and the Secrets Catalog

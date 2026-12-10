@@ -39,3 +39,78 @@ quotas:
 networkPolicies:
   enabled: false
   defaultDeny: [newstore, data, identity, stubs]
+
+# The cluster's pod network (deploy/kind/cluster.yaml). A policy that admits a node port's visitors admits every
+# address outside it.
+podCidr: 10.244.0.0/16
+
+# Every value below that names an image or a version is empty here: up.sh sets it from deploy/kind/versions.env
+# (lib.sh, platform_pins), and a template refuses to render without it.
+
+# Floci in stubs: the local S3 (ADR 0018) and the secret store (ADR 0031), with compose.yaml's settings. One copy: its
+# data is a volume on the stateful worker. The node port is the Mac's 4566 (deploy/kind/cluster.yaml).
+floci:
+  enabled: false
+  image: ""
+  nodePort: 30566
+  storage: 1Gi
+  resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }
+
+# The Job that fills the secret store (stubs): every key below, one per Postgres role and one per Keycloak client
+# (newstore/keycloak/clients/<client>), each created only when the store does not have it yet. It plays the part
+# Terraform plays in Phase 6 (ADR 0031). `name` is the key in the store, and the key holds a JSON object: `random` names the fields that get a new 32-character value, `fixed` the fields with a
+# known value, and `env` the fields copied from one of the Job's variables (Floci's own access key, test data).
+secretSeed:
+  enabled: false
+  image: ""
+  resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }
+  keys:
+    - { name: newstore/redis, random: [password] }
+    - { name: newstore/keycloak/admin, fixed: { username: admin }, random: [password] }
+    - { name: newstore/fakepay/api-key, random: [api-key] }
+    - { name: newstore/fakepay/webhook-secret, random: [webhook-secret] }
+    - name: newstore/s3
+      env: [{ field: access-key, from: AWS_ACCESS_KEY_ID }, { field: secret-key, from: AWS_SECRET_ACCESS_KEY }]
+
+# The ClusterSecretStore newstore (AWS Secrets Manager; Floci on kind, through the endpoint variables of
+# deploy/helm/addons/external-secrets.yaml) and the ExternalSecrets that no data part owns. Each ExternalSecret reads
+# the store again every refreshInterval.
+secretStore:
+  enabled: false
+  region: us-east-1
+  refreshInterval: 1h
+  # The Secret up.sh makes with Floci's fixed access key (test data, ADR 0031).
+  credentials: { namespace: stubs, name: floci-credentials }
+  # The realm's confidential clients. Each secret reaches Keycloak (identity/keycloak-clients) and the service
+  # (newstore/<client>-client) from one key of the store.
+  keycloakClients: [gateway, orders, inventory, media]
+
+# Postgres in data, run by CloudNativePG: one Cluster, and a role and a database per row of roles (ADR 0002).
+# A new database is one row. Each role's password is the store's newstore/postgres/<role>. Each workload of a role
+# gets the Secret <workload>-db in newstore with its whole connection string, the pool size included; a workload with a
+# namespace gets <workload>-db there with username and password instead (Keycloak takes them as separate settings).
+# The pool sizes are the Phase 5 plan's connection budget (Global Constraints): their sum, at the autoscalers' maximum
+# plus a surge pod, stays inside maxConnections.
+postgres:
+  enabled: false
+  image: ""
+  # One instance on kind; high availability is a count here plus a node per instance (ADR 0030).
+  instances: 1
+  maxConnections: 250
+  storage: 2Gi
+  # The Phase 5 memory budget: 384 / 512 MiB.
+  resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { memory: 512Mi } }
+  roles:
+    - { name: catalog, workloads: [{ name: catalog, poolSize: 5 }] }
+    - { name: inventory, workloads: [{ name: inventory, poolSize: 10 }] }
+    - { name: orders, workloads: [{ name: orders, poolSize: 10 }] }
+    - { name: payments, workloads: [{ name: payments, poolSize: 8 }] }
+    - { name: media, workloads: [{ name: media, poolSize: 8 }, { name: media-worker, poolSize: 4 }] }
+    - { name: delivery, workloads: [{ name: delivery, poolSize: 5 }, { name: delivery-courier, poolSize: 4 }] }
+    - { name: keycloak, workloads: [{ name: keycloak, poolSize: 15, namespace: identity }] }
+
+# Redis in data: one copy, no persistence, a password from the store (Decision 8 of the Phase 5 design).
+redis:
+  enabled: false
+  image: ""
+  resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }

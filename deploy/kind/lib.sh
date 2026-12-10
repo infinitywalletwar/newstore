@@ -64,6 +64,13 @@ chart_args() {
     fi
 }
 
+# The pins the platform chart reads, as helm options. up.sh installs every platform release with them, and the chart
+# checks render with the same ones, so a version lives in versions.env only.
+platform_pins() {
+    echo "--set floci.image=$FLOCI_IMAGE --set secretSeed.image=$AWS_CLI_IMAGE --set postgres.image=$POSTGRES_IMAGE" \
+        "--set redis.image=$REDIS_IMAGE --set kafka.version=$KAFKA_VERSION"
+}
+
 # kubectl and helm on this cluster only, whatever the current context is.
 k() { kubectl --context "kind-$cluster_name" "$@"; }
 h() { helm --kube-context "kind-$cluster_name" "$@"; }

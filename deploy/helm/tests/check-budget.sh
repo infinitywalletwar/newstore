@@ -13,7 +13,8 @@
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
 #   2. limits at rest plus Kubernetes itself are above 14,541 MiB (limits may overcommit, up to the ceiling);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
-#      or hook Job there) and, in newstore, the k6 Job;
+#      that can surge there: a Job, or a Deployment that rolls; a Recreate Deployment and an operator's pods are
+#      replaced, not surged) and, in newstore, the k6 Job;
 #   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
 #      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for;
 #   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none.
@@ -97,6 +98,8 @@ jq -r \
           | if $sum == null then null else [$sum, $init] | max end;
       {
         namespace: $ns, name: "\(.kind)/\(.metadata.name)", hook: hook,
+        # A rollout adds a pod before it removes one, except with Recreate; a Job is one more pod while it runs.
+        surges: (.kind == "Job" or (.kind == "Deployment" and .spec.strategy.type != "Recreate")),
         rest: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.min // .spec.replicas // 1) end),
         most: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.max // .spec.replicas // 1) end),
         requests: memory("requests"), limits: memory("limits")
@@ -115,7 +118,7 @@ jq -r \
            | {copies: (.replicas // 1), resources: .container.resources}
          else empty end) as $custom
       | {
-          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false,
+          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false, surges: false,
           rest: $custom.copies, most: $custom.copies,
           requests: ($custom.resources.requests.memory | mib), limits: ($custom.resources.limits.memory | mib)
         }]) as $all_pods
@@ -141,7 +144,7 @@ jq -r \
         | ([$here[] | select(.hook | not) | .rest * .requests] | add // 0) as $r
         | ([$here[] | select(.hook | not) | .rest * .limits] | add // 0) as $l
         | ([$here[] | select(.hook | not) | .most * .requests] | add // 0) as $rm
-        | ($here | max_by(.requests)) as $surge
+        | ($here | map(select(.surges)) | max_by(.requests) // {name: "none", requests: 0, limits: 0}) as $surge
         | (if $ns == "newstore" then [$k6_requests, $k6_limits] else [0, 0] end) as $k6
         | ($r + $surge.requests + $k6[0]) as $r_need
         | ($l + $surge.limits + $k6[1]) as $l_need

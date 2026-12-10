@@ -1,0 +1,3 @@
+# The release platform (up.sh, step platform): the secret store and the data layer.
+secretStore: { enabled: true }
+redis: { enabled: true }

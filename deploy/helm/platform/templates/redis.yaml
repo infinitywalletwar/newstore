@@ -1,0 +1,11 @@
+{{- if .Values.redis.enabled }}
+# Redis's password, for Redis itself.
+{{ include "platform.externalSecret" (dict "root" . "name" "redis-auth" "namespace" "data"
+  "from" (list (dict "as" "password" "key" "newstore/redis" "property" "password"))
+  "data" (dict "password" "{{ .password }}")) }}
+---
+# The services' connection string (StackExchange.Redis's format), with the same password.
+{{ include "platform.externalSecret" (dict "root" . "name" "redis-connection" "namespace" "newstore"
+  "from" (list (dict "as" "password" "key" "newstore/redis" "property" "password"))
+  "data" (dict "connection-string" "redis.data:6379,password={{ .password }},abortConnect=false")) }}
+{{- end }}
