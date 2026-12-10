@@ -1,0 +1,13 @@
+# Chart keda from https://kedacore.github.io/charts at KEDA_VERSION, release keda in keda.
+# The Phase 5 memory budget: 224 / 384 MiB for the three pods together (the chart's default is 100 / 1,000 MiB each).
+# The chart's CPU requests and limits stay.
+resources:
+  operator:
+    requests: { memory: 96Mi }
+    limits: { memory: 160Mi }
+  metricServer:
+    requests: { memory: 64Mi }
+    limits: { memory: 112Mi }
+  webhooks:
+    requests: { memory: 64Mi }
+    limits: { memory: 112Mi }

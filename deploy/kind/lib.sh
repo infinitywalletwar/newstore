@@ -31,6 +31,22 @@ OTEL_COLLECTOR_CHART_VERSION  https://open-telemetry.github.io/opentelemetry-hel
 EOF
 }
 
+# The add-ons, in install order: <release> <namespace> <version variable>. Each has its values file,
+# deploy/helm/addons/<release>.yaml. The Gateway API CRDs come first, because cert-manager looks for them only when it
+# starts; the namespaces come from platform-base.
+addons() {
+    cat <<'EOF'
+gateway-crds      envoy-gateway-system  GATEWAY_CRDS_VERSION
+cert-manager      cert-manager          CERT_MANAGER_VERSION
+envoy-gateway     envoy-gateway-system  ENVOY_GATEWAY_VERSION
+external-secrets  external-secrets      EXTERNAL_SECRETS_VERSION
+cloudnative-pg    cnpg-system           CNPG_CHART_VERSION
+strimzi           strimzi               STRIMZI_VERSION
+keda              keda                  KEDA_VERSION
+metrics-server    kube-system           METRICS_SERVER_CHART_VERSION
+EOF
+}
+
 # The arguments that name a chart and its pinned version for helm show, template and upgrade, e.g.
 #   helm show chart $(chart_args KEDA_VERSION)
 chart_args() {

@@ -5,12 +5,12 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster
+# Steps, in order: cluster, addons
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster)
+steps=(cluster addons)
 values=""
 from=""
 only=""
@@ -105,6 +105,27 @@ install_platform_base() {
     h upgrade --install platform-base "$repo_root/deploy/helm/platform" --namespace default \
         -f "$repo_root/deploy/helm/platform/profiles/base.yaml" --wait --timeout 2m > /dev/null
     echo "platform-base: the namespaces, quotas, limit ranges and default-deny policies are in place"
+}
+
+# The operators and add-ons, each from its pinned chart with its values file, waiting until each is ready.
+step_addons() {
+    local release namespace var values_file
+    while read -r release namespace var; do
+        values_file="$repo_root/deploy/helm/addons/$release.yaml"
+        if [ "$release" = gateway-crds ]; then
+            # Rendered and applied server-side, as Envoy Gateway's Helm guide does: these CRDs are too large for a Helm
+            # release record (helm/helm#12277).
+            # shellcheck disable=SC2046 # chart_args is several arguments
+            h template "$release" $(chart_args "$var") -f "$values_file" | k apply --server-side -f - > /dev/null
+            k wait --for=condition=Established crd --all --timeout=1m > /dev/null
+            echo "$release: applied"
+            continue
+        fi
+        # shellcheck disable=SC2046 # chart_args is several arguments
+        h upgrade --install "$release" $(chart_args "$var") --namespace "$namespace" -f "$values_file" \
+            --wait --timeout 5m > /dev/null
+        echo "$release: ${!var}"
+    done < <(addons)
 }
 
 started=false

@@ -1,0 +1,6 @@
+# Chart cloudnative-pg from https://cloudnative-pg.github.io/charts at CNPG_CHART_VERSION (operator 1.30.2),
+# release cloudnative-pg in cnpg-system.
+# The Phase 5 memory budget: 100 / 200 MiB (the chart sets no resources).
+resources:
+  requests: { memory: 100Mi }
+  limits: { memory: 200Mi }
