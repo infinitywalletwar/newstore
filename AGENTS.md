@@ -21,6 +21,8 @@ The hard parts get a deeper walkthrough:
 - the checkout saga
 - idempotent consumers
 - the courier's live updates
+- a rollout and a node drain that drop no request (Phase 5)
+- the last copy with two copies of each service (Phase 5)
 
 For each of these, explain the code step by step and show the test that proves it works. Then suggest one small change the owner can make to check their understanding.
 
@@ -169,6 +171,26 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
   Each new service takes the next number: 81NN in Compose and 51NN with `dotnet run`. The gateway's 8100 and 5100 are a deliberate exception, kept from when it was the front door: it takes the number before Catalog's. Nginx's 8443 is outside the scheme.
 
   Nginx is the front door: a browser talks only to `https://localhost:8443`. Nginx serves the app's files and passes `/api/`, `/auth/`, `/signin-oidc` and `/signout-callback-oidc` to the gateway, which keeps the sign-in, the session cookie and the routes (ADR 0024, ADR 0015). The gateway's 8100 is for tools that carry a bearer token (the load test, `curl`), and the service ports are for debugging with one.
+
+## Cluster
+
+Phase 5 runs the system on a kind cluster. Its plan (`docs/plans/2026-12-10-phase-5-kubernetes.md`) builds what this section names, and each rule holds from the task that adds it.
+
+- **Compose is the daily stack; the cluster is for a session.** `deploy/kind/up.sh` creates the cluster and installs everything in order, and `deploy/kind/down.sh` deletes it. Compose and the cluster never run at the same time: they use the same ports and the same memory. `up.sh` refuses to start while the Compose project `newstore` has running containers.
+- **One task at a time owns the Mac's cluster;** the plan says which. A task that does not own it checks its work with `helm lint`, `helm template`, kubeconform and the kind jobs in CI, where every pull request gets a cluster of its own.
+- **Other projects on the Mac are never touched.** Never stop, restart or remove a container of `sql-labs` or `azure-local`.
+- **The fence.** Each node's allocatable memory is cut down (1,536 MiB of pods on the control plane node, 5,120 MiB on each worker), so the cluster cannot take more than about 11.9 GiB whatever the limits say. Never raise a node's share, and never remove the reservation from `deploy/kind/cluster.yaml`.
+- **The memory rule.** The sum of memory requests plus Kubernetes itself stays under 12 GiB, and the sum of limits under 14.2 GiB. `deploy/helm/tests/check-budget.sh` adds them up and fails CI above either, so a new pod needs room made for it first. A .NET pod's memory request equals its limit, and it has a CPU request and no CPU limit. When a pod is OOM-killed, raise its limit and change the budget table in the same pull request. A change that would remove the second copies of the request path stops and goes to the owner.
+- **No newstore pod runs on the control plane node.** Its taint stays.
+- **Version pins live in `deploy/kind/versions.env` and nowhere else.** A pin is the newest release that is at least two weeks old, unless a newer one fixes something we need; say which in the pull request. Every image has `linux/arm64` (the Mac) and `linux/amd64` (CI): check with `docker buildx imagetools inspect`.
+- **Nothing is installed on the Mac for the cluster** beyond kind, Helm and kubectl. Any other tool (kubeconform, k6) runs in a container or as a chart in the cluster.
+- **No secret value in git, a values file included.** A secret is a key in the secret store and an `ExternalSecret` in `deploy/helm/platform/`. A chart names the Secret it reads and never holds a value. `deploy/helm/tests/check-secrets.sh` fails CI on a value. The realm's sample users and Floci's fixed access key are test data and the only exceptions.
+- **Images** are pushed to the local registry as `localhost:5001/newstore/<name>:<git short sha>`. A chart never uses `latest` or `local`.
+- **A service's chart is values and one include.** Probes, the shutdown sequence, the security context and the network policy come from the library chart `deploy/helm/newstore-service/`; change them there, for every service at once. A copied value of an upstream chart has a comment that says why it is there.
+- **Network policies deny by default.** A new call between services is a line in the callee's `callers`. The gateway may trust a network of proxies only where a policy limits who can connect to it.
+- **Every service must be safe as two copies.** A new background loop comes with a test that runs two hosts on one database. A workload has an HPA or a KEDA `ScaledObject`, never both, and a consumer's maximum is the partition count of the smallest topic it reads. A new workload with a database gets a pool size that keeps the sum inside Postgres's `max_connections`.
+- **The same tests, unchanged.** A check moves to the cluster by changing where it looks, not what it asserts. A threshold changes only with measurements and the owner's word.
+- **Ports on the Mac,** all on 127.0.0.1: 8443 (the Gateway, HTTPS), 8180 (Keycloak, through the Gateway), 4566 (Floci), 8105 (FakePay), 3000 (Grafana), 9090 (Prometheus) and 5001 (the registry). No service has a port of its own on the cluster: use `kubectl port-forward`, as an operator would.
 
 ## Commands
 

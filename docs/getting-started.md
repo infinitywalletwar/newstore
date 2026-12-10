@@ -10,6 +10,7 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | 2 Video pipeline (done 2026-11-15; the owner's checks and mock interview to come) | [`2026-11-14-phase-2-video-pipeline.md`](plans/2026-11-14-phase-2-video-pipeline.md) | [`sprint-04.md`](sprints/sprint-04.md) |
 | 3 Delivery tracking (done 2026-12-05; the owner's checks and mock interview to come) | [`2026-11-24-phase-3-delivery.md`](plans/2026-11-24-phase-3-delivery.md) | [`sprint-05.md`](sprints/sprint-05.md) |
 | 4 Front door and monitoring (done 2026-12-08; the owner's checks and mock interview to come) | [`2026-12-06-phase-4-front-door.md`](plans/2026-12-06-phase-4-front-door.md) | [`sprint-06.md`](sprints/sprint-06.md) |
+| 5 Kubernetes (planned 2026-12-10) | [`2026-12-10-phase-5-kubernetes.md`](plans/2026-12-10-phase-5-kubernetes.md) | [`sprint-07.md`](sprints/sprint-07.md) for waves A to C; sprint 8 for waves D and E |
 
 ## Already decided
 
@@ -27,6 +28,8 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | Tools | `command -v jq curl nc` | three paths |
 | Node, for the Angular app (from Phase 1b) | `node --version` | `v26.` followed by any version; Angular 22.2 supports `>=26.0.0` |
 | FFmpeg, for Media's tests (from Phase 2) | `ffmpeg -version` | a first line starting with `ffmpeg version`; install it with `brew install ffmpeg` |
+| kind, Helm and kubectl (from Phase 5) | `kind version`, `helm version --short`, `kubectl version --client` | `kind v0.33.0`, `v4.3.2`, and a client `v1.33.9`. Nothing else is installed for Phase 5: any other tool runs in a container. |
+| Room for the cluster (from Phase 5) | `docker compose ls` and `docker ps` | The Compose project `newstore` is not running: the cluster uses the same ports and the same memory. Other projects' containers (`sql-labs`, `azure-local`) stay as they are. |
 
 If gh is missing a scope, Claude runs `gh auth refresh -h github.com -s <scope>` in the background and passes on the one-time code it prints. Approve the code at https://github.com/login/device while the browser is signed in as `infinitywalletwar`. Typing `! gh auth refresh` in the prompt fails, because the command needs an interactive terminal.
 
@@ -34,7 +37,9 @@ If gh is missing a scope, Claude runs `gh auth refresh -h github.com -s <scope>`
 
 The roadmap's learning loop says to read the stage's topics before the phase starts. They're in `~/Dev/stdy/roadmap/`. If you'd rather read as you go, read each task's topics before you review its pull request.
 
-**Phase 4** reads Stage 4 topics 01, 02, 04 and 05: Reverse proxy and API gateway, Rate limiting, OpenTelemetry across async boundaries, and Metrics, logs and Grafana (`stage-4-front-door-and-monitoring/`; they are written while wave A runs). Topic 03, Caching with HybridCache, was read for Phase 1a. `proxy-chain.html` and `proxy-in-production.html` in the roadmap's root go with Task 4.
+**Phase 5** reads Stage 5 topics 01 to 08: Cluster and workloads, Probes and graceful shutdown, Rollouts and zero downtime, Resources and autoscaling, Configuration and secrets, Networking, Jobs and Helm, and Troubleshooting (`stage-5-kubernetes/`). The stage's labs (`stage-5-kubernetes/labs/`) use the same three-node kind cluster. Three subjects the plan leans on are added to topics 01, 05 and 04 while wave A runs: operators and stateful workloads, External Secrets, and KEDA. Sprint 7's mock interview covers topics 01, 05, 06 and 07; sprint 8's covers 02, 03, 04 and 08.
+
+**Phase 4** read Stage 4 topics 01, 02, 04 and 05: Reverse proxy and API gateway, Rate limiting, OpenTelemetry across async boundaries, and Metrics, logs and Grafana (`stage-4-front-door-and-monitoring/`). Topic 03, Caching with HybridCache, was read for Phase 1a. `proxy-chain.html` and `proxy-in-production.html` in the roadmap's root go with its Task 4.
 
 **Phase 3** read Stage 3 topics 01 to 03: Real-time on the web and SignalR, Scaling SignalR, and High-frequency events: a stream versus an event (`stage-3-delivery-tracking/`). Its tasks also point back to Stage 1's saga and idempotent-consumer topics and Stage 2's lease.
 
@@ -45,11 +50,11 @@ The roadmap's learning loop says to read the stage's topics before the phase sta
 Start Claude Code in `~/Dev/stdy`, not in `example/newstore`, because Claude's memory for this project belongs to that folder. Then paste one of:
 
 ```text
-Start Phase 4 of newstore. Follow example/newstore/docs/getting-started.md.
+Start Phase 5 of newstore. Follow example/newstore/docs/getting-started.md.
 ```
 
 ```text
-Continue Phase 4 of newstore from where we stopped.
+Continue Phase 5 of newstore from where we stopped.
 ```
 
 ## 4. Who does what
@@ -58,7 +63,7 @@ Continue Phase 4 of newstore from where we stopped.
 |---|---|---|
 | The plan | Writes the phase's plan and opens a pull request for it. | Read it, ask about anything unclear, and merge it. |
 | Each task | Builds it on its own branch, keeps its card on the board current, and opens a pull request with the walkthrough. | Read the pull request, ask about anything unclear, run it if you like, and merge it once CI is green. For the hard parts, make the small change the walkthrough suggests. |
-| Parallel tasks | Runs them at the same time in separate worktrees. Only one of them may start the Compose stack on the Mac; the plan says which. | Expect several pull requests at once. Merge them one at a time; Claude merges `main` into the others after each. |
+| Parallel tasks | Runs them at the same time in separate worktrees. Only one of them may start the Compose stack on the Mac; the plan says which. In Phase 5 the same holds for the kind cluster: one task at a time uses it, and the others check their work in CI. | Expect several pull requests at once. Merge them one at a time; Claude merges `main` into the others after each. |
 | End of phase | Gives a five-question mock interview on the phase's topics, then runs its own retro on how the agent worked. | Answer in your own words, then fill in Review and Retro in the sprint note. |
 
 Serial tasks start only after you merge the previous one. A phase is done when the checks in the plan's last section, "… is done when", all pass.
