@@ -467,7 +467,7 @@ Branch `phase-5/run-twice`. No cluster. Read: topic 02 (probes and graceful shut
 
 - **Shutdown:** `AddServiceDefaults` sets `HostOptions.ShutdownTimeout` to 30 s from one constant.
 
-- [ ] **Step 1: Failing tests for a trusted network (Review Focus 1)**
+- [x] **Step 1: Failing tests for a trusted network (Review Focus 1)**
 
 In `ForwardedHeadersTests`, with `Gateway:TrustedNetworks:0 = 10.244.0.0/16` and the existing `RemoteAddressFilter`:
 - `Sender_inside_a_trusted_network_is_believed`: remote `10.244.1.7`, `X-Forwarded-Proto: https`, `X-Forwarded-For: 203.0.113.7`. The stub sees both.
@@ -480,11 +480,11 @@ In `ForwardedHeadersTests`, with `Gateway:TrustedNetworks:0 = 10.244.0.0/16` and
 
 Run `dotnet test --project tests/Gateway.Tests --filter-class "*ForwardedHeadersTests"`. Expected: they fail to compile, then fail.
 
-- [ ] **Step 2: Implement, run**
+- [x] **Step 2: Implement, run**
 
 Expected: `dotnet test --project tests/Gateway.Tests` passes. Commit: `feat(gateway): trust a network of proxies, next to single addresses`.
 
-- [ ] **Step 3: Two hosts on one database (Review Focus 4)**
+- [x] **Step 3: Two hosts on one database (Review Focus 4)**
 
 Each test starts two hosts of the service on the same PostgreSQL database and Kafka (`NewStoreAppFactory`, twice), with the loop's interval at its test minimum, and asserts the outcome, not the mechanism:
 - `Two_hosts_release_an_expired_reservation_once` (Inventory): 20 expired reservations; afterwards each is `Expired` once, and `copies left` rose by exactly 20.
@@ -494,7 +494,7 @@ Each test starts two hosts of the service on the same PostgreSQL database and Ka
 
 Run them. A test that fails names a real fault: fix the loop (a conditional `UPDATE`, or `FOR UPDATE SKIP LOCKED` as the relay does) and say so in the audit. Expected: the four pass, 10 times in a row each (`for i in $(seq 10)`). Commit: `test: every background loop is safe in two pods`.
 
-- [ ] **Step 4: Shutdown**
+- [x] **Step 4: Shutdown**
 
 `ShutdownTests` (Messaging, real Kafka):
 - `Stopping_a_consumer_leaves_the_group_at_once`: after `StopAsync`, the group has no member within 5 s (the admin client's group description), well under the session timeout.
@@ -502,15 +502,15 @@ Run them. A test that fails names a real fault: fix the loop (a conditional `UPD
 
 Set the shutdown timeout. Expected: both pass; `dotnet test --solution NewStore.slnx` passes. Commit: `feat(defaults): a written shutdown timeout, and tests for what stops on SIGTERM`.
 
-- [ ] **Step 5: The name `front-door`**
+- [x] **Step 5: The name `front-door`**
 
 Change `nginx.conf`, the first entry of `SERVICES` in `trace.spec.ts`, and the dashboard's query. `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes. Expected in CI: `e2e` and `compose-smoke` (with `check-dashboards.sh`) stay green. Commit: `refactor: the front door's telemetry name is its role, front-door`.
 
-- [ ] **Step 6: The smoke checks become scripts**
+- [x] **Step 6: The smoke checks become scripts**
 
 Move the `curl` steps of `compose-smoke` and `e2e` into the six scripts without changing an assertion; the workflow calls each with Compose's addresses. `flood.sh` sends 400 requests, 100 at a time, and still asks for at least 60 answers of 200 and at least one 429 problem with `Retry-After`; the pull request shows the arithmetic for two pods with a bucket of 60 each. Expected: `compose-smoke` and `e2e` green, and on the Mac, with no stack running, each script exits non-zero against a closed port (`https://localhost:1`) and says which check failed. Commit: `ci: the smoke checks are scripts that take the stack's address`.
 
-- [ ] **Step 7: Docs, pull request**
+- [x] **Step 7: Docs, pull request**
 
 1. **ADR 0024:** a dated section, "2026-12, Phase 5": a trusted network is allowed only together with a network policy that limits who can connect; why a pod's address cannot be listed; mutual TLS as the stronger answer.
 2. **AGENTS.md:** the rule becomes "The gateway believes `X-Forwarded-For` and `X-Forwarded-Proto` only from `Gateway:TrustedProxies` and `Gateway:TrustedNetworks`. A network is listed only where a NetworkPolicy limits who can open a connection to the gateway."
