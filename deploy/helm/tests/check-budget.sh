@@ -9,7 +9,8 @@
 # deploy/kind/lib.sh at its pin with its values file. A pod's memory is the sum of its containers' (or its largest
 # init container's, if that is more), with a LimitRange's defaults for a container that names none, times its copies;
 # a DaemonSet's pod counts once per node. An operator's pods are read from its custom resource: CloudNativePG's
-# Cluster, Strimzi's KafkaNodePool and Envoy Gateway's EnvoyProxy. It fails when:
+# Cluster, Strimzi's KafkaNodePool and Envoy Gateway's EnvoyProxy (Envoy plus the sidecars its Deployment patch bounds).
+# It fails when:
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
 #   2. limits at rest plus Kubernetes itself are above 14,541 MiB (limits may overcommit, up to the ceiling);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
@@ -111,8 +112,12 @@ jq -r \
          elif (.apiVersion | startswith("kafka.strimzi.io/")) and .kind == "KafkaNodePool" then
            {copies: .spec.replicas, resources: .spec.resources}
          elif (.apiVersion | startswith("gateway.envoyproxy.io/")) and .kind == "EnvoyProxy" then
+           # Envoy, plus each sidecar the Deployment patch gives resources (the shutdown-manager, ADR 0032).
            .spec.provider.kubernetes.envoyDeployment
-           | {copies: (.replicas // 1), resources: .container.resources}
+           | [.container.resources, (.patch.value.spec.template.spec.containers[]?.resources)] as $parts
+           | def part_sum($which): [$parts[] | .[$which].memory | mib]
+               | if any(. == null) then null else "\(add)Mi" end;
+           {copies: (.replicas // 1), resources: {requests: {memory: part_sum("requests")}, limits: {memory: part_sum("limits")}}}
          else empty end) as $custom
       | {
           namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false,

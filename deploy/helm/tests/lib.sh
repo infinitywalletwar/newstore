@@ -23,13 +23,16 @@ yaml_to_json() {
 # A service chart gets the kind values (and a stand-in image tag, see render_ours); the platform chart one release per
 # profile.
 our_installs() {
-    local chart profile
+    local chart profile release
     for chart in "$helm_dir"/services/*/; do
         chart="${chart%/}"
         echo "$chart $(basename "$chart") newstore $helm_dir/env/kind.yaml"
     done
+    # The releases of the Contracts: platform-base (base.yaml), platform-stubs (stubs.yaml) and platform (main.yaml).
     for profile in "$helm_dir"/platform/profiles/*.yaml; do
-        echo "$helm_dir/platform platform-$(basename "$profile" .yaml) default $profile"
+        release="platform-$(basename "$profile" .yaml)"
+        [[ "$release" == platform-main ]] && release=platform
+        echo "$helm_dir/platform $release default $profile"
     done
 }
 

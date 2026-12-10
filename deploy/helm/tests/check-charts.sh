@@ -9,12 +9,14 @@
 #   2. helm template, piped to kubeconform in its container (-strict, against the cluster's Kubernetes version), with
 #      Kubernetes' schemas and the custom resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is
 #      listed, not skipped silently;
-#   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh;
-#   4. for a service chart with a refusal file (tests/<chart>.refusals), each line's helm options must make helm
+#   3. for an install with an assertion file (tests/<release>.assert.jq: a service's release is its chart's name, the
+#      platform's are platform-base, platform-stubs and platform), each of its lines against that install's render;
+#   4. for an install with a refusal file (tests/<release>.refusals), each line's helm options must make helm
 #      template fail with the line's sentence: the library refuses a wrong value, and says which.
 # A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
-# the same chart rendered with one more config value for the chart's workload, to see what a config change does.
+# the same chart rendered with one more config value for the chart's workload, to see what a config change does (for
+# the platform, the same render).
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -30,12 +32,13 @@ fail() {
   failures=$((failures + 1))
 }
 
-# Every assertion file needs its chart: a file whose chart is gone would otherwise pass by checking nothing.
+# Every assertion file needs its install: a file whose chart or profile is gone would otherwise pass by checking nothing.
+releases="$(our_installs | awk '{ print $2 }')"
 for assertions in "$here"/*.assert.jq; do
   [[ -e "$assertions" ]] || continue
   name="$(basename "$assertions" .assert.jq)"
-  if [[ ! -f "$helm_dir/services/$name/Chart.yaml" ]]; then
-    fail "chart deploy/helm/services/$name not found (for $(basename "$assertions"))"
+  if ! grep -qxF "$name" <<<"$releases"; then
+    fail "no install of a chart of ours is the release $name (for $(basename "$assertions")): no chart deploy/helm/services/$name, no profile for it in deploy/helm/platform/profiles/"
   fi
 done
 
@@ -55,19 +58,22 @@ validate() { # <rendered.yaml>: kubeconform, then the kinds it could not check
   ! grep -q '^INVALID' "$work/validation.txt"
 }
 
-assert() { # <chart-dir> <assertion file>
-  local chart="$1" assertions="$2" workload
-  workload="$(basename "$chart")"
-  "$here/render.sh" "$chart" > "$work/rendered.json"
-  "$here/render.sh" "$chart" \
-    --set-string "workloads.$workload.config.ChecksumCheck=changed" > "$work/changed.json"
+assert() { # <chart-dir> <release> <namespace> <values> <assertion file>
+  local chart="$1" release="$2" namespace="$3" values="$4" assertions="$5"
+  render_ours "$chart" "$release" "$namespace" "$values" > "$work/rendered.json"
+  if [[ "$chart" == "$helm_dir"/services/* ]]; then
+    render_ours "$chart" "$release" "$namespace" "$values" \
+      --set-string "workloads.$release.config.ChecksumCheck=changed" > "$work/changed.json"
+  else
+    cp "$work/rendered.json" "$work/changed.json"
+  fi
   while IFS= read -r line; do
     [[ -z "${line// /}" || "$line" == \#* ]] && continue
     local expression="${line% \# *}" message="${line##* \# }"
     if jq -e --slurpfile changed "$work/changed.json" "$expression" "$work/rendered.json" > /dev/null 2>&1; then
       echo "  ok: $message"
     else
-      fail "$(basename "$chart"): $message"
+      fail "$release: $message"
     fi
   done < "$assertions"
 }
@@ -102,12 +108,12 @@ while read -r chart release namespace values; do
   else
     fail "$relative: helm template"
   fi
-  assertions="$here/$(basename "$chart").assert.jq"
-  if [[ "$chart" == "$helm_dir"/services/* && -f "$assertions" ]]; then
-    assert "$chart" "$assertions"
+  assertions="$here/$release.assert.jq"
+  if [[ -f "$assertions" ]]; then
+    assert "$chart" "$release" "$namespace" "$values" "$assertions"
   fi
-  refusals="$here/$(basename "$chart").refusals"
-  if [[ "$chart" == "$helm_dir"/services/* && -f "$refusals" ]]; then
+  refusals="$here/$release.refusals"
+  if [[ -f "$refusals" ]]; then
     refuse "$chart" "$release" "$namespace" "$values" "$refusals"
   fi
 done < <(our_installs)

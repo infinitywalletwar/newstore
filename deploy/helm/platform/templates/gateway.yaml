@@ -1,0 +1,205 @@
+{{- /*
+The front door (ADR 0032): Envoy Gateway ends TLS with a certificate cert-manager issues, starts the trace and writes
+the edge's headers. Routes attach from namespaces labelled newstore/routes=allowed (the services' charts hold them),
+and the policies of one route (the body limit, the edge's error bodies) live next to that route, in its chart.
+Every field is from Envoy Gateway's API reference (https://gateway.envoyproxy.io/docs/api/extension_types/); there is
+no raw Envoy configuration.
+*/ -}}
+{{- if .Values.gateway.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+# How the Gateway's proxies run. Envoy Gateway starts them in its own namespace, envoy-gateway-system.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: newstore
+  namespace: edge
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        # Two proxies, one per worker, so a drain or a crash leaves one serving.
+        replicas: 2
+        # Each pod is 96 / 192 MiB (the Phase 5 budget): Envoy 64 / 160 here, and its shutdown-manager sidecar 32 / 32
+        # in the patch below, which Envoy Gateway otherwise starts with a 32 MiB request and no limit.
+        container:
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 160Mi }
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: shutdown-manager
+                      resources:
+                        requests: { cpu: 10m, memory: 32Mi }
+                        limits: { memory: 32Mi }
+        pod:
+          # A hard spread with a skew of 1: two pods land on different workers, and a third during a rollout still
+          # fits. Honor leaves out the control plane node, whose taint the proxies do not tolerate; with the default
+          # (Ignore) it would count as an empty node and refuse that third pod.
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              nodeTaintsPolicy: Honor
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: envoy
+                  app.kubernetes.io/component: proxy
+                  gateway.envoyproxy.io/owning-gateway-name: newstore
+                  gateway.envoyproxy.io/owning-gateway-namespace: edge
+      envoyPDB:
+        maxUnavailable: 1
+      envoyService:
+        # kind maps the Mac's 8443 and 8180 to these node ports on the control plane node (deploy/kind/cluster.yaml),
+        # and a proxy pod is on a worker, so the node must forward to a pod elsewhere: Cluster, not Local. On EKS this
+        # becomes LoadBalancer with Local, which keeps the client's address.
+        type: NodePort
+        externalTrafficPolicy: Cluster
+        # The spec has no field for a node port; a strategic merge on the Service's ports (keyed by port) fixes them.
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - { port: 8443, nodePort: 30443 }
+                - { port: 8180, nodePort: 30180 }
+  telemetry:
+    # The JSON line Nginx writes in Compose. %PATH(NQ)% is the path without the query string (a session id, an
+    # OpenID Connect state), as ADR 0024 requires.
+    accessLog:
+      settings:
+        - format:
+            type: JSON
+            json:
+              time: "%START_TIME%"
+              remote_addr: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+              method: "%REQ(:METHOD)%"
+              path: "%PATH(NQ)%"
+              status: "%RESPONSE_CODE%"
+              bytes: "%BYTES_SENT%"
+              duration_ms: "%DURATION%"
+              upstream: "%UPSTREAM_HOST%"
+              trace_id: "%TRACE_ID%"
+          sinks:
+            - type: File
+              file: { path: /dev/stdout }
+    # Every request starts a trace, named front-door in telemetry on both stacks.
+    tracing:
+      samplingRate: 100
+      provider:
+        type: OpenTelemetry
+        serviceName: front-door
+        backendRefs:
+          - { name: collector, namespace: observability, port: 4317 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: newstore
+  namespace: edge
+  annotations:
+    # cert-manager makes the Certificate newstore-tls for each TLS listener's hostname, signed by this issuer.
+    cert-manager.io/cluster-issuer: newstore-ca
+spec:
+  gatewayClassName: envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: newstore
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 8443
+      hostname: localhost
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - { kind: Secret, name: newstore-tls }
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: { newstore/routes: allowed }
+    # Keycloak's sign-in page, on its own port as in Compose (Task 6 adds its route).
+    - name: keycloak
+      protocol: HTTP
+      port: 8180
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: { newstore/routes: allowed }
+---
+# The certificate chain: a self-signed issuer makes the CA newstore-ca (a Secret in cert-manager's namespace, where a
+# ClusterIssuer looks for it), and the CA issuer signs the Gateway's certificate. On EKS only the issuer changes.
+# curl trusts the chain with the CA: kubectl get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: newstore-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: newstore-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: newstore-ca
+  secretName: newstore-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: newstore-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: newstore-ca
+spec:
+  ca:
+    secretName: newstore-ca
+---
+# What every response through the https listener gets, the edge's own replies included. Early: the browser's trace
+# context is removed before Envoy's tracing sees it, so every request starts a trace here (ADR 0024). Late: the three
+# security headers of web/nginx/snippets/security-headers.conf and the trace id, set after everything else.
+# Only https: Keycloak's listener keeps Keycloak's own headers.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: newstore
+  namespace: edge
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: newstore
+      sectionName: https
+  headers:
+    earlyRequestHeaders:
+      remove: [traceparent, tracestate]
+    lateResponseHeaders:
+      set:
+        - { name: X-Content-Type-Options, value: nosniff }
+        - { name: X-Frame-Options, value: DENY }
+        - { name: Referrer-Policy, value: strict-origin-when-cross-origin }
+        - { name: X-Trace-Id, value: "%TRACE_ID%" }
+{{- end }}

@@ -39,3 +39,8 @@ quotas:
 networkPolicies:
   enabled: false
   defaultDeny: [newstore, data, identity, stubs]
+
+# The front door (templates/gateway.yaml, ADR 0032): the GatewayClass, the proxies' EnvoyProxy, the Gateway newstore in
+# edge, the CA and its issuers, and the edge's ClientTrafficPolicy. Needs the add-ons Envoy Gateway and cert-manager.
+gateway:
+  enabled: false
