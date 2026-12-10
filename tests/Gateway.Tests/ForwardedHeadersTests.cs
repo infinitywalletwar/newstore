@@ -105,6 +105,99 @@ public sealed class ForwardedHeadersTests(GatewayKeycloak keycloak)
         Assert.Contains("Gateway:TrustedProxies must be IP addresses, such as 172.31.250.10.", error.Failures);
     }
 
+    private const string Network = "10.244.0.0/16";
+
+    [Fact]
+    public async Task Sender_inside_a_trusted_network_is_believed()
+    {
+        await using var gateway = await StartWithNetworksAsync(networks: [Network]);
+
+        var forwarded = await CallAsync(gateway, remote: "10.244.1.7", forwardedFor: "203.0.113.7");
+
+        Assert.Equal("https", Header(forwarded, "X-Forwarded-Proto"));
+        Assert.Equal("203.0.113.7", Header(forwarded, "X-Forwarded-For"));
+    }
+
+    [Fact]
+    public async Task Sender_outside_every_trusted_network_is_ignored()
+    {
+        await using var gateway = await StartWithNetworksAsync(networks: [Network]);
+
+        var forwarded = await CallAsync(gateway, remote: "10.96.0.9", forwardedFor: "203.0.113.7");
+
+        Assert.Equal("http", Header(forwarded, "X-Forwarded-Proto"));
+        Assert.Equal("10.96.0.9", Header(forwarded, "X-Forwarded-For"));
+    }
+
+    [Fact]
+    public async Task Sender_in_ipv6_mapped_form_inside_a_trusted_network_is_believed()
+    {
+        await using var gateway = await StartWithNetworksAsync(networks: [Network]);
+
+        var forwarded = await CallAsync(gateway, remote: "::ffff:10.244.1.7", forwardedFor: "203.0.113.7");
+
+        Assert.Equal("https", Header(forwarded, "X-Forwarded-Proto"));
+        Assert.Equal("203.0.113.7", Header(forwarded, "X-Forwarded-For"));
+    }
+
+    [Fact]
+    public async Task A_trusted_proxy_and_a_trusted_network_both_work()
+    {
+        await using var gateway = await StartWithNetworksAsync(networks: [Network], trustedProxy: Proxy);
+
+        var fromProxy = await CallAsync(gateway, remote: Proxy, forwardedFor: "203.0.113.7");
+        Assert.Equal("203.0.113.7", Header(fromProxy, "X-Forwarded-For"));
+
+        var fromNetwork = await CallAsync(gateway, remote: "10.244.1.7", forwardedFor: "203.0.113.8");
+        Assert.Equal("203.0.113.8", Header(fromNetwork, "X-Forwarded-For"));
+    }
+
+    [Theory]
+    [InlineData("10.244.0.0")]
+    [InlineData("pods")]
+    public async Task Trusted_network_that_is_not_a_network_fails_startup(string network)
+    {
+        var error = await StartFailsAsync(network);
+
+        Assert.Contains("Gateway:TrustedNetworks must be networks in CIDR form, such as 10.244.0.0/16, that do not trust everyone.", error.Failures);
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0/0")]
+    [InlineData("::/0")]
+    public async Task A_network_that_trusts_everyone_fails_startup(string network)
+    {
+        var error = await StartFailsAsync(network);
+
+        Assert.Contains("Gateway:TrustedNetworks must be networks in CIDR form, such as 10.244.0.0/16, that do not trust everyone.", error.Failures);
+    }
+
+    private async Task<OptionsValidationException> StartFailsAsync(string network)
+    {
+        // No harness: the start fails before anything connects to Redis, so a closed port will do.
+        await using var app = new GatewayApp(keycloak, redisConnectionString: "127.0.0.1:1");
+        app.Settings["Gateway:TrustedNetworks:0"] = network;
+
+        return await Assert.ThrowsAsync<OptionsValidationException>(
+            () => Task.Run(() => _ = app.Services, TestContext.Current.CancellationToken));
+    }
+
+    private Task<GatewayHarness> StartWithNetworksAsync(string[] networks, string? trustedProxy = null) => GatewayHarness.StartAsync(keycloak, app =>
+    {
+        app.Origin = GatewayKeycloak.PlainGatewayOrigin;
+        for (var i = 0; i < networks.Length; i++)
+        {
+            app.Settings[$"Gateway:TrustedNetworks:{i}"] = networks[i];
+        }
+
+        if (trustedProxy is not null)
+        {
+            app.Settings["Gateway:TrustedProxies:0"] = trustedProxy;
+        }
+
+        app.TestServices.Add(RemoteAddressFilter.AddTo);
+    });
+
     private Task<GatewayHarness> StartAsync(string? trustedProxy) => GatewayHarness.StartAsync(keycloak, app =>
     {
         app.Origin = GatewayKeycloak.PlainGatewayOrigin;
@@ -129,7 +222,8 @@ public sealed class ForwardedHeadersTests(GatewayKeycloak keycloak)
         });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return Assert.Single(gateway.Stub.Requests);
+        // The latest request: a test that calls twice reads the second one.
+        return gateway.Stub.Requests[^1];
     }
 
     private static string Header(HttpRequestMessage request, string name) => string.Join(", ", request.Headers.GetValues(name));

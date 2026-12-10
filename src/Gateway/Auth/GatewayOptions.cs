@@ -28,6 +28,13 @@ public sealed class GatewayOptions
     /// </summary>
     public List<string> TrustedProxies { get; set; } = [];
 
+    /// <summary>
+    /// Networks whose senders the gateway believes just as it believes <see cref="TrustedProxies"/>, in CIDR form such as
+    /// <c>10.244.0.0/16</c>: in a cluster the front door's pods have addresses nobody can list. Each prefix must be longer than 0, so
+    /// no entry trusts everyone. List one only where a NetworkPolicy limits who can open a connection to the gateway (ADR 0024).
+    /// </summary>
+    public List<string> TrustedNetworks { get; set; } = [];
+
     /// <summary>The limits on how often one client may call the gateway (ADR 0025).</summary>
     public RateLimitingOptions RateLimiting { get; set; } = new();
 }
@@ -84,6 +91,8 @@ public static class GatewayOptionsExtensions
             .Validate(o => o.DestinationHealthChecks.Interval > TimeSpan.Zero, "Gateway:DestinationHealthChecks:Interval must be positive.")
             .Validate(o => o.TrustedProxies.All(IsIpAddress),
                 "Gateway:TrustedProxies must be IP addresses, such as 172.31.250.10.")
+            .Validate(o => o.TrustedNetworks.All(IsNetwork),
+                "Gateway:TrustedNetworks must be networks in CIDR form, such as 10.244.0.0/16, that do not trust everyone.")
             .Validate(o => o.RateLimiting.General.TokenLimit >= 1, "Gateway:RateLimiting:General:TokenLimit must be at least 1.")
             .Validate(o => o.RateLimiting.General.TokensPerPeriod >= 1, "Gateway:RateLimiting:General:TokensPerPeriod must be at least 1.")
             .Validate(o => o.RateLimiting.General.ReplenishmentPeriod > TimeSpan.Zero,
@@ -116,4 +125,10 @@ public static class GatewayOptionsExtensions
     /// </summary>
     private static bool IsIpAddress(string value) =>
         IPAddress.TryParse(value, out var address) && string.Equals(address.ToString(), value, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A network in CIDR form with at least one bit of prefix. <c>IPNetwork.TryParse</c> needs the <c>/prefix</c> and refuses an address
+    /// with bits set after it, so <c>10.244.0.0</c> and <c>10.244.1.7/16</c> fail; a prefix of 0 would trust every sender.
+    /// </summary>
+    private static bool IsNetwork(string value) => IPNetwork.TryParse(value, out var network) && network.PrefixLength > 0;
 }
