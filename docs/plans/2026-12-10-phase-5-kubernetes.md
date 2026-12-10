@@ -558,7 +558,7 @@ Write the four scripts and `catalog.assert.jq` before any template. The assertio
 
 Run `deploy/helm/tests/check-charts.sh`. Expected: it fails, "chart deploy/helm/services/catalog not found".
 
-- [ ] **Step 2: The library chart and Catalog's chart**
+- [x] **Step 2: The library chart and Catalog's chart**
 
 Write them until `check-charts.sh` exits 0. Then the negative renders: each wrong value of "Templates refuse" fails `helm template` with its sentence; a `password=` planted in a copy of the values fails `check-secrets.sh`; a 4 GiB request planted in a copy fails `check-budget.sh`. Expected: every one is refused, and each refusal names its cause. Commit: `feat(helm): a library chart for our services, and Catalog's chart`.
 
@@ -566,7 +566,7 @@ Write them until `check-charts.sh` exits 0. Then the negative renders: each wron
 
 A job that runs `check-charts.sh`, `check-budget.sh` and `check-secrets.sh` with the pinned Helm. Expected: green, under 3 minutes. Commit: `ci: lint, render and validate every chart`.
 
-- [ ] **Step 4: Catalog on the cluster, against a throwaway Postgres**
+- [x] **Step 4: Catalog on the cluster, against a throwaway Postgres**
 
 After Task 1 has merged: `git merge origin/main`, then `deploy/kind/up.sh`. `throwaway-postgres.sh` starts one `postgres` pod in a namespace `scratch`, creates the `catalog` role and database with a password it makes up (`openssl rand -hex 16`) and writes `newstore/catalog-db`. Install the release. Expected: the hook Job completes, two `catalog` pods are `Ready` on different workers, and through `kubectl port-forward svc/catalog 8101:8080` the search `curl -s 'http://localhost:8101/videos?q=sourdough'` has `"total":1`. Kafka, Redis and Keycloak do not exist yet: Catalog is ready without them (readiness has Postgres only), and the walkthrough shows its consumer's retries as the cluster's answer to `depends_on`. Commit: `feat(kind): Catalog runs on the cluster`.
 

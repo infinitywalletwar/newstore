@@ -5,13 +5,13 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster, addons
+# Steps, in order: cluster, addons, scratch (until Task 4: a throwaway Postgres and Kafka), services
 set -euo pipefail
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster addons)
+steps=(cluster addons scratch services)
 values=""
 from=""
 only=""
@@ -129,6 +129,33 @@ step_addons() {
             --wait --timeout 5m > /dev/null
         echo "$release: ${!var}"
     done < <(addons)
+}
+
+# A stand-in for Task 4's data layer: one Postgres and one Kafka in the namespace scratch, and the Secrets Catalog
+# reads. Task 4 deletes this step and the script.
+step_scratch() {
+    "$repo_root/deploy/helm/tests/throwaway-postgres.sh"
+}
+
+# newstore's own services, one release each in the order of services.txt (ADR 0029). The images are built and pushed
+# first; their tag is images.sh's last line. A release's migration hook runs before its pods are replaced, and
+# --rollback-on-failure puts the last good revision back if the hook or the rollout fails.
+step_services() {
+    local tag release namespace chart extra
+    tag="$("$kind_dir/images.sh" | tail -n 1)"
+    while read -r release namespace chart; do
+        extra=()
+        if [ -n "$values" ] && [ -f "$repo_root/$chart/values-$values.yaml" ]; then
+            extra=(-f "$repo_root/$chart/values-$values.yaml")
+        fi
+        # The library chart is a file:// dependency; helm copies it into the chart's ignored charts/ directory.
+        helm dependency update --skip-refresh "$repo_root/$chart" > /dev/null
+        # --timeout covers the migration Job, whose own deadline (300 s) comes first.
+        h upgrade --install "$release" "$repo_root/$chart" --namespace "$namespace" \
+            -f "$repo_root/deploy/helm/env/kind.yaml" --set image.tag="$tag" ${extra[@]+"${extra[@]}"} \
+            --rollback-on-failure --wait --timeout 6m > /dev/null
+        echo "$release: $tag"
+    done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$kind_dir/services.txt")
 }
 
 started=false
