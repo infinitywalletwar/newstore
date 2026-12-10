@@ -159,17 +159,25 @@ public sealed class ForwardedHeadersTests(GatewayKeycloak keycloak)
     {
         var error = await StartFailsAsync(network);
 
-        Assert.Contains("Gateway:TrustedNetworks must be networks in CIDR form, such as 10.244.0.0/16, that do not trust everyone.", error.Failures);
+        Assert.Contains("Gateway:TrustedNetworks must be networks in CIDR form that lie inside a private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 or fc00::/7), such as 10.244.0.0/16.", error.Failures);
     }
 
     [Theory]
     [InlineData("0.0.0.0/0")]
     [InlineData("::/0")]
+    // Parses, and is not a /0, but contains every IPv4 peer of a dual-mode socket (they arrive as ::ffff:a.b.c.d).
+    [InlineData("::ffff:0.0.0.0/96")]
+    // Half the address space, and not a private range.
+    [InlineData("0.0.0.0/1")]
+    [InlineData("128.0.0.0/1")]
+    [InlineData("::/1")]
+    // A public range.
+    [InlineData("203.0.113.0/24")]
     public async Task A_network_that_trusts_everyone_fails_startup(string network)
     {
         var error = await StartFailsAsync(network);
 
-        Assert.Contains("Gateway:TrustedNetworks must be networks in CIDR form, such as 10.244.0.0/16, that do not trust everyone.", error.Failures);
+        Assert.Contains("Gateway:TrustedNetworks must be networks in CIDR form that lie inside a private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 or fc00::/7), such as 10.244.0.0/16.", error.Failures);
     }
 
     private async Task<OptionsValidationException> StartFailsAsync(string network)

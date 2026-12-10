@@ -30,8 +30,11 @@ public sealed class GatewayOptions
 
     /// <summary>
     /// Networks whose senders the gateway believes just as it believes <see cref="TrustedProxies"/>, in CIDR form such as
-    /// <c>10.244.0.0/16</c>: in a cluster the front door's pods have addresses nobody can list. Each prefix must be longer than 0, so
-    /// no entry trusts everyone. List one only where a NetworkPolicy limits who can open a connection to the gateway (ADR 0024).
+    /// <c>10.244.0.0/16</c>: in a cluster the front door's pods have addresses nobody can list. At start each entry must be a network
+    /// that lies inside a private block (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7) and is not an IPv4-mapped IPv6 network (<c>::ffff:0.0.0.0/96</c>
+    /// would contain every IPv4 peer), so a public or all-covering range stops the gateway. That check does not make a private range
+    /// safe: a pod of that range that is not the front door can still write <c>X-Forwarded-For</c>. Only a NetworkPolicy that limits who can
+    /// connect to the gateway does (ADR 0024; Task 5 tests it).
     /// </summary>
     public List<string> TrustedNetworks { get; set; } = [];
 
@@ -92,7 +95,7 @@ public static class GatewayOptionsExtensions
             .Validate(o => o.TrustedProxies.All(IsIpAddress),
                 "Gateway:TrustedProxies must be IP addresses, such as 172.31.250.10.")
             .Validate(o => o.TrustedNetworks.All(IsNetwork),
-                "Gateway:TrustedNetworks must be networks in CIDR form, such as 10.244.0.0/16, that do not trust everyone.")
+                "Gateway:TrustedNetworks must be networks in CIDR form that lie inside a private range (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 or fc00::/7), such as 10.244.0.0/16.")
             .Validate(o => o.RateLimiting.General.TokenLimit >= 1, "Gateway:RateLimiting:General:TokenLimit must be at least 1.")
             .Validate(o => o.RateLimiting.General.TokensPerPeriod >= 1, "Gateway:RateLimiting:General:TokensPerPeriod must be at least 1.")
             .Validate(o => o.RateLimiting.General.ReplenishmentPeriod > TimeSpan.Zero,
@@ -126,9 +129,23 @@ public static class GatewayOptionsExtensions
     private static bool IsIpAddress(string value) =>
         IPAddress.TryParse(value, out var address) && string.Equals(address.ToString(), value, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The private blocks a trusted network must lie inside: RFC 1918, the shared address space of RFC 6598, and unique local IPv6.</summary>
+    private static readonly IPNetwork[] PrivateBlocks =
+    [
+        IPNetwork.Parse("10.0.0.0/8"),
+        IPNetwork.Parse("172.16.0.0/12"),
+        IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("100.64.0.0/10"),
+        IPNetwork.Parse("fc00::/7"),
+    ];
+
     /// <summary>
-    /// A network in CIDR form with at least one bit of prefix. <c>IPNetwork.TryParse</c> needs the <c>/prefix</c>, so <c>10.244.0.0</c>
-    /// and <c>pods</c> fail; a prefix of 0 would trust every sender, so <c>0.0.0.0/0</c> and <c>::/0</c>, which parse, are refused here.
+    /// A network in CIDR form that lies inside one of <see cref="PrivateBlocks"/>. <c>IPNetwork.TryParse</c> needs the <c>/prefix</c>, so
+    /// <c>10.244.0.0</c> and <c>pods</c> fail. <c>0.0.0.0/0</c>, <c>::/0</c>, <c>::ffff:0.0.0.0/96</c> and <c>0.0.0.0/1</c> all parse, and each
+    /// trusts (nearly) every sender, so the block check refuses them, and an IPv4-mapped network is refused on its own.
     /// </summary>
-    private static bool IsNetwork(string value) => IPNetwork.TryParse(value, out var network) && network.PrefixLength > 0;
+    private static bool IsNetwork(string value) =>
+        IPNetwork.TryParse(value, out var network)
+        && !network.BaseAddress.IsIPv4MappedToIPv6
+        && PrivateBlocks.Any(block => block.Contains(network.BaseAddress) && network.PrefixLength >= block.PrefixLength);
 }

@@ -26,6 +26,8 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
     {
         // The chart's grace period (45 s) is the preStop sleep (5 s) plus this value plus room: the two numbers belong together.
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        // Something else set it first (an operator's configuration, a library): the defaults must still win, so a pod's numbers hold.
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(1));
         builder.AddServiceDefaults();
         using var host = builder.Build();
 
@@ -112,7 +114,8 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
         // Every message reached the topic. A message may be there twice (a stop between Kafka's acknowledgement and the commit is
         // a duplicate, which the consumer's inbox absorbs), so the test counts duplicates and does not limit them.
         var (distinct, total) = await ReadTopicAsync(scenario, ids, s_wait);
-        TestContext.Current.SendDiagnosticMessage($"{Rows} rows, {distinct} distinct message ids on the topic, {total - distinct} duplicate(s).");
+        var summary = $"{Rows} rows, {distinct} distinct message ids on the topic, {total - distinct} duplicate(s).";
+        TestContext.Current.TestOutputHelper?.WriteLine(summary);
         Assert.Equal(Rows, distinct);
     }
 
