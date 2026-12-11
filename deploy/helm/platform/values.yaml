@@ -161,3 +161,6 @@ keycloak:
 # edge, the CA and its issuers, and the edge's ClientTrafficPolicy. Needs the add-ons Envoy Gateway and cert-manager.
 gateway:
   enabled: false
+  # A Service collector with no endpoints in observability, so the EnvoyProxy's tracing backend exists before the
+  # collector does (templates/gateway.yaml). Task 7 installs the collector and turns this off.
+  collectorStandIn: true

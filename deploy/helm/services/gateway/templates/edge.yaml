@@ -4,15 +4,23 @@ What Envoy does on the gateway's two routes (ADR 0032), the jobs Nginx's limits 
 renders. Each replaces only Envoy's own replies (source Local): a 413 or 503 the gateway itself sends passes as it is,
 as in Compose, where Nginx intercepts no upstream status.
 The bodies are the ones web/nginx/nginx.conf returns.
+Envoy's own replies do not get the ClientTrafficPolicy's late headers (measured: a 413 and a 503 came without the
+security headers and X-Trace-Id), so each override sets the three security headers itself. X-Trace-Id cannot follow:
+set here, %TRACE_ID% came out empty and the header was dropped, although the same operator in the body gave the id
+(measured). Those replies carry no X-Trace-Id; Envoy's access log has their trace id (ADR 0032).
 */ -}}
 {{- $ctx := dict "root" $ "name" "gateway" "component" "api" }}
+{{- $edgeHeaders := list
+  (dict "name" "X-Content-Type-Options" "value" "nosniff")
+  (dict "name" "X-Frame-Options" "value" "DENY")
+  (dict "name" "Referrer-Policy" "value" "strict-origin-when-cross-origin") }}
 {{- $unavailable := dict
   "match" (dict "statusCodes" (list (dict "type" "Value" "value" 503)))
   "source" "Local"
   "response" (dict
     "contentType" "application/problem+json"
     "body" (dict "type" "Inline" "inline" "{\"type\":\"urn:newstore:problem:unavailable\",\"title\":\"The service is not available. Try again in a moment.\",\"status\":503}")
-    "header" (dict "set" (list (dict "name" "Retry-After" "value" "5")))) }}
+    "header" (dict "set" (append $edgeHeaders (dict "name" "Retry-After" "value" "5")))) }}
 ---
 # /api, /auth and the sign-in callbacks: at most 1 MiB of a request body (Nginx's client_max_body_size 1m). Envoy
 # buffers the body and refuses a larger one with 413 before the gateway sees a byte.
@@ -39,6 +47,9 @@ spec:
         body:
           type: Inline
           inline: '{"type":"urn:newstore:problem:too-large","title":"The request is too large.","status":413}'
+        header:
+          set:
+            {{- toYaml $edgeHeaders | nindent 12 }}
     {{- list $unavailable | toYaml | nindent 4 }}
 ---
 # The hub: no request buffer, because a buffered route refuses the WebSocket upgrade; the same 503 when no gateway pod
