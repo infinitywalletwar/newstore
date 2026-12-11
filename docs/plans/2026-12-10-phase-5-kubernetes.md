@@ -694,23 +694,23 @@ Branch `phase-5/front-door`. Uses CI first, then the Mac's cluster after Task 4 
 
 Write `web.assert.jq` (the Deployment's numbers, the route, a pod that passes `restricted`). `check-charts.sh` fails. Add the target, `files.conf` and the chart. Expected: `docker compose config --quiet` passes; `docker compose --profile kind build web-files` builds; `docker run --rm --read-only --tmpfs /tmp --user 101 -p 127.0.0.1:18080:8080` of it answers 200 on `/healthz`, the app on `/` and on `/orders/x`; `docker compose build nginx` still builds today's image; `check-charts.sh` passes. Commit: `feat(web): a files-only image for the cluster, and its chart`.
 
-- [ ] **Step 2: The Gateway and its certificate**
+- [x] **Step 2: The Gateway and its certificate**
 
 Write `gateway.yaml` and its assertions. On the cluster: `up.sh --from platform`, install `web`. Expected: `kubectl get gateway newstore -n edge` is `Programmed`; the Certificate is `Ready`; the proxy Service has node ports 30443 and 30180; `curl --cacert ca.crt https://localhost:8443/healthz` answers 200, and the response has the three security headers and an `X-Trace-Id` of 32 hex characters. Commit: `feat(platform): the Gateway, its certificate and the edge's policies`.
 
-- [ ] **Step 3: The gateway behind it**
+- [x] **Step 3: The gateway behind it**
 
 Write `gateway.assert.jq` (it includes "the NetworkPolicy admits the proxy pods and nothing else" and "`TrustedNetworks` is the pod network"), then the chart. Install it. Expected: `tests/smoke/front-door.sh https://localhost:8443 ca.crt` passes, 413 problem included; `curl --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough'` has `"total":1`; the anonymous hub upgrade of `routing.sh` answers 401 over `--http1.1`. Commit: `feat(helm): the gateway's chart, its routes and its limits at the edge`.
 
-- [ ] **Step 4: The gateway is away**
+- [x] **Step 4: The gateway is away**
 
 `kubectl scale deploy/gateway --replicas=0`. Expected within 3 s: `/api/videos` answers 503 with the `unavailable` problem as JSON, `Retry-After`, the security headers and `X-Trace-Id`. Scale back to 2. Expected: the first request after both pods are ready succeeds. Put both in the walkthrough; if a header is missing, use the fallback.
 
-- [ ] **Step 5: Nobody else reaches the gateway (Review Focus 1)**
+- [x] **Step 5: Nobody else reaches the gateway (Review Focus 1)**
 
 Start a throwaway pod in `newstore` without the proxy's labels and open `gateway:8080` from it. Expected: no connection within 5 s. The same pod with the label `app.kubernetes.io/name: catalog` gets the same refusal. Through the front door the search still works.
 
-- [ ] **Step 6: CI, ADR, pull request**
+- [x] **Step 6: CI, ADR, pull request**
 
 1. **`kind-smoke`** gains: the Gateway is `Programmed`, `front-door.sh`, the search, step 4 and step 5.
 2. **ADR 0032:** the table of Decision 9 (each job of ADR 0024, and where it lives in the cluster). Alternatives, each with its page: TLS passthrough to today's Nginx; the Gateway in front of today's Nginx; NGINX Gateway Fabric; ingress-nginx. `NodePort` and `Cluster` on kind against `LoadBalancer` and `Local` on EKS, and what each does to the client's address ([Envoy's headers](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers)). What step 4 found.
