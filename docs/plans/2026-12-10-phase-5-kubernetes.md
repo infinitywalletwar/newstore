@@ -743,7 +743,7 @@ Branch `phase-5/keycloak-fakepay`. Uses CI; no turn on the Mac's cluster. Read: 
 |---|---|---|
 | Keycloak in production mode behind the 8180 listener with an `http` public address | 3 | The settings Keycloak's guide gives for a proxy that ends nothing; if production mode cannot serve plain HTTP at all, `start-dev` (the cut list's item 4), said in ADR 0033 |
 
-- [ ] **Step 1: The realm with placeholders, and nothing changes on Compose**
+- [x] **Step 1: The realm with placeholders, and nothing changes on Compose**
 
 First the failing check: a step in `build-test` (or a test in `Security.Tests`) that fails when any client in the realm file has a `secret` that is not a `${…}` placeholder. Then move the file, replace the four secrets, set the variables in Compose and in the two test projects. Expected: the new check passes; `dotnet test --project tests/Gateway.Tests` and `--project tests/Security.Tests` pass; `docker compose config --quiet` passes; in CI `compose-smoke` and `e2e` stay green, which proves the Compose import is unchanged. Commit: `refactor(keycloak): one realm file for both stacks, with client secrets from the environment`.
 

@@ -68,7 +68,7 @@ chart_args() {
 # checks render with the same ones, so a version lives in versions.env only.
 platform_pins() {
     echo "--set floci.image=$FLOCI_IMAGE --set secretSeed.image=$AWS_CLI_IMAGE --set postgres.image=$POSTGRES_IMAGE" \
-        "--set redis.image=$REDIS_IMAGE --set kafka.version=$KAFKA_VERSION"
+        "--set redis.image=$REDIS_IMAGE --set kafka.version=$KAFKA_VERSION --set-string keycloak.image=$KEYCLOAK_IMAGE"
 }
 
 # kubectl and helm on this cluster only, whatever the current context is.

@@ -100,9 +100,10 @@ jobs:
       - name: Floci is ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://localhost:4566/_floci/health
       - name: Keycloak issues a service token
-        # The secret comes from the realm file Keycloak imported, so the file and the running server cannot disagree unnoticed.
+        # The secret is the variable Keycloak imported the realm with (the realm file holds a placeholder), so the stack and
+        # the check read one value.
         run: |
-          secret=$(jq -r '.clients[] | select(.clientId == "orders") | .secret' deploy/compose/keycloak/newstore-realm.json)
+          secret=$(docker compose -f compose.yaml -f compose.load.yaml config --format json | jq -er '.services.keycloak.environment.ORDERS_CLIENT_SECRET')
           tests/smoke/service-token.sh http://localhost:8180 orders "$secret"
       - name: Show the runner's CPU
         # Reserve latency in this job ranged 2.3 to 5.6 s on the same code (#102); the CPU model and count show whether the slow
@@ -297,6 +298,66 @@ jobs:
           trap 'kill "$forward"' EXIT
           for _ in $(seq 30); do curl -s -o /dev/null http://localhost:8101/health/live && break; sleep 1; done
           curl -fsS 'http://localhost:8101/videos?q=sourdough' | jq -e '.total == 1'
+      - name: Keycloak is ready and issues a service token
+        # In production mode (ADR 0033). The port-forward is on 18180: 8180 is the Gateway's listener, which docker publishes
+        # on the runner. The secret is the one Orders reads, so the realm's import and the service's setting are one value.
+        run: |
+          kubectl -n identity rollout status statefulset/keycloak --timeout=300s
+          kubectl -n identity get pods -o wide
+          kubectl -n identity port-forward svc/keycloak 18180:8080 > /dev/null &
+          forward=$!
+          trap 'kill "$forward"' EXIT
+          secret=$(kubectl get secret orders-client -n newstore -o jsonpath='{.data.client-secret}' | base64 -d)
+          SMOKE_RETRIES=20 tests/smoke/service-token.sh http://localhost:18180 orders "$secret"
+      - name: Keycloak through the Gateway and from a pod
+        # The public address answers on 8180 with the public issuer; a pod of newstore reaches Keycloak at its internal
+        # address and gets the same issuer with its token endpoint on that internal host (ADR 0012). The runtime image has
+        # bash but no curl, so the pod speaks HTTP through /dev/tcp. The sign-in redirects to the public address.
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://localhost:8180/realms/newstore/.well-known/openid-configuration \
+            | jq -e '.issuer == "http://localhost:8180/realms/newstore"'
+          kubectl -n newstore exec deploy/catalog -c catalog -- bash -c "exec 3<>/dev/tcp/keycloak.identity/8080 && printf 'GET /realms/newstore/.well-known/openid-configuration HTTP/1.1\r\nHost: keycloak.identity:8080\r\nConnection: close\r\n\r\n' >&3 && cat <&3" \
+            | tr -d '\r' | sed '1,/^$/d' \
+            | jq -e '.issuer == "http://localhost:8180/realms/newstore" and (.token_endpoint | startswith("http://keycloak.identity:8080/"))'
+          kubectl get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
+          curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --cacert ca.crt https://localhost:8443/auth/login | tee login.txt
+          grep -q '^302 http://localhost:8180/' login.txt
+      - name: Keycloak keeps its users when its pod is deleted
+        # A user made through the admin API is in Postgres, so the new pod finds it, and its import is skipped.
+        run: |
+          admin_user=$(kubectl get secret keycloak-admin -n identity -o jsonpath='{.data.username}' | base64 -d)
+          admin_password=$(kubectl get secret keycloak-admin -n identity -o jsonpath='{.data.password}' | base64 -d)
+          admin_token() {
+            curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://localhost:18180/realms/master/protocol/openid-connect/token \
+              --data grant_type=password --data client_id=admin-cli --data-urlencode "username=$admin_user" --data-urlencode "password=$admin_password" \
+              | jq -r .access_token
+          }
+          kubectl -n identity port-forward svc/keycloak 18180:8080 > /dev/null &
+          forward=$!
+          trap 'kill "$forward"' EXIT
+          curl -fsS -o /dev/null -X POST http://localhost:18180/admin/realms/newstore/users -H "Authorization: Bearer $(admin_token)" \
+            -H 'Content-Type: application/json' -d '{"username":"survivor","enabled":true}'
+          kill "$forward"
+          old=$(kubectl -n identity get pod keycloak-0 -o jsonpath='{.metadata.uid}')
+          kubectl -n identity delete pod keycloak-0 --wait
+          for _ in $(seq 60); do
+            new=$(kubectl -n identity get pod keycloak-0 -o jsonpath='{.metadata.uid}' 2> /dev/null || true)
+            if [ -n "$new" ] && [ "$new" != "$old" ]; then break; fi
+            sleep 2
+          done
+          kubectl -n identity wait --for=condition=Ready pod/keycloak-0 --timeout=300s
+          kubectl -n identity port-forward svc/keycloak 18180:8080 > /dev/null &
+          forward=$!
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "http://localhost:18180/admin/realms/newstore/users?username=survivor&exact=true" \
+            -H "Authorization: Bearer $(admin_token)" | jq -e 'length == 1'
+          kubectl -n identity logs keycloak-0 | grep "Import skipped"
+      - name: FakePay runs on the cluster
+        # One ready pod in stubs, and its health through the node port, as a browser reaches it.
+        run: |
+          kubectl -n stubs rollout status deploy/fakepay --timeout=180s
+          kubectl -n stubs get pods -l app.kubernetes.io/name=fakepay -o json | jq -e '
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 1' > /dev/null
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null -w '%{http_code}\n' http://localhost:8105/health/ready | grep -qx 200
       - name: Show the cluster
         if: failure()
         run: |
@@ -305,3 +366,5 @@ jobs:
           kubectl -n newstore logs job/catalog-migrate --tail=40 || true
           kubectl -n stubs logs job/secret-seed --tail=20 || true
           kubectl get externalsecret -A
+          kubectl -n identity logs keycloak-0 --tail=60 || true
+          kubectl -n stubs logs deploy/fakepay --tail=40 || true

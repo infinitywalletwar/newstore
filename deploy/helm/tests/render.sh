@@ -4,8 +4,8 @@
 # Usage: deploy/helm/tests/render.sh <chart-dir> [helm template options …]
 #        e.g. render.sh deploy/helm/services/catalog --set workloads.catalog.replicas=3
 #
-# The chart is rendered as up.sh installs it: the release named after the chart's directory, in the namespace
-# newstore, with deploy/helm/env/kind.yaml and a stand-in image tag (check). Hooks are included: the migration Job is
+# The chart is rendered as up.sh installs it: the release named after the chart's directory, in its namespace from
+# deploy/kind/services.txt, with deploy/helm/env/kind.yaml and a stand-in image tag (check). Hooks are included: the migration Job is
 # part of what a chart writes.
 set -euo pipefail
 
@@ -18,4 +18,4 @@ fi
 chart="${1%/}"
 shift
 
-render_ours "$chart" "$(basename "$chart")" newstore "$helm_dir/env/kind.yaml" "$@"
+render_ours "$chart" "$(basename "$chart")" "$(service_namespace "$chart")" "$helm_dir/env/kind.yaml" "$@"

@@ -136,3 +136,23 @@ redis:
   enabled: false
   image: ""
   resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }
+
+# Keycloak in production mode on the cluster's Postgres, with newstore's realm (ADR 0033). The image comes from
+# KEYCLOAK_IMAGE in deploy/kind/versions.env: up.sh sets it (lib.sh, platform_pins), the chart never names a version.
+keycloak:
+  enabled: false
+  image: ""
+  # The address a browser reaches Keycloak at, and the one every token carries as its issuer (ADR 0012).
+  publicUrl: http://localhost:8180
+  database: { host: postgres-rw.data, name: keycloak, poolMaxSize: 15 }
+  resources: { requests: { cpu: 200m, memory: 640Mi }, limits: { memory: 1024Mi } }
+  # Where the Gateway's proxy pods come from: the pod network of deploy/kind/cluster.yaml. Their addresses are not fixed, so the
+  # whole network is trusted to set X-Forwarded-* headers; addresses outside it are not.
+  trustedProxies: 10.244.0.0/16
+  # The Gateway's proxy pods (Envoy Gateway labels them with the Gateway that owns them), admitted on 8080 besides newstore's pods.
+  proxyPods:
+    namespace: envoy-gateway-system
+    labels:
+      gateway.envoyproxy.io/owning-gateway-name: newstore
+      gateway.envoyproxy.io/owning-gateway-namespace: edge
+  route: { gateway: newstore, namespace: edge, listener: keycloak }
