@@ -1,7 +1,8 @@
 {{/*
 Everything a service's chart renders: templates/all.yaml in the service's chart is this one include.
 For each workload: ServiceAccount, ConfigMap <name>-config, Deployment, Service (unless service: false),
-PodDisruptionBudget (two copies or more), HorizontalPodAutoscaler (autoscaling.mode hpa) and NetworkPolicy.
+PodDisruptionBudget (two copies or more), HorizontalPodAutoscaler (autoscaling.mode hpa), NetworkPolicy and an
+HTTPRoute per entry of routes.
 Then the migration hook, when migration.enabled.
 */}}
 {{- define "newstore-service.all" -}}
@@ -28,6 +29,10 @@ Then the migration hook, when migration.enabled.
 {{- end }}
 ---
 {{ include "newstore-service.networkPolicy" $ctx }}
+{{- range $w.routes }}
+---
+{{ include "newstore-service.route" (merge (dict "route" .) $ctx) }}
+{{- end }}
 {{- end }}
 {{- if (.Values.migration | default dict).enabled }}
 ---

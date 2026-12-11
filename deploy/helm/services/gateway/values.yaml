@@ -1,0 +1,49 @@
+# The gateway: the BFF behind the Gateway (ADR 0015, ADR 0032). Settings are compose.yaml's for gateway, with the
+# cluster's addresses. templates/edge.yaml holds the policies Envoy applies on its two routes.
+workloads:
+  gateway:
+    component: api
+    image: gateway
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
+    config:
+      # Browsers are sent to the public issuer; the gateway fetches discovery and keys from Keycloak's cluster address
+      # (ADR 0012).
+      Oidc__Authority: "{{ .Values.env.issuer }}"
+      Oidc__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Oidc__ClientId: gateway
+      Oidc__RequireHttpsMetadata: "false"
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+      Services__Catalog: http://catalog:8080
+      Services__Inventory: http://inventory:8080
+      Services__Orders: http://orders:8080
+      Services__Media: http://media:8080
+      # One address: Delivery's Service balances its pods, and readiness takes a pod out of it, so the gateway's own
+      # health checks of each address (Compose's two containers) are off.
+      Services__Delivery__0: http://delivery:8080
+      Gateway__DestinationHealthChecks__Enabled: "false"
+      # Where a browser loads the app: the Gateway, and `npm start` on 4200 (it proxies to the Gateway). The hub's
+      # WebSocket must come from one of them (ADR 0023).
+      Gateway__PublicOrigins__0: "{{ .Values.env.publicOrigin }}"
+      Gateway__PublicOrigins__1: https://localhost:4200
+      # The Envoy proxies have no fixed address, so the gateway believes X-Forwarded-For from the pod network. That is
+      # safe only because the NetworkPolicy (callers.envoy) lets no other pod connect (AGENTS.md, "Cluster").
+      Gateway__TrustedNetworks__0: "{{ .Values.env.podCidr }}"
+    secrets:
+      - { env: Oidc__ClientSecret, secret: gateway-client, key: client-secret }
+      - { env: ConnectionStrings__Redis, secret: redis-connection, key: connection-string }
+    clients: { postgres: false, kafka: false, redis: true }
+    callers: { workloads: [], envoy: true, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    # The hub has a route of its own: gateway-api buffers request bodies, and a buffered route refuses upgrades.
+    routes:
+      - { name: gateway-api, paths: [/api, /auth, /signin-oidc, /signout-callback-oidc] }
+      - { name: gateway-hubs, paths: [/api/hubs] }
+    probes: {}
+    shutdown: {}
+migration: { enabled: false }
