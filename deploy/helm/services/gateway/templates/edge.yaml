@@ -4,10 +4,11 @@ What Envoy does on the gateway's two routes (ADR 0032), the jobs Nginx's limits 
 renders. Each replaces only Envoy's own replies (source Local): a 413 or 503 the gateway itself sends passes as it is,
 as in Compose, where Nginx intercepts no upstream status.
 The bodies are the ones web/nginx/nginx.conf returns.
-Envoy's own replies do not get the ClientTrafficPolicy's late headers (measured: a 413 and a 503 came without the
-security headers and X-Trace-Id), so each override sets the three security headers itself. X-Trace-Id cannot follow:
-set here, %TRACE_ID% came out empty and the header was dropped, although the same operator in the body gave the id
-(measured). Those replies carry no X-Trace-Id; Envoy's access log has their trace id (ADR 0032).
+A reply this override rewrites loses the ClientTrafficPolicy's late headers (measured: the 413 and 503 came without
+the security headers and X-Trace-Id, while Envoy's plain 503 and its 404 carry all four), so each override sets the
+three security headers itself. X-Trace-Id cannot follow: set here, %TRACE_ID% came out empty and the header was
+dropped, although the same operator in the body gave the id (measured). The rewritten 413 and 503 carry no X-Trace-Id;
+Envoy's access log has their trace id (ADR 0032).
 */ -}}
 {{- $ctx := dict "root" $ "name" "gateway" "component" "api" }}
 {{- $edgeHeaders := list
