@@ -162,6 +162,11 @@ spec:
   isCA: true
   commonName: newstore-ca
   secretName: newstore-ca
+  # Ten years, not the default 90 days. cert-manager renews 2/3 through and makes a new key each time (rotationPolicy
+  # Always, the default since v1.18); the leaf it signed keeps the old signature, so a fresh ca.crt would stop
+  # verifying it until the leaf's own renewal (ADR 0032; not measured). No cluster of ours lives ten years; the leaf
+  # keeps the default 90 days.
+  duration: 87600h
   privateKey:
     algorithm: ECDSA
     size: 256
@@ -208,7 +213,8 @@ spec:
 # missing ("service observability/collector not found") or has no ready endpoint ("no ready endpoints for the related
 # Service observability/collector"), both measured, and without tracing %TRACE_ID% is empty. So a Service without a
 # selector, and one ready endpoint at 192.0.2.1, an address reserved for documentation (RFC 5737) that nothing
-# answers: Envoy starts every trace and returns its id, and its spans go nowhere. Task 7 turns this off.
+# answers: Envoy starts every trace and returns its id, and its spans go nowhere. So does every service's telemetry,
+# which is sent to the same name (env.otlpEndpoint). Task 7 turns this off.
 apiVersion: v1
 kind: Service
 metadata:
