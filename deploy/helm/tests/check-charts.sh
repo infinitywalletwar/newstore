@@ -9,18 +9,25 @@
 #   2. helm template, piped to kubeconform in its container (-strict, against the cluster's Kubernetes version), with
 #      Kubernetes' schemas and the custom resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is
 #      listed, not skipped silently;
-#   3. for an install with an assertion file (tests/<release>.assert.jq: a service's release is its chart's name, the
-#      platform's are platform-base, platform-stubs and platform), each of its lines against that install's render;
-#   4. for an install with a refusal file (tests/<release>.refusals), each line's helm options must make helm
+#   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh;
+#   4. for a service chart with a refusal file (tests/<chart>.refusals), each line's helm options must make helm
 #      template fail with the line's sentence: the library refuses a wrong value, and says which.
+#   5. for a part of the platform chart (templates/<part>.yaml) with an assertion file (tests/platform-<part>.assert.jq)
+#      or a refusal file (tests/platform-<part>.refusals), the platform chart rendered with no profile and that
+#      part switched on (--set <part>.enabled=true; a release's profile turns it on later): kubeconform and each
+#      assertion. A refusal line carries its own --set <part>.enabled=true.
+# Then the platform chart's assertions (tests/platform.assert.jq) run once against its three releases rendered
+# together, as up.sh installs them, so a line can follow a value from the seed Job to the ExternalSecret that reads it.
 # A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
-# the same chart rendered with one more config value for the chart's workload, to see what a config change does (for
-# the platform, the same render).
+# the same chart rendered with one more config value for the chart's workload, to see what a config change does, and
+# $load, the chart with its values-load.yaml on top (the plain render when it has none).
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# Read the installs first: a failure inside a process substitution would end the loop quietly, with the rest unchecked.
+installs="$(our_installs)" || exit 1
 here="$tests_dir"
 repo="$repo_root"
 work="$(mktemp -d)"
@@ -32,13 +39,19 @@ fail() {
   failures=$((failures + 1))
 }
 
-# Every assertion file needs its install: a file whose chart or profile is gone would otherwise pass by checking nothing.
-releases="$(our_installs | awk '{ print $2 }')"
-for assertions in "$here"/*.assert.jq; do
+# Every assertion file needs its chart (or, for platform-<part>, its template): a file whose chart is gone would otherwise
+# pass by checking nothing.
+for assertions in "$here"/*.assert.jq "$here"/*.refusals; do
   [[ -e "$assertions" ]] || continue
-  name="$(basename "$assertions" .assert.jq)"
-  if ! grep -qxF "$name" <<<"$releases"; then
-    fail "no install of a chart of ours is the release $name (for $(basename "$assertions")): no chart deploy/helm/services/$name, no profile for it in deploy/helm/platform/profiles/"
+  name="$(basename "$assertions")"
+  name="${name%.assert.jq}"
+  name="${name%.refusals}"
+  if [[ "$name" == platform-* ]]; then
+    if [[ ! -f "$helm_dir/platform/templates/${name#platform-}.yaml" ]]; then
+      fail "template deploy/helm/platform/templates/${name#platform-}.yaml not found (for $(basename "$assertions"))"
+    fi
+  elif [[ ! -f "$helm_dir/services/$name/Chart.yaml" && ! -f "$helm_dir/$name/Chart.yaml" ]]; then
+    fail "chart deploy/helm/services/$name not found (for $(basename "$assertions"))"
   fi
 done
 
@@ -58,24 +71,34 @@ validate() { # <rendered.yaml>: kubeconform, then the kinds it could not check
   ! grep -q '^INVALID' "$work/validation.txt"
 }
 
-assert() { # <chart-dir> <release> <namespace> <values> <assertion file>
-  local chart="$1" release="$2" namespace="$3" values="$4" assertions="$5"
-  render_ours "$chart" "$release" "$namespace" "$values" > "$work/rendered.json"
-  if [[ "$chart" == "$helm_dir"/services/* ]]; then
-    render_ours "$chart" "$release" "$namespace" "$values" \
-      --set-string "workloads.$release.config.ChecksumCheck=changed" > "$work/changed.json"
-  else
-    cp "$work/rendered.json" "$work/changed.json"
-  fi
+check_lines() { # <label> <assertion file> <rendered.json> [jq options …]: each line's expression must be true
+  local label="$1" assertions="$2" rendered="$3" line expression message
+  shift 3
   while IFS= read -r line; do
     [[ -z "${line// /}" || "$line" == \#* ]] && continue
-    local expression="${line% \# *}" message="${line##* \# }"
-    if jq -e --slurpfile changed "$work/changed.json" "$expression" "$work/rendered.json" > /dev/null 2>&1; then
+    expression="${line% \# *}" message="${line##* \# }"
+    if jq -e "$@" "$expression" "$rendered" > /dev/null 2>&1; then
       echo "  ok: $message"
     else
-      fail "$release: $message"
+      fail "$label: $message"
     fi
   done < "$assertions"
+}
+
+assert() { # <chart-dir> <assertion file>
+  local chart="$1" assertions="$2" workload namespace load_options=()
+  workload="$(basename "$chart")"
+  namespace="$(service_namespace "$chart")"
+  "$here/render.sh" "$chart" > "$work/rendered.json"
+  "$here/render.sh" "$chart" \
+    --set-string "workloads.$workload.config.ChecksumCheck=changed" > "$work/changed.json"
+  # $load: the chart with its values-load.yaml on top, as up.sh --values load installs it; the plain render when it has none.
+  if [[ -f "$chart/values-load.yaml" ]]; then
+    load_options=(-f "$chart/values-load.yaml")
+  fi
+  "$here/render.sh" "$chart" ${load_options[@]+"${load_options[@]}"} > "$work/load.json"
+  check_lines "$(basename "$chart") in $namespace" "$assertions" "$work/rendered.json" \
+    --slurpfile changed "$work/changed.json" --slurpfile load "$work/load.json"
 }
 
 refuse() { # <chart-dir> <release> <namespace> <values> <refusal file>
@@ -101,22 +124,64 @@ while read -r chart release namespace values; do
   echo "== $relative ($release, ${values#"$repo"/})"
   echo "$chart" >> "$covered"
   helm dependency update --skip-refresh "$chart" > /dev/null
-  helm lint --strict "$chart" --kube-version "$kube_version" -f "$values" --set image.tag=check > "$work/lint.txt" \
+  pins=""
+  [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins) --set floci.visitorCidr=192.0.2.1/32"
+  # shellcheck disable=SC2086 # pins is several options
+  helm lint --strict "$chart" --kube-version "$kube_version" -f "$values" --set image.tag=check $pins > "$work/lint.txt" \
     || { cat "$work/lint.txt"; fail "$relative: helm lint"; }
   if template_ours "$chart" "$release" "$namespace" "$values" > "$work/rendered.yaml"; then
     validate "$work/rendered.yaml" || fail "$relative: kubeconform"
   else
     fail "$relative: helm template"
   fi
-  assertions="$here/$release.assert.jq"
-  if [[ -f "$assertions" ]]; then
-    assert "$chart" "$release" "$namespace" "$values" "$assertions"
+  assertions="$here/$(basename "$chart").assert.jq"
+  if [[ "$chart" == "$helm_dir"/services/* && -f "$assertions" ]]; then
+    assert "$chart" "$assertions"
   fi
-  refusals="$here/$release.refusals"
-  if [[ -f "$refusals" ]]; then
+  refusals="$here/$(basename "$chart").refusals"
+  if [[ "$chart" == "$helm_dir"/services/* && -f "$refusals" ]]; then
     refuse "$chart" "$release" "$namespace" "$values" "$refusals"
   fi
-done < <(our_installs)
+done <<< "$installs"
+
+# A part of the platform chart that no profile turns on yet is rendered here with its flag set.
+for assertions in "$here"/platform-*.assert.jq "$here"/platform-*.refusals; do
+  [[ -e "$assertions" ]] || continue
+  part="$(basename "$assertions")"
+  part="${part#platform-}"
+  part="${part%.assert.jq}"
+  part="${part%.refusals}"
+  options=(--set "$part.enabled=true")
+  base=/dev/null   # no profile: the chart renders this one part and nothing else
+  case "$assertions" in
+    *.assert.jq)
+      echo "== deploy/helm/platform, part $part ($(basename "$assertions"))"
+      if template_ours "$helm_dir/platform" "platform-$part" default "$base" "${options[@]}" > "$work/part.yaml"; then
+        validate "$work/part.yaml" || fail "platform part $part: kubeconform"
+        render_ours "$helm_dir/platform" "platform-$part" default "$base" "${options[@]}" > "$work/part.json"
+        check_lines "platform part $part" "$assertions" "$work/part.json" \
+          --slurpfile changed "$work/part.json" --slurpfile load "$work/part.json"
+      else
+        fail "platform part $part: helm template"
+      fi
+      ;;
+    *.refusals)
+      echo "== deploy/helm/platform, part $part ($(basename "$assertions"))"
+      refuse "$helm_dir/platform" "platform-$part" default "$base" "$assertions"
+      ;;
+  esac
+done
+
+# The platform chart's three releases, rendered together, against its assertions.
+if [[ -f "$here/platform.assert.jq" ]]; then
+  echo "== deploy/helm/platform (every release, platform.assert.jq)"
+  while read -r chart release namespace values; do
+    [[ "$chart" == "$helm_dir/platform" ]] && render_ours "$chart" "$release" "$namespace" "$values"
+  done <<< "$installs" | jq -s 'add' > "$work/platform.json"
+  check_lines platform "$here/platform.assert.jq" "$work/platform.json" \
+    --arg floci_image "$FLOCI_IMAGE" --arg aws_cli_image "$AWS_CLI_IMAGE" --arg postgres_image "$POSTGRES_IMAGE" \
+    --arg redis_image "$REDIS_IMAGE" --arg kafka_version "$KAFKA_VERSION"
+fi
 
 while IFS= read -r chart_file; do
   chart="$(dirname "$chart_file")"

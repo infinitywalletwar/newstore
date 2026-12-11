@@ -5,13 +5,13 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster, addons, scratch (until Task 4: a throwaway Postgres and Kafka), services
+# Steps, in order: cluster, addons, stubs, platform, services
 set -euo pipefail
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster addons scratch services)
+steps=(cluster addons stubs platform services)
 values=""
 from=""
 only=""
@@ -131,10 +131,43 @@ step_addons() {
     done < <(addons)
 }
 
-# A stand-in for Task 4's data layer: one Postgres and one Kafka in the namespace scratch, and the Secrets Catalog
-# reads. Task 4 deletes this step and the script.
-step_scratch() {
-    "$repo_root/deploy/helm/tests/throwaway-postgres.sh"
+# The release platform-stubs: Floci, then the seed Job that creates every missing key of the secret store (a Helm
+# post-install hook, so it runs after Floci is ready). Floci has no setting for its own access key: Secrets Manager
+# accepts any, and S3 with its checks on accepts only its built-in test/test (or one made through its IAM). So the
+# key is that fixed one, test data that ADR 0031 names, made here as the Secret the seed Job and the store read.
+step_stubs() {
+    k -n stubs create secret generic floci-credentials --dry-run=client -o yaml \
+        --from-literal=access-key-id=test --from-literal=secret-access-key=test | k apply -f - > /dev/null
+    # The Mac's (or the CI runner's) requests to 127.0.0.1:4566 reach Floci from the kind network's gateway; Floci's
+    # policy admits that one address, so no pod gets in through the node port (ADR 0031). The node's own default route
+    # names it: Docker's network metadata may list no IPv4 gateway (CI's did not).
+    local gateway
+    gateway="$(docker exec "$cluster_name-worker" ip -4 route show default | awk '$1 == "default" { print $3; exit }')"
+    if [[ ! "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "no IPv4 default gateway on $cluster_name-worker ('$gateway'); Floci's policy needs it (ADR 0031)" >&2
+        docker exec "$cluster_name-worker" ip -4 route >&2 || true
+        exit 1
+    fi
+    echo "Floci's node port admits $gateway, the kind network's gateway"
+    # shellcheck disable=SC2046 # platform_pins is several options
+    h upgrade --install platform-stubs "$repo_root/deploy/helm/platform" --namespace default \
+        -f "$repo_root/deploy/helm/platform/profiles/stubs.yaml" $(platform_pins) --set "floci.visitorCidr=$gateway/32" \
+        --wait --timeout 5m > /dev/null
+    k -n stubs logs job/secret-seed | tail -n 1
+}
+
+# The release platform: the secret store with its ExternalSecrets, and the data layer. Helm's --wait does not know
+# when an operator has finished, so each custom resource is waited for by its own condition.
+step_platform() {
+    # shellcheck disable=SC2046 # platform_pins is several options
+    h upgrade --install platform "$repo_root/deploy/helm/platform" --namespace default \
+        -f "$repo_root/deploy/helm/platform/profiles/main.yaml" $(platform_pins) --wait --timeout 10m > /dev/null
+    k wait --for=condition=Ready clustersecretstore/newstore --timeout=2m > /dev/null
+    k wait --for=condition=Ready externalsecret --all -A --timeout=2m > /dev/null
+    echo "platform: the store is valid and every ExternalSecret is synced"
+    k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null
+    k wait --for=condition=Ready kafka/kafka -n data --timeout=5m > /dev/null
+    echo "platform: Postgres and Kafka are ready"
 }
 
 # newstore's own services, one release each in the order of services.txt (ADR 0029). The images are built and pushed

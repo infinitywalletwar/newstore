@@ -30,6 +30,7 @@ public sealed class GatewayKeycloak : IAsyncLifetime
     private readonly KeycloakContainer _container = new KeycloakBuilder("quay.io/keycloak/keycloak:26.8.2")
         .WithResourceMapping(FilePath.Of(RealmFile.Path), DirectoryPath.Of("/opt/keycloak/data/import/"))
         .WithCommand("--import-realm")
+        .WithEnvironment(RealmFile.ClientSecretVariables())
         .Build();
 
     /// <summary>For example http://127.0.0.1:55123.</summary>

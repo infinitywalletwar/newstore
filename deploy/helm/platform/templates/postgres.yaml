@@ -1,0 +1,111 @@
+{{- if .Values.postgres.enabled }}
+{{- $pg := .Values.postgres }}
+# One PostgreSQL server for every service, as in Compose (ADR 0002), run by CloudNativePG (ADR 0030). Its Service
+# postgres-rw is the address every connection string names.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+  namespace: data
+spec:
+  instances: {{ $pg.instances }}
+  imageName: {{ include "platform.pin" (list $pg.image "postgres.image") }}
+  postgresql:
+    parameters:
+      max_connections: {{ $pg.maxConnections | quote }}
+    # ADR 0002's rule, which Compose's init.sql keeps with REVOKE ALL ON DATABASE … FROM PUBLIC: a role may connect only
+    # to the database of its own name (sameuser), and every other connection over the network is refused. These
+    # lines come after the operator's own rules and before its catch-all (ADR 0030).
+    pg_hba:
+      - host sameuser all all scram-sha-256
+      - host all all all reject
+  # A pod with a volume runs on the stateful worker (Contracts, "The cluster").
+  affinity:
+    nodeSelector: { newstore/stateful: "true" }
+  storage:
+    size: {{ $pg.storage }}
+  resources:
+    {{- toYaml $pg.resources | nindent 4 }}
+  # One login role per row of postgres.roles. Its password is the Secret postgres-role-<role>, which External Secrets
+  # fills from the store, so the role and the services' connection strings get the same value.
+  managed:
+    roles:
+      {{- range $pg.roles }}
+      - name: {{ .name }}
+        ensure: present
+        login: true
+        passwordSecret:
+          name: postgres-role-{{ .name }}
+      {{- end }}
+{{- range $pg.roles }}
+---
+# The role's own database. Deleting this object leaves the database in place (databaseReclaimPolicy: retain, the
+# default), so a typo in values cannot drop a service's data.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres-{{ .name }}
+  namespace: data
+spec:
+  cluster:
+    name: postgres
+  name: {{ .name }}
+  owner: {{ .name }}
+---
+# The role's password, for CloudNativePG. The operator wants a basic-auth Secret whose username is the role; the label
+# makes it apply a changed password at once instead of at its next reconciliation.
+{{ include "platform.externalSecret" (dict "root" $ "name" (printf "postgres-role-%s" .name) "namespace" "data"
+  "type" "kubernetes.io/basic-auth" "labels" (dict "cnpg.io/reload" "true")
+  "from" (list (dict "as" "username" "key" (printf "newstore/postgres/%s" .name) "property" "username")
+               (dict "as" "password" "key" (printf "newstore/postgres/%s" .name) "property" "password"))
+  "data" (dict "username" "{{ .username }}" "password" "{{ .password }}")) }}
+{{- $role := .name }}
+{{- range .workloads }}
+---
+{{- if .namespace }}
+# {{ .name }} takes the user and the password as two settings, so its Secret holds them apart.
+{{ include "platform.externalSecret" (dict "root" $ "name" (printf "%s-db" .name) "namespace" .namespace
+  "from" (list (dict "as" "username" "key" (printf "newstore/postgres/%s" $role) "property" "username")
+               (dict "as" "password" "key" (printf "newstore/postgres/%s" $role) "property" "password"))
+  "data" (dict "username" "{{ .username }}" "password" "{{ .password }}")) }}
+{{- else }}
+# {{ .name }}'s whole connection string: the host, its role's database and password, and its pool size.
+{{ include "platform.externalSecret" (dict "root" $ "name" (printf "%s-db" .name) "namespace" "newstore"
+  "from" (list (dict "as" "password" "key" (printf "newstore/postgres/%s" $role) "property" "password"))
+  "data" (dict "connection-string" (printf "Host=postgres-rw.data;Database=%s;Username=%s;Password={{ .password }};Maximum Pool Size=%d" $role $role (int .poolSize)))) }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+# Who may open a connection to Postgres: the services' pods that carry the client label (their migration Jobs carry it
+# too), Keycloak, and the operator, which "must be able to connect to cluster pods" on 5432 and 8000 (CloudNativePG's
+# networking page); the instances may reach each other when there are more than one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: data
+spec:
+  podSelector:
+    matchLabels: { cnpg.io/cluster: postgres }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: 5432, protocol: TCP }
+        - { port: 8000, protocol: TCP }
+      from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: newstore }
+          podSelector:
+            matchLabels: { newstore/postgres-client: "true" }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: identity }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: keycloak }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: cnpg-system }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: cloudnative-pg }
+        - podSelector:
+            matchLabels: { cnpg.io/cluster: postgres }
+{{- end }}

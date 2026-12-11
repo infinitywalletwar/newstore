@@ -1,0 +1,5 @@
+# up.sh --values load: the winners pay through FakePay's test endpoint, which is off unless this is set (compose.load.yaml).
+workloads:
+  fakepay:
+    config:
+      FakePay__EnableTestEndpoints: "true"

@@ -12,12 +12,16 @@
 #   - a non-empty literal under a key with a word password, passwd, secret, token, key, apikey or credentials in it,
 #     split at camelCase, "_", "-", "." and "__" (so Auth__ClientSecret is one and keycloakUrl is not). In an entry of
 #     a workload's `secrets` list only `secret` and `key` are exempt: they name a Secret and its key, not a value.
+#   - in a ConfigMap value that is JSON (the realm file), the same rules apply to every key and value inside it, and a
+#     credentials[].value is a credential. A "${NAME}" placeholder is not a literal: Keycloak fills it from its environment.
 # A known exception is a line of secrets-allowed.txt: the location this script prints, then "#" and the reason.
 set -euo pipefail
 shopt -s nullglob
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+# Read the installs first: a failure inside a process substitution would end the loop quietly, with the rest unchecked.
+installs="$(our_installs)" || exit 1
 here="$tests_dir"
 repo="$repo_root"
 work="$(mktemp -d)"
@@ -32,12 +36,16 @@ findings() {
     def named_like_a_credential:
       type == "string" and (words | any(. == "password" or . == "passwd" or . == "secret" or . == "token"
         or . == "key" or . == "apikey" or . == "credentials"));
+    def placeholder: type == "string" and test("^\\$\\{[A-Za-z0-9_]+\\}$");
+    def a_credential_value($path): ($path | length) >= 2 and $path[-1] == "value" and $path[-3] == "credentials";
     def check($path; $value):
       ($path | map(tostring) | join(".")) as $where
       | ($value | tostring) as $text
-      | if ($text | test("(password|pwd|psw)\\s*="; "i")) then "\($prefix)\($where)\tholds a password="
+      | if ($value | placeholder) then empty
+        elif a_credential_value($path) and $text != "" then "\($prefix)\($where)\tis the literal value of a credential"
+        elif ($text | test("(password|pwd|psw)\\s*="; "i")) then "\($prefix)\($where)\tholds a password="
         elif ($text | test("-----BEGIN [A-Z ]*PRIVATE KEY-----")) then "\($prefix)\($where)\tholds a private key"
-        elif ($path[-1] | named_like_a_credential) and ($value | type) != "boolean" and $text != ""
+        elif ($path[-1] | named_like_a_credential) and ($value | type) != "boolean" and $text != "" and $text != "true" and $text != "false"
           and (($path | length) >= 3 and $path[-3] == "secrets" and ($path[-2] | type) == "number"
             and ($path[-1] == "secret" or $path[-1] == "key") | not)
           then "\($prefix)\($where)\tis a literal under a key named like a credential"
@@ -50,7 +58,10 @@ rendered_findings() { # <chart location> <rendered.json>
   jq -r --arg chart "$1" '
     .[] | select(.kind == "Secret" and (((.data // {}) | length) + ((.stringData // {}) | length)) > 0)
     | "\($chart):Secret/\(.metadata.name)\trenders a Secret with data"' "$2"
-  jq -c '[.[] | select(.kind == "ConfigMap") | {(.metadata.name): .data}]' "$2" | findings "$1:ConfigMap/"
+  # A value that is a JSON object or array (the realm file) is read as JSON, so its keys and values are checked too.
+  jq -c '[.[] | select(.kind == "ConfigMap") | {(.metadata.name): ((.data // {}) | map_values(
+      (try fromjson catch .) as $parsed | if ($parsed | type) == "object" or ($parsed | type) == "array" then $parsed else . end))}]' "$2" \
+    | findings "$1:ConfigMap/"
 }
 
 if [[ $# -gt 0 ]]; then
@@ -69,7 +80,13 @@ if [[ $# -eq 0 ]]; then
   while read -r chart release namespace values; do
     render_ours "$chart" "$release" "$namespace" "$values" > "$work/rendered.json"
     rendered_findings "${chart#"$repo"/}" "$work/rendered.json" >> "$work/findings.txt"
-  done < <(our_installs)
+  done <<< "$installs"
+  # A part of the platform chart that no profile turns on yet (check-charts.sh renders it the same way).
+  while read -r part; do
+    [[ -n "$part" ]] || continue
+    render_ours "$helm_dir/platform" "platform-$part" default /dev/null --set "$part.enabled=true" > "$work/rendered.json"
+    rendered_findings "deploy/helm/platform" "$work/rendered.json" >> "$work/findings.txt"
+  done < <(platform_parts)
 fi
 
 # Every allowed location needs its reason.

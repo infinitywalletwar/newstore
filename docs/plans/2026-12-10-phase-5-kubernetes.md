@@ -627,15 +627,15 @@ Branch `phase-5/secrets-and-data`. Owns the Mac's cluster in wave B. Read: topic
 | CloudNativePG's Jobs and pods pass `data`'s quota and the `restricted` level | 3 | `baseline` for `data`, and defaults from the LimitRange |
 | Strimzi 1.3.1 and its Kafka pod pass the same two | 4 | The same |
 
-- [ ] **Step 1: Floci, the seed and one secret, end to end**
+- [x] **Step 1: Floci, the seed and one secret, end to end**
 
 Write `floci.yaml`, `secret-seed.yaml`, `secret-store.yaml` with one `ExternalSecret` (`redis-auth`), and the assertions for them. `up.sh --from stubs`. Expected: the Job completes; `kubectl get clustersecretstore newstore` is `Valid`; `kubectl get externalsecret -n data redis-auth` is `SecretSynced`; the Secret has a 32-character password. If the store never becomes valid, read the operator's log, try the documented endpoint variables once more, then switch to the fallback and record what failed. Commit: `feat(platform): a secret store on Floci, filled once, read by External Secrets`.
 
-- [ ] **Step 2: The seed runs twice**
+- [x] **Step 2: The seed runs twice**
 
 Record `kubectl get secret -n data redis-auth -o jsonpath='{.data.password}' | shasum`. Run the Job again (`up.sh --only stubs`), wait for a refresh of the `ExternalSecret`. Expected: the same hash. Delete the Floci pod and wait for it. Expected: the same hash (the volume kept the store). A changed hash means a restart would lock every service out of Postgres: fix the seed before going on.
 
-- [ ] **Step 3: Postgres**
+- [x] **Step 3: Postgres**
 
 Write `postgres.yaml`, every database's `ExternalSecret`s and the `data` policies. Expected after `up.sh --from platform`:
 - `kubectl wait --for=condition=Ready cluster/postgres -n data` succeeds within 5 minutes;
@@ -645,15 +645,15 @@ Write `postgres.yaml`, every database's `ExternalSecret`s and the `data` policie
 
 Commit: `feat(platform): Postgres from CloudNativePG, a database and a role per service`.
 
-- [ ] **Step 4: Kafka and Redis**
+- [x] **Step 4: Kafka and Redis**
 
 Expected: `kubectl wait --for=condition=Ready kafka/kafka -n data` within 5 minutes; a throwaway client pod with the Kafka label lists topics on `kafka-kafka-bootstrap.data:9092` and one without it cannot connect; `redis-cli -a` with the Secret's password answers `PONG` and without it `NOAUTH`. Commit: `feat(platform): Kafka from Strimzi and a password-protected Redis`.
 
-- [ ] **Step 5: Catalog on the real data**
+- [x] **Step 5: Catalog on the real data**
 
 Remove the throwaway Postgres. Install `catalog` again. Expected: the hook migrates and seeds the real database; the pods are ready; `inventory.editions` and `media.videos` exist with 3 partitions each (`kafka-topics.sh --describe` in the Kafka pod); the search through a port-forward still has `"total":1`. Then measure: `kubectl top pods -n data` against the requests, into ADR 0030.
 
-- [ ] **Step 6: CI, ADRs, pull request**
+- [x] **Step 6: CI, ADRs, pull request**
 
 1. **`kind-smoke`** gains the waits of steps 3 and 4, "every `ExternalSecret` is synced", and the two label checks. `check-secrets.sh` runs over the three profiles.
 2. **ADR 0030:** operators for Postgres and Kafka against plain StatefulSets and against Bitnami's charts; one instance of each and what high availability would add; PostgreSQL 18.7 on kind against Compose's 19.0, and Kafka 4.3.2 against 4.4.0, with the support tables linked; no Entity Operator, so the services still own their topics (ADR 0008); PgBouncer and RDS Proxy named for Phase 6.
@@ -743,7 +743,7 @@ Branch `phase-5/keycloak-fakepay`. Uses CI; no turn on the Mac's cluster. Read: 
 |---|---|---|
 | Keycloak in production mode behind the 8180 listener with an `http` public address | 3 | The settings Keycloak's guide gives for a proxy that ends nothing; if production mode cannot serve plain HTTP at all, `start-dev` (the cut list's item 4), said in ADR 0033 |
 
-- [ ] **Step 1: The realm with placeholders, and nothing changes on Compose**
+- [x] **Step 1: The realm with placeholders, and nothing changes on Compose**
 
 First the failing check: a step in `build-test` (or a test in `Security.Tests`) that fails when any client in the realm file has a `secret` that is not a `${…}` placeholder. Then move the file, replace the four secrets, set the variables in Compose and in the two test projects. Expected: the new check passes; `dotnet test --project tests/Gateway.Tests` and `--project tests/Security.Tests` pass; `docker compose config --quiet` passes; in CI `compose-smoke` and `e2e` stay green, which proves the Compose import is unchanged. Commit: `refactor(keycloak): one realm file for both stacks, with client secrets from the environment`.
 
