@@ -310,11 +310,15 @@ jobs:
         # Envoy's local reply, rewritten by the route's responseOverride: the unavailable problem, Retry-After and the
         # three security headers. It has no X-Trace-Id (ADR 0032). Then both pods come back, and the next request works.
         run: |
+          # Whatever fails below, the gateway comes back, so the later steps and "Show the cluster" see it running.
+          trap 'kubectl -n newstore scale deploy/gateway --replicas=2' EXIT
           kubectl -n newstore scale deploy/gateway --replicas=0
+          start=$SECONDS
           for _ in $(seq 60); do
             [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert ca.crt https://localhost:8443/api/videos)" = 503 ] && break
             sleep 0.5
           done
+          echo "the first 503 came $((SECONDS - start)) s after the scale-down (the pods serve through their 5 s preStop)"
           curl -s -D headers.txt -o body.json --cacert ca.crt https://localhost:8443/api/videos
           cat headers.txt body.json
           tr -d '\r' < headers.txt > headers.lf
@@ -326,6 +330,7 @@ jobs:
           grep -qi '^referrer-policy: strict-origin-when-cross-origin$' headers.lf
           jq -e '.type == "urn:newstore:problem:unavailable"' body.json
           kubectl -n newstore scale deploy/gateway --replicas=2
+          trap - EXIT
           kubectl -n newstore rollout status deploy/gateway --timeout=180s
           curl -fsS --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough' | jq -e '.total == 1'
       - name: Nobody but the Gateway's proxies reaches the gateway
