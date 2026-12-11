@@ -36,8 +36,12 @@ trap cleanup EXIT
 fail() { echo "FAIL $*" >&2; exit 1; }
 
 # Runs a one-shot pod to its end and prints its log; succeeds when the pod's command did. The pod passes the restricted
-# Pod Security Standard, so it runs in any namespace. With node_name set, the pod runs on that node.
+# Pod Security Standard, so it runs in any namespace. With node_name set, the pod runs on that node. memory_request and
+# memory_limit size it: the clients of Postgres, Kafka and Redis need the defaults, a busybox nc needs far less, and
+# stubs' quota has room for a small pod only once Floci and FakePay run there.
 node_name=""
+memory_request=128Mi
+memory_limit=256Mi
 #   $1 namespace  $2 name  $3 image  $4 labels (JSON)  $5 env (JSON)  $6 … the command
 once() {
     local ns="$1" name="$2" image="$3" labels="$4" env="$5" command phase
@@ -45,14 +49,15 @@ once() {
     command="$(jq -cn '$ARGS.positional' --args -- "$@")"
     k -n "$ns" delete pod "$name" --ignore-not-found --wait=true > /dev/null
     started+=("$ns/$name")
-    k apply -f - > /dev/null <<EOF
+    # A refused pod (a full quota, a policy) fails here, not after three minutes of waiting for a pod that does not exist.
+    k apply -f - > /dev/null <<EOF || { echo "could not create the pod $ns/$name" >&2; return 1; }
 { "apiVersion": "v1", "kind": "Pod",
   "metadata": { "name": "$name", "namespace": "$ns", "labels": $labels },
   "spec": { $( [ -n "$node_name" ] && printf '"nodeName": "%s",' "$node_name" )
     "restartPolicy": "Never", "automountServiceAccountToken": false, "enableServiceLinks": false,
     "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "seccompProfile": { "type": "RuntimeDefault" } },
     "containers": [ { "name": "main", "image": "$image", "command": $command, "env": $env,
-      "resources": { "requests": { "cpu": "50m", "memory": "128Mi" }, "limits": { "memory": "256Mi" } },
+      "resources": { "requests": { "cpu": "50m", "memory": "$memory_request" }, "limits": { "memory": "$memory_limit" } },
       "securityContext": { "allowPrivilegeEscalation": false, "capabilities": { "drop": ["ALL"] } } } ] } }
 EOF
     for _ in $(seq 1 90); do
@@ -68,6 +73,7 @@ EOF
 # Three tries: during Task 4, check-cluster.sh sometimes saw a pod it had just started treated as if no policy covered it
 # yet, so a first refusal of a pod that should pass is not yet an answer. A pod that should be refused fails all three.
 connects() {
+    local memory_request=16Mi memory_limit=32Mi
     # shellcheck disable=SC2016 # $0 and $1 are the pod's
     once "$1" "$2" "$BUSYBOX_IMAGE" "$3" '[]' sh -c \
         'for try in 1 2 3; do nc -w 3 "$0" "$1" < /dev/null && exit 0; sleep 1; done; exit 1' "$4" "$5" > /dev/null
