@@ -5,3 +5,8 @@ watchNamespaces: [data]
 resources:
   requests: { memory: 256Mi }
   limits: { memory: 384Mi }
+# Strimzi's pods get the Restricted Provider's security context, so the Kafka pod passes data's restricted pod security
+# level. Without it the operator uses "the default pod security provider", the Baseline one ("Restricted Provider for
+# pod security", Strimzi's deploying guide).
+extraEnvs:
+  - { name: STRIMZI_POD_SECURITY_PROVIDER_CLASS, value: restricted }

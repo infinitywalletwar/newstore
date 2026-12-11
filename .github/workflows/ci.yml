@@ -277,9 +277,15 @@ jobs:
         # Three Ready nodes, each node's allocatable at its share, and newstore's LimitRange, quota, pod security and
         # default-deny policy, each proved by what it refuses.
         run: deploy/kind/check-cluster.sh
+      - name: The secret store and the data layer let through and refuse what they should
+        # The store is valid and every ExternalSecret synced; Postgres, Kafka and Redis are Ready; seven databases,
+        # each owned by its role, and max_connections 250; orders' role opens orders and is refused by catalog
+        # (ADR 0002); Redis answers PONG only with its password; and a pod without the client label cannot open
+        # Floci's, Postgres's, Kafka's or Redis's port. Each check runs from a pod, through the policies.
+        run: deploy/kind/check-data.sh
       - name: Catalog runs on the cluster
         # Two Ready pods, none restarted, and the search through a port-forward, as an operator reaches one service
-        # (ADR 0028). Against the throwaway Postgres and Kafka of up.sh's step scratch until Task 4.
+        # (ADR 0028). Against the real data layer: CloudNativePG's Postgres and Strimzi's Kafka.
         run: |
           selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
           kubectl -n newstore get pods -l "$selector" -o wide
@@ -358,5 +364,7 @@ jobs:
           kubectl get pods -A -o wide
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
           kubectl -n newstore logs job/catalog-migrate --tail=40 || true
+          kubectl -n stubs logs job/secret-seed --tail=20 || true
+          kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true
           kubectl -n stubs logs deploy/fakepay --tail=40 || true

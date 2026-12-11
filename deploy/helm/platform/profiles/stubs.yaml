@@ -1,0 +1,3 @@
+# The release platform-stubs (up.sh, step stubs): Floci, then the Job that fills the secret store.
+floci: { enabled: true }
+secretSeed: { enabled: true }

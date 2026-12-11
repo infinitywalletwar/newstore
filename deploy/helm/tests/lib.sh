@@ -37,14 +37,17 @@ service_namespace() { # <chart dir>
 # A service chart gets the kind values (and a stand-in image tag, see render_ours); the platform chart one release per
 # profile.
 our_installs() {
-    local chart profile namespace
+    local chart profile namespace release
     for chart in "$helm_dir"/services/*/; do
         chart="${chart%/}"
         namespace="$(service_namespace "$chart")" || return 1
         echo "$chart $(basename "$chart") $namespace $helm_dir/env/kind.yaml"
     done
     for profile in "$helm_dir"/platform/profiles/*.yaml; do
-        echo "$helm_dir/platform platform-$(basename "$profile" .yaml) default $profile"
+        # main.yaml is the release platform; the others are platform-<profile> (Contracts, "The platform chart").
+        release="platform-$(basename "$profile" .yaml)"
+        [[ "$release" == platform-main ]] && release=platform
+        echo "$helm_dir/platform $release default $profile"
     done
 }
 
@@ -63,17 +66,16 @@ platform_parts() {
 # A service chart takes the library as a file:// dependency, which helm copies into its charts/ directory; git ignores
 # that copy, so it is made again here.
 template_ours() {
-    local chart="$1" release="$2" namespace="$3" values="$4"
+    local chart="$1" release="$2" namespace="$3" values="$4" pins=""
     shift 4
+    [[ "$chart" == "$helm_dir/platform" ]] && pins="$(platform_pins) --set floci.visitorCidr=192.0.2.1/32"
     helm dependency update --skip-refresh "$chart" > /dev/null
-    # The platform chart names no image: up.sh passes each from versions.env, and so do these checks (the options a
-    # caller gives come last and win).
-    local images=()
-    if [[ "$chart" == "$helm_dir/platform" ]]; then
-        images=(--set-string "keycloak.image=$KEYCLOAK_IMAGE")
-    fi
+    # The platform chart names no image or version: up.sh passes each from versions.env (platform_pins), and so do
+    # these checks, with a stand-in for the address up.sh reads from Docker (TEST-NET-1). The options a caller gives
+    # come last and win.
+    # shellcheck disable=SC2086 # pins is several options
     helm template "$release" "$chart" --namespace "$namespace" --kube-version "$kube_version" -f "$values" \
-        --set image.tag=check "${images[@]+"${images[@]}"}" "$@"
+        --set image.tag=check $pins "$@"
 }
 
 # The same as JSON, with each object's namespace filled in where the template leaves it to the release.

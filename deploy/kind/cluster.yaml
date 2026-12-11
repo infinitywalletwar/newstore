@@ -30,11 +30,11 @@ nodes:
           kubeletExtraArgs:
             system-reserved: "memory=@CONTROL_PLANE_RESERVED@Mi"
     # The Mac's ports, on 127.0.0.1 only. Each reaches a NodePort Service through this node, so such a Service keeps
-    # externalTrafficPolicy: Cluster: no pod of ours runs on this node (its taint stays).
+    # externalTrafficPolicy: Cluster: no pod of ours runs on this node (its taint stays). Floci's 4566 is the
+    # exception, on the stateful worker below.
     extraPortMappings:
       - { containerPort: 30443, hostPort: 8443, listenAddress: 127.0.0.1 } # the Gateway's https listener
       - { containerPort: 30180, hostPort: 8180, listenAddress: 127.0.0.1 } # the Gateway's keycloak listener
-      - { containerPort: 30566, hostPort: 4566, listenAddress: 127.0.0.1 } # Floci
       - { containerPort: 30105, hostPort: 8105, listenAddress: 127.0.0.1 } # FakePay
       - { containerPort: 30300, hostPort: 3000, listenAddress: 127.0.0.1 } # Grafana
       - { containerPort: 30090, hostPort: 9090, listenAddress: 127.0.0.1 } # Prometheus
@@ -43,6 +43,10 @@ nodes:
     # Pods with a volume select this node, so local-path volumes stay where their pod runs.
     labels:
       newstore/stateful: "true"
+    # Floci, which runs on this node: its Service has externalTrafficPolicy: Local, so the node that receives the
+    # Mac's packets must hold the pod, and Floci's policy sees the visitor's own address (ADR 0031).
+    extraPortMappings:
+      - { containerPort: 30566, hostPort: 4566, listenAddress: 127.0.0.1 } # Floci
     kubeadmConfigPatches:
       - |
         kind: JoinConfiguration

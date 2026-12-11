@@ -1,0 +1,117 @@
+{{- if .Values.floci.enabled }}
+{{- $floci := .Values.floci }}
+# Floci in stubs: the local S3 and the secret store. Its data is a volume, so the store keeps its secrets when the pod
+# is replaced. A lost store would make the next seed create new values: Postgres and Redis's Secret would take them,
+# and every running pod would keep the old ones until it restarted (ADR 0031).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: floci-data
+  namespace: stubs
+  labels: { app.kubernetes.io/name: floci, app.kubernetes.io/part-of: newstore }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $floci.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: floci
+  namespace: stubs
+  labels: { app.kubernetes.io/name: floci, app.kubernetes.io/part-of: newstore }
+spec:
+  replicas: 1
+  # One writer for one ReadWriteOnce volume: the old pod goes before the new one starts.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: floci }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: floci, app.kubernetes.io/part-of: newstore }
+    spec:
+      # A pod with a volume runs on the stateful worker (Contracts, "The cluster").
+      nodeSelector: { newstore/stateful: "true" }
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: floci
+          image: {{ include "platform.pin" (list $floci.image "floci.image") }}
+          # compose.yaml's settings: the store on the volume, S3's signature and policy checks on, no web console.
+          env:
+            - { name: FLOCI_STORAGE_MODE, value: persistent }
+            - { name: FLOCI_STORAGE_PERSISTENT_PATH, value: /app/data }
+            - { name: FLOCI_SERVICES_S3_ENFORCE_AUTH, value: "true" }
+            - { name: FLOCI_SERVICES_UI_ENABLED, value: "false" }
+          ports:
+            - { name: api, containerPort: 4566, protocol: TCP }
+          readinessProbe:
+            httpGet: { path: /_floci/health, port: api }
+            periodSeconds: 5
+          resources:
+            {{- toYaml $floci.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /app/data }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: floci-data }
+---
+# The Mac reaches Floci on 127.0.0.1:4566 through this node port (a presigned URL, the browser's video files).
+# Local: kube-proxy keeps the visitor's address and serves only from this node's own Floci pod. With Cluster it would
+# translate every visitor, a pod included, to a node's address, which the policy below cannot tell from the Mac
+# (measured, ADR 0031). So the Mac's 4566 maps to the stateful worker, where Floci runs (deploy/kind/cluster.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: floci
+  namespace: stubs
+  labels: { app.kubernetes.io/name: floci, app.kubernetes.io/part-of: newstore }
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector: { app.kubernetes.io/name: floci }
+  ports:
+    - { name: api, port: 4566, targetPort: api, nodePort: {{ $floci.nodePort }}, protocol: TCP }
+---
+# Who may open a connection to Floci: External Secrets' controller (it reads the store), the seed Job (it fills it),
+# Media's two workloads (S3), and a visitor of the node port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: floci
+  namespace: stubs
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: floci }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: 4566, protocol: TCP }
+      from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: external-secrets }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: external-secrets }
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: secret-seed }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: newstore }
+          podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [media, media-worker] }
+        # A node port's visitor: the Mac's 127.0.0.1:4566 reaches the node through Docker, and with
+        # externalTrafficPolicy: Local Floci sees it come from the kind network's gateway (measured, ADR 0031). A
+        # broader block would also admit a pod that goes through a node's address.
+        - ipBlock:
+            cidr: {{ required "floci.visitorCidr is empty: up.sh sets it to the kind network's gateway." $floci.visitorCidr }}
+{{- end }}

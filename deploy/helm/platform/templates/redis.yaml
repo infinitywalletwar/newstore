@@ -1,0 +1,96 @@
+{{- if .Values.redis.enabled }}
+# Redis's password, for Redis itself.
+{{ include "platform.externalSecret" (dict "root" . "name" "redis-auth" "namespace" "data"
+  "from" (list (dict "as" "password" "key" "newstore/redis" "property" "password"))
+  "data" (dict "password" "{{ .password }}")) }}
+---
+# The services' connection string (StackExchange.Redis's format), with the same password.
+{{ include "platform.externalSecret" (dict "root" . "name" "redis-connection" "namespace" "newstore"
+  "from" (list (dict "as" "password" "key" "newstore/redis" "property" "password"))
+  "data" (dict "connection-string" "redis.data:6379,password={{ .password }},abortConnect=false")) }}
+---
+# One Redis, no persistence: the gateway's sessions and the caches are lost on a restart, as in Compose, and users
+# sign in again.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: data
+  labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: newstore }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: redis }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: newstore }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The image's redis user; the restricted pod security level of data asks for a non-root user.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis
+          image: {{ include "platform.pin" (list .Values.redis.image "redis.image") }}
+          # Kubernetes expands $(REDIS_PASSWORD) from the env below; no snapshot and no append-only file.
+          args: [redis-server, --requirepass, $(REDIS_PASSWORD), --save, "", --appendonly, "no"]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-auth, key: password } }
+            # redis-cli reads its password from REDISCLI_AUTH, so the probe passes no password on a command line.
+            - name: REDISCLI_AUTH
+              valueFrom: { secretKeyRef: { name: redis-auth, key: password } }
+          ports:
+            - { name: redis, containerPort: 6379, protocol: TCP }
+          readinessProbe:
+            exec: { command: [redis-cli, ping] }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: redis }
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: data
+  labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: newstore }
+spec:
+  selector: { app.kubernetes.io/name: redis }
+  ports:
+    - { name: redis, port: 6379, targetPort: redis, protocol: TCP }
+---
+# Who may open a connection to Redis: newstore's pods with the client label.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+  namespace: data
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: redis }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: 6379, protocol: TCP }
+      from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: newstore }
+          podSelector:
+            matchLabels: { newstore/redis-client: "true" }
+{{- end }}
