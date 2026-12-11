@@ -14,6 +14,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The tests read client secrets from the file Keycloak imports, so the two cannot drift apart. -->
-    <Content Include="..\..\deploy\compose\keycloak\newstore-realm.json" Link="newstore-realm.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\deploy\helm\platform\files\newstore-realm.json" Link="newstore-realm.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

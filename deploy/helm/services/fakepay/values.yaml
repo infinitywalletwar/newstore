@@ -1,0 +1,30 @@
+# FakePay: what the service decides. A stand-in for a hosted payment page (ADR 0014), installed into stubs. The
+# environment's addresses come from deploy/helm/env/kind.yaml (.Values.env), the library chart newstore-service writes the
+# objects. Settings are compose.yaml's for fakepay, with the cluster's addresses.
+workloads:
+  fakepay:
+    component: api
+    image: fakepay
+    args: []
+    service: true
+    # A browser reaches it on localhost:8105: the pay page and the checkout address Payments hands out (Contracts, ports).
+    nodePort: 30105
+    # One copy: its payment sessions are in memory, so a second copy would not know the first's sessions.
+    replicas: 1
+    resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 96Mi } }
+    config:
+      FakePay__WebhookUrl: http://payments.newstore:8080/webhooks/fakepay
+      FakePay__PublicBaseUrl: "{{ .Values.env.fakepayPublicUrl }}"
+    secrets:
+      - { env: FakePay__ApiKey, secret: fakepay-keys, key: api-key }
+      - { env: FakePay__WebhookSecret, secret: fakepay-keys, key: webhook-secret }
+    clients: { postgres: false, kafka: false, redis: false }
+    # Payments calls it from newstore; a browser reaches it through the node port from an address we cannot name, so
+    # anyone may open 8080 (the workloads list documents the service caller; anyone makes the policy admit every sender).
+    callers: { workloads: ["newstore/payments"], envoy: false, k6: false, anyone: true }
+    autoscaling: { mode: none, min: 1, max: 1, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+# No database, so no migration.
+migration: { enabled: false }

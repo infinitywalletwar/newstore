@@ -19,17 +19,43 @@ yaml_to_json() {
     ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream($stdin.read).compact)'
 }
 
+# The namespace a service chart is installed into: its line in deploy/kind/services.txt, the file up.sh installs from, so
+# the checks render a chart where it runs (fakepay is the one outside newstore). A chart with no line fails: up.sh would
+# never install it.
+service_namespace() { # <chart dir>
+    local relative namespace
+    relative="deploy/helm/services/$(basename "$1")"
+    namespace="$(awk -v chart="$relative" '$1 !~ /^#/ && $3 == chart { print $2 }' "$kind_dir/services.txt")"
+    if [[ -z "$namespace" ]]; then
+        echo "$relative has no line in deploy/kind/services.txt, so up.sh would never install it" >&2
+        return 1
+    fi
+    echo "$namespace"
+}
+
 # Every install of a chart of ours, as up.sh makes it, one per line: <chart dir> <release> <namespace> <values file>.
 # A service chart gets the kind values (and a stand-in image tag, see render_ours); the platform chart one release per
 # profile.
 our_installs() {
-    local chart profile
+    local chart profile namespace
     for chart in "$helm_dir"/services/*/; do
         chart="${chart%/}"
-        echo "$chart $(basename "$chart") newstore $helm_dir/env/kind.yaml"
+        namespace="$(service_namespace "$chart")" || return 1
+        echo "$chart $(basename "$chart") $namespace $helm_dir/env/kind.yaml"
     done
     for profile in "$helm_dir"/platform/profiles/*.yaml; do
         echo "$helm_dir/platform platform-$(basename "$profile" .yaml) default $profile"
+    done
+}
+
+# The parts of the platform chart that have an assertion file (tests/platform-<part>.assert.jq), one per line. A profile
+# turns a part on only later, so checks that read rendered objects render these parts too: <part> is "--set <part>.enabled=true".
+platform_parts() {
+    local file name
+    for file in "$tests_dir"/platform-*.assert.jq; do
+        [[ -e "$file" ]] || continue
+        name="$(basename "$file" .assert.jq)"
+        echo "${name#platform-}"
     done
 }
 
@@ -40,8 +66,14 @@ template_ours() {
     local chart="$1" release="$2" namespace="$3" values="$4"
     shift 4
     helm dependency update --skip-refresh "$chart" > /dev/null
+    # The platform chart names no image: up.sh passes each from versions.env, and so do these checks (the options a
+    # caller gives come last and win).
+    local images=()
+    if [[ "$chart" == "$helm_dir/platform" ]]; then
+        images=(--set-string "keycloak.image=$KEYCLOAK_IMAGE")
+    fi
     helm template "$release" "$chart" --namespace "$namespace" --kube-version "$kube_version" -f "$values" \
-        --set image.tag=check "$@"
+        --set image.tag=check "${images[@]+"${images[@]}"}" "$@"
 }
 
 # The same as JSON, with each object's namespace filled in where the template leaves it to the release.

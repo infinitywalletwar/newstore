@@ -1,0 +1,2 @@
+# Each line: the helm options that must make the platform chart refuse, " # ", and the sentence the refusal must contain.
+--set keycloak.enabled=true --set-string keycloak.image= # keycloak.image is empty: up.sh sets it from KEYCLOAK_IMAGE

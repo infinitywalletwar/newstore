@@ -66,8 +66,15 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
       KC_HEALTH_ENABLED: "true"
+      # The realm file is shared with the cluster, so each client's secret is a placeholder Keycloak fills from its
+      # environment at import (https://www.keycloak.org/server/importExport, "Using environment variables in the realm
+      # configuration files"). Locally each secret is its client id (AGENTS.md).
+      GATEWAY_CLIENT_SECRET: gateway
+      ORDERS_CLIENT_SECRET: orders
+      INVENTORY_CLIENT_SECRET: inventory
+      MEDIA_CLIENT_SECRET: media
     volumes:
-      - ./deploy/compose/keycloak:/opt/keycloak/data/import:ro
+      - ./deploy/helm/platform/files/newstore-realm.json:/opt/keycloak/data/import/newstore-realm.json:ro
     ports: ["127.0.0.1:8180:8080"]
     healthcheck:
       # The image has no curl, so the check speaks HTTP to the management port through bash.
