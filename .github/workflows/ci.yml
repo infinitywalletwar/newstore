@@ -428,9 +428,6 @@ jobs:
         # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
         # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
         run: tests/smoke/routing.sh https://localhost:8443 ca.crt
-      - name: The seed left the sample video and its files
-        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
-        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The worker's image has FFmpeg
         # The seed's encode ran with it; here the running worker answers, as a pod with a read-only root filesystem.
         run: kubectl -n newstore exec deploy/media-worker -- ffmpeg -version | head -n 1
@@ -447,6 +444,11 @@ jobs:
         run: |
           deploy/kind/check-stop.sh newstore delivery-courier
           deploy/kind/check-stop.sh newstore media-worker
+      - name: The seed left the sample video and its files
+        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka, so this stays red
+        # until that chart is merged. It is last so the steps above it still run.
+        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
+        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: Show the cluster
         if: failure()
         run: |
