@@ -442,8 +442,11 @@ jobs:
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
         # replacement ready. A takeover in the middle of work is proved by Delivery.Tests and Media.Tests.
         run: |
-          deploy/kind/check-stop.sh newstore delivery-courier
-          deploy/kind/check-stop.sh newstore media-worker
+          # Both run, so one report shows both times.
+          failed=0
+          deploy/kind/check-stop.sh newstore delivery-courier || failed=1
+          deploy/kind/check-stop.sh newstore media-worker || failed=1
+          exit "$failed"
       - name: The seed left the sample video and its files
         # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka, so this stays red
         # until that chart is merged. It is last so the steps above it still run.
