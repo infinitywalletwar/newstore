@@ -2,3 +2,5 @@
 # up.sh's step services installs them; a task that adds a service adds its line here.
 catalog newstore deploy/helm/services/catalog
 fakepay stubs deploy/helm/services/fakepay
+web newstore deploy/helm/services/web
+gateway newstore deploy/helm/services/gateway

@@ -1,5 +1,7 @@
-# The release platform (up.sh, step platform): the secret store and the data layer.
+# The release platform (up.sh, step platform): the secret store, the data layer, Keycloak and the Gateway.
 secretStore: { enabled: true }
 postgres: { enabled: true }
 kafka: { enabled: true }
 redis: { enabled: true }
+keycloak: { enabled: true }
+gateway: { enabled: true }

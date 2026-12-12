@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Checks every pin in versions.env before anything is built on it: each image has linux/arm64 (the Mac) and linux/amd64
 # (CI), and each chart exists at its version. Then it renders each add-on at its pin with its values file and checks
-# every image the chart names the same way, operators' images included. Fails with the name of every pin that does not.
+# every image the chart names the same way, operators' images included. Then the images ours are built from: every FROM
+# of each Dockerfile that Compose builds for the cluster (the profile kind). Fails with the name of every pin that does
+# not. An image may be a Docker Hub short name (nginx:1.31.0-alpine) or a digest only (busybox@sha256:...).
 #
-# Usage: deploy/kind/check-images.sh   (needs Docker with buildx, Helm and jq; reads registries, changes nothing)
+# Usage: deploy/kind/check-images.sh [Dockerfile …]   (needs Docker with buildx and Compose, Helm and jq; reads
+#        registries, changes nothing). A Dockerfile given as an argument is checked too: the planted one proves the check
+#        sees short names and digests, so this must fail and name both of its images:
+#          deploy/kind/check-images.sh deploy/kind/check-images.planted.Dockerfile
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -51,13 +56,45 @@ while read -r release namespace var; do
         failures+=("$release: helm template failed at ${!var}")
         continue
     fi
+    # The pattern, plus each image: field whatever its form: a short name or a digest has no domain for the pattern.
+    images="$( { grep -oE "$image_pattern" <<<"$rendered" || true
+        sed -nE 's/^[[:space:]-]*image:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\1/p' <<<"$rendered"; } | sort -u)"
     while read -r image; do
-        check_image "$release" "$image"
-    done < <(grep -oE "$image_pattern" <<<"$rendered" | sort -u)
+        [ -n "$image" ] && check_image "$release" "$image"
+    done <<<"$images"
 done < <(addons)
+
+# The images a Dockerfile's FROM lines name, leaving out a stage of the same file (FROM build). A FROM with a variable
+# cannot be checked without building, so it fails instead of being skipped.
+base_images() { # <Dockerfile>
+    awk '
+        toupper($1) == "FROM" {
+            i = 2
+            while ($i ~ /^--/) i++
+            image = $i
+            if (!(tolower(image) in stages)) print image
+            if (toupper($(i + 1)) == "AS") stages[tolower($(i + 2))] = 1
+        }' "$1"
+}
+
+# One line per image: <image> <the first Dockerfile that names it>, so an image several services share is checked once.
+dockerfiles="$(docker compose -f "$repo_root/compose.yaml" --profile kind config --format json \
+    | jq -r '[.services[] | select(.build) | "\(.build.context)/\(.build.dockerfile // "Dockerfile")"] | unique[]')"
+while read -r image dockerfile; do
+    if [[ "$image" == *'$'* ]]; then
+        failures+=("$dockerfile: FROM $image names a variable; pin the image itself")
+    else
+        check_image "$dockerfile" "$image"
+    fi
+done < <(
+    printf '%s\n' "$dockerfiles" "$@" | while read -r dockerfile; do
+        [ -n "$dockerfile" ] || continue
+        base_images "$dockerfile" | sed "s|\$| ${dockerfile#"$repo_root"/}|"
+    done | sort -u -k1,1
+)
 
 if [ "${#failures[@]}" -gt 0 ]; then
     printf 'FAIL %s\n' "${failures[@]}" >&2
     exit 1
 fi
-echo "every pin exists, and all $checked images, the add-ons' own included, have linux/arm64 and linux/amd64"
+echo "every pin exists, and all $checked images, the add-ons' own and our images' bases included, have linux/arm64 and linux/amd64"

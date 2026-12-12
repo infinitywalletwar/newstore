@@ -61,12 +61,14 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and (not $w.service) (or $w.routes $w.nodePort) }}
 {{- fail (printf "workloads.%s has service: false, so it can have neither routes nor a nodePort: both need its Service." $name) }}
 {{- end }}
-{{- if $w.routes }}
-{{- fail (printf "workloads.%s.routes: the library has no HTTPRoute template yet; add one to newstore-service first." $name) }}
+{{- range $index, $route := $w.routes }}
+{{- if or (not $route.name) (not $route.paths) }}
+{{- fail (printf "workloads.%s.routes[%d] needs a name and at least one path: { name: <HTTPRoute>, paths: [/prefix] }." $name $index) }}
+{{- end }}
 {{- end }}
 {{- $callers := $w.callers | default dict }}
-{{- if or $callers.envoy $callers.k6 }}
-{{- fail (printf "workloads.%s.callers: envoy and k6 need their pods' labels in the library's network policy first." $name) }}
+{{- if and $w.routes (not $callers.envoy) }}
+{{- fail (printf "workloads.%s has routes but callers.envoy is false: the network policy would refuse the Envoy proxies the routes send to." $name) }}
 {{- end }}
 {{- end }}
 {{- with .Values.migration }}

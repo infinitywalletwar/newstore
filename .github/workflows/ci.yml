@@ -298,6 +298,72 @@ jobs:
           trap 'kill "$forward"' EXIT
           for _ in $(seq 30); do curl -s -o /dev/null http://localhost:8101/health/live && break; sleep 1; done
           curl -fsS 'http://localhost:8101/videos?q=sourdough' | jq -e '.total == 1'
+      - name: The Gateway serves the front door
+        # Envoy Gateway ends TLS with cert-manager's certificate, which curl trusts through the CA newstore-ca (ADR 0032).
+        # The same front-door.sh as compose-smoke: /healthz and the app from web, X-Trace-Id, and the 413 problem.
+        run: |
+          kubectl -n edge wait --for=condition=Programmed gateway/newstore --timeout=180s
+          kubectl get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
+          tests/smoke/front-door.sh https://localhost:8443 ca.crt
+          curl -fsS --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough' | jq -e '.total == 1'
+      - name: With no gateway pod, Envoy answers its own 503 problem
+        # Envoy's local reply, rewritten by the route's responseOverride: the unavailable problem, Retry-After and the
+        # three security headers. It has no X-Trace-Id (ADR 0032). Then both pods come back, and the next request works.
+        run: |
+          # Whatever fails below, the gateway comes back, so the later steps and "Show the cluster" see it running.
+          trap 'kubectl -n newstore scale deploy/gateway --replicas=2' EXIT
+          kubectl -n newstore scale deploy/gateway --replicas=0
+          start=$SECONDS
+          for _ in $(seq 60); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert ca.crt https://localhost:8443/api/videos)" = 503 ] && break
+            sleep 0.5
+          done
+          echo "the first 503 came $((SECONDS - start)) s after the scale-down (the pods serve through their 5 s preStop)"
+          curl -s -D headers.txt -o body.json --cacert ca.crt https://localhost:8443/api/videos
+          cat headers.txt body.json
+          tr -d '\r' < headers.txt > headers.lf
+          grep -q '^HTTP/2 503' headers.lf
+          grep -qi '^content-type: application/problem+json$' headers.lf
+          grep -qi '^retry-after: 5$' headers.lf
+          grep -qi '^x-content-type-options: nosniff$' headers.lf
+          grep -qi '^x-frame-options: DENY$' headers.lf
+          grep -qi '^referrer-policy: strict-origin-when-cross-origin$' headers.lf
+          jq -e '.type == "urn:newstore:problem:unavailable"' body.json
+          kubectl -n newstore scale deploy/gateway --replicas=2
+          trap - EXIT
+          kubectl -n newstore rollout status deploy/gateway --timeout=180s
+          curl -fsS --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough' | jq -e '.total == 1'
+      - name: Nobody but the Gateway's proxies reaches the gateway
+        # Review Focus 1. The gateway believes X-Forwarded-For from the whole pod network, so only its NetworkPolicy keeps
+        # another pod from choosing the address the rate limiter counts. A throwaway pod in newstore opens gateway:8080
+        # with no labels, with Catalog's name, and with every label of the proxy pods: the policy's namespace selector
+        # refuses that one too. A refused connection is dropped, so each of three tries times out after 5 s.
+        run: |
+          . deploy/kind/versions.env
+          probe() { # <pod name> <labels as JSON>: prints CONNECTED or REFUSED
+            kubectl -n newstore delete pod "$1" --ignore-not-found --wait=true > /dev/null
+            kubectl apply -f - > /dev/null <<EOF
+          { "apiVersion": "v1", "kind": "Pod", "metadata": { "name": "$1", "namespace": "newstore", "labels": $2 },
+            "spec": { "restartPolicy": "Never", "automountServiceAccountToken": false,
+              "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "seccompProfile": { "type": "RuntimeDefault" } },
+              "containers": [ { "name": "main", "image": "$BUSYBOX_IMAGE",
+                "command": ["sh", "-c", "for try in 1 2 3; do nc -w 5 gateway 8080 < /dev/null && { echo CONNECTED; exit 0; }; done; echo REFUSED"],
+                "resources": { "requests": { "cpu": "50m", "memory": "16Mi" }, "limits": { "memory": "32Mi" } },
+                "securityContext": { "allowPrivilegeEscalation": false, "capabilities": { "drop": ["ALL"] } } } ] } }
+          EOF
+            kubectl -n newstore wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$1" --timeout=120s > /dev/null
+            kubectl -n newstore logs "$1"
+            kubectl -n newstore delete pod "$1" --wait=false > /dev/null
+          }
+          for case in 'check-fence-plain {}' \
+            'check-fence-catalog {"app.kubernetes.io/name":"catalog"}' \
+            'check-fence-envoy {"app.kubernetes.io/name":"envoy","app.kubernetes.io/component":"proxy","gateway.envoyproxy.io/owning-gateway-name":"newstore","gateway.envoyproxy.io/owning-gateway-namespace":"edge"}'; do
+            read -r name labels <<< "$case"
+            answer="$(probe "$name" "$labels")"
+            echo "$name $labels: $answer"
+            [ "$answer" = REFUSED ]
+          done
+          curl -fsS --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough' | jq -e '.total == 1'
       - name: Keycloak is ready and issues a service token
         # In production mode (ADR 0033). The port-forward is on 18180: 8180 is the Gateway's listener, which docker publishes
         # on the runner. The secret is the one Orders reads, so the realm's import and the service's setting are one value.
@@ -368,3 +434,6 @@ jobs:
           kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true
           kubectl -n stubs logs deploy/fakepay --tail=40 || true
+          kubectl get gateway,httproute -A
+          kubectl -n edge get gateway newstore -o jsonpath='{.status.conditions}'; echo
+          kubectl -n envoy-gateway-system logs -l app.kubernetes.io/component=proxy -c envoy --tail=20 || true

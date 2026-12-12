@@ -1,0 +1,9 @@
+apiVersion: v2
+name: web
+description: The app's files, served by Nginx behind the Gateway. Everything but its values comes from newstore-service.
+type: application
+version: 0.1.0
+dependencies:
+  - name: newstore-service
+    version: 0.1.0
+    repository: file://../../newstore-service

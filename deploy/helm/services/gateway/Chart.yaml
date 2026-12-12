@@ -1,0 +1,9 @@
+apiVersion: v2
+name: gateway
+description: The YARP BFF behind the Gateway, its routes and its limits at the edge. The objects but edge.yaml come from newstore-service.
+type: application
+version: 0.1.0
+dependencies:
+  - name: newstore-service
+    version: 0.1.0
+    repository: file://../../newstore-service

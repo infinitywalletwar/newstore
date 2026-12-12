@@ -1,0 +1,5 @@
+# Wrong values the library must refuse (check-charts.sh): helm template options, " # ", and the sentence it must print.
+# --set on a list item replaces the whole item, so routes[0].name=web leaves a route without paths, and the reverse.
+--set workloads.web.callers.envoy=false # workloads.web has routes but callers.envoy is false: the network policy would refuse the Envoy proxies the routes send to.
+--set workloads.web.routes[0].name=web # workloads.web.routes[0] needs a name and at least one path: { name: <HTTPRoute>, paths: [/prefix] }.
+--set workloads.web.routes[0].paths[0]=/ # workloads.web.routes[0] needs a name and at least one path: { name: <HTTPRoute>, paths: [/prefix] }.
