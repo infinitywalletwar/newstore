@@ -1,0 +1,64 @@
+# Chart opentelemetry-collector at OTEL_COLLECTOR_CHART_VERSION again, release collector-agent in observability: one
+# pod per node, the control plane node included, that reads the log files of the pods that do not speak OTLP
+# (operators, Postgres, Kafka, Envoy, Keycloak, the stores) and sends them to the collector, which decides where logs
+# go (ADR 0003). The image tag is OTEL_COLLECTOR_IMAGE_TAG (deploy/kind/lib.sh, addon_pins).
+mode: daemonset
+# The chart names a DaemonSet and its ConfigMap <fullname>-agent, so these are collector-agent. Its ServiceAccount
+# would be <fullname>, the collector's own, so it gets its own name. The release label stays collector-agent, which
+# Kafka's listener does not admit.
+fullnameOverride: collector
+serviceAccount:
+  name: collector-agent
+image:
+  repository: otel/opentelemetry-collector-contrib
+
+# The Phase 5 memory budget: 48 / 96 MiB on each of the three nodes.
+resources:
+  requests: { cpu: 20m, memory: 48Mi }
+  limits: { memory: 96Mi }
+
+# The control plane node's taint keeps our services off it; the agent tolerates it, so the API server's, etcd's and
+# CoreDNS's logs are read too.
+tolerations:
+  - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
+
+# The chart's logsCollection preset mounts the node's /var/log/pods read-only and adds the file_log receiver (one
+# container parser for the runtime's log format) to the logs pipeline. The files belong to root, so the agent runs
+# as root; the namespace observability enforces the privileged level for this hostPath (platform values.yaml).
+presets:
+  logsCollection:
+    enabled: true
+securityContext:
+  runAsUser: 0
+  runAsGroup: 0
+
+# It receives nothing, so it opens no port.
+ports:
+  otlp: { enabled: false }
+  otlp-http: { enabled: false }
+  jaeger-compact: { enabled: false }
+  jaeger-thrift: { enabled: false }
+  jaeger-grpc: { enabled: false }
+  zipkin: { enabled: false }
+
+alternateConfig:
+  extensions:
+    health_check:
+      endpoint: ${env:MY_POD_IP}:13133
+  receivers:
+    # The preset writes the rest of this receiver (include, the parser, start_at); a value here replaces the preset's.
+    # Left out: newstore's pods, whose services already send their logs over OTLP (ADR 0003), and the agent's own
+    # files. The path is /var/log/pods/<namespace>_<pod>_<uid>/<container>/<n>.log.
+    file_log:
+      exclude:
+        - /var/log/pods/newstore_*/*/*.log
+        - /var/log/pods/observability_collector-agent-*/*/*.log
+  processors:
+    memory_limiter: { check_interval: 1s, limit_mib: 72, spike_limit_mib: 18 }   # 75 % and 19 % of the 96 MiB limit
+    batch: {}
+  exporters:
+    otlp_grpc/collector: { endpoint: "collector:4317", tls: { insecure: true } }
+  service:
+    extensions: [health_check]
+    pipelines:
+      logs: { receivers: [], processors: [memory_limiter, batch], exporters: [otlp_grpc/collector] }

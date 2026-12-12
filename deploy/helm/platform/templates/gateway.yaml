@@ -95,7 +95,8 @@ spec:
           sinks:
             - type: File
               file: { path: /dev/stdout }
-    # Every request starts a trace, named front-door in telemetry on both stacks.
+    # Every request starts a trace, named front-door in telemetry on both stacks. Envoy Gateway accepts the Gateway
+    # only while this backend has a ready endpoint, the collector of up.sh's step observability (ADR 0032).
     tracing:
       samplingRate: 100
       provider:
@@ -207,35 +208,4 @@ spec:
         - { name: X-Frame-Options, value: DENY }
         - { name: Referrer-Policy, value: strict-origin-when-cross-origin }
         - { name: X-Trace-Id, value: "%TRACE_ID%" }
-{{- if .Values.gateway.collectorStandIn }}
----
-# Until Task 7 installs the collector. Envoy Gateway refuses the Gateway while the EnvoyProxy's tracing backend is
-# missing ("service observability/collector not found") or has no ready endpoint ("no ready endpoints for the related
-# Service observability/collector"), both measured, and without tracing %TRACE_ID% is empty. So a Service without a
-# selector, and one ready endpoint at 192.0.2.1, an address reserved for documentation (RFC 5737) that nothing
-# answers: Envoy starts every trace and returns its id, and its spans go nowhere. So does every service's telemetry,
-# which is sent to the same name (env.otlpEndpoint). Task 7 turns this off.
-apiVersion: v1
-kind: Service
-metadata:
-  name: collector
-  namespace: observability
-spec:
-  ports:
-    - { name: otlp-grpc, port: 4317, protocol: TCP }
----
-apiVersion: discovery.k8s.io/v1
-kind: EndpointSlice
-metadata:
-  name: collector-stand-in
-  namespace: observability
-  labels:
-    kubernetes.io/service-name: collector
-addressType: IPv4
-ports:
-  - { name: otlp-grpc, port: 4317, protocol: TCP }
-endpoints:
-  - addresses: [192.0.2.1]
-    conditions: { ready: true }
-{{- end }}
 {{- end }}

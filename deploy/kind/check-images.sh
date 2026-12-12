@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks every pin in versions.env before anything is built on it: each image has linux/arm64 (the Mac) and linux/amd64
-# (CI), and each chart exists at its version. Then it renders each add-on at its pin with its values file and checks
-# every image the chart names the same way, operators' images included. Then the images ours are built from: every FROM
+# (CI), and each chart exists at its version. Then it renders each add-on at its pin with its values file and its image
+# tags (lib.sh, addon_pins) and checks every image the chart names the same way, operators' images included. Then the images ours are built from: every FROM
 # of each Dockerfile that Compose builds for the cluster (the profile kind). Fails with the name of every pin that does
 # not. An image may be a Docker Hub short name (nginx:1.31.0-alpine) or a digest only (busybox@sha256:...).
 #

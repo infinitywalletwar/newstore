@@ -32,3 +32,13 @@
 
 # Every pod
 all(.[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet") | .spec.template.spec.containers[]; .resources.requests.memory != null and .resources.limits.memory != null) # every container names its memory request and limit
+
+# The collector (a Deployment) and its agents (a DaemonSet)
+[.[] | select(.kind == "Deployment" and .metadata.name == "collector") | .spec.template.metadata.labels["app.kubernetes.io/instance"]] == ["collector"] # the collector's release is collector, the label Kafka's listener admits
+[.[] | select(.kind == "Service" and .metadata.name == "collector") | .spec.ports[] | select(.port == 4317) | .appProtocol] == ["grpc"] # collector.observability:4317, where every service and Envoy send OTLP, is the collector
+(.[] | select(.kind == "ConfigMap" and .metadata.name == "collector") | .parsed.relay.service.pipelines) == $compose_collector.service.pipelines # the collector's pipelines are Compose's (deploy/compose/otel-collector/config.yaml)
+(.[] | select(.kind == "ConfigMap" and .metadata.name == "collector") | .parsed.relay.receivers.kafka_metrics.brokers) == ["kafka-kafka-bootstrap.data:9092"] # the collector reads consumer lag from the cluster's Kafka
+[.[] | select(.kind == "Deployment" and .metadata.name == "collector") | .spec.template.spec.containers[0] | (.image | endswith(":" + $collector_tag)) and .resources.requests.memory == "128Mi" and .resources.limits.memory == "256Mi"] == [true] # the collector runs OTEL_COLLECTOR_IMAGE_TAG and asks 128 / 256 MiB
+[.[] | select(.kind == "DaemonSet" and .metadata.name == "collector-agent") | .spec.template.spec.containers[0] | (.image | endswith(":" + $collector_tag)) and .resources.requests.memory == "48Mi" and .resources.limits.memory == "96Mi"] == [true] # each agent runs OTEL_COLLECTOR_IMAGE_TAG and asks 48 / 96 MiB
+[.[] | select(.kind == "DaemonSet" and .metadata.name == "collector-agent") | .spec.template.spec.tolerations[]? | select(.key == "node-role.kubernetes.io/control-plane" and .effect == "NoSchedule")] | length == 1 # an agent runs on the control plane node too
+(.[] | select(.kind == "ConfigMap" and .metadata.name == "collector-agent") | .parsed.relay) | (.receivers.file_log.include == ["/var/log/pods/*/*/*.log"]) and (.receivers.file_log.exclude | index("/var/log/pods/newstore_*/*/*.log") != null) and .service.pipelines == {logs: {receivers: ["file_log"], processors: ["memory_limiter", "batch"], exporters: ["otlp_grpc/collector"]}} and .exporters["otlp_grpc/collector"].endpoint == "collector:4317" # the agents read every pod's log file but newstore's and send them to the collector

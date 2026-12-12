@@ -798,7 +798,7 @@ Branch `phase-5/telemetry`. Owns the Mac's cluster in wave C. Read: topic 08 (tr
 
 Write the three values files and the assertions (each pod's requests and limits, no Alertmanager, the three data source ids). `up.sh --from observability`. Expected: `curl -s http://localhost:3000/api/health` has `"database":"ok"`; `curl -s http://localhost:3000/api/datasources/uid/<id>/health` says `OK` for the three ids; `curl -s http://localhost:9090/-/ready` answers 200. Commit: `feat(kind): Prometheus, Loki, Tempo and Grafana in the cluster`.
 
-- [ ] **Step 2: The two collectors**
+- [x] **Step 2: The two collectors**
 
 Expected within 90 s of `curl --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough'`: Tempo has a trace of `gateway` and Loki a line with `{service_name="catalog"}` (both through Grafana's proxy, as `telemetry.sh` asks); Prometheus has `http_server_request_duration_seconds_count{job="catalog"}` and `kube_pod_container_status_restarts_total`; Loki has a line from the Postgres pod, which the agent read. Commit: `feat(kind): a collector for OTLP and an agent for pod logs`.
 

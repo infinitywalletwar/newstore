@@ -50,12 +50,15 @@ EOF
 
 # The telemetry add-ons (up.sh, step observability), in install order, in the same form as addons(). Each has its
 # values file, deploy/helm/addons/<release>.yaml. The stores and Grafana come first, so the collector's exporters have
-# somewhere to send.
+# somewhere to send, and the collector before its agents, which send to it. The collector and its agents are two
+# releases of one chart.
 observability_addons() {
     cat <<'EOF'
 kube-prometheus-stack  observability  KUBE_PROMETHEUS_STACK_VERSION
 loki                   observability  LOKI_CHART_VERSION
 tempo                  observability  TEMPO_CHART_VERSION
+collector              observability  OTEL_COLLECTOR_CHART_VERSION
+collector-agent        observability  OTEL_COLLECTOR_CHART_VERSION
 EOF
 }
 
@@ -66,6 +69,7 @@ addon_pins() { # <release>
     case "$1" in
         kube-prometheus-stack) echo "--set grafana.image.tag=$GRAFANA_IMAGE_TAG" ;;
         loki) echo "--set loki.image.tag=$LOKI_IMAGE_TAG" ;;
+        collector | collector-agent) echo "--set image.tag=$OTEL_COLLECTOR_IMAGE_TAG" ;;
     esac
 }
 

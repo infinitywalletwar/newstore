@@ -99,6 +99,8 @@ grafana:
   resources:
     requests: { cpu: 50m, memory: 256Mi }
     limits: { memory: 384Mi }
+  # Replaced, not rolled: a second Grafana during a rollout does not fit the observability quota (check-budget.sh).
+  deploymentStrategy: { type: Recreate }
   # The Mac's 3000 (deploy/kind/cluster.yaml).
   service:
     type: NodePort

@@ -1,0 +1,70 @@
+# Chart opentelemetry-collector from https://open-telemetry.github.io/opentelemetry-helm-charts at
+# OTEL_COLLECTOR_CHART_VERSION, release collector in observability: the one address every service and Envoy send
+# OTLP to, collector.observability:4317 (ADR 0003). The image tag is OTEL_COLLECTOR_IMAGE_TAG (deploy/kind/lib.sh,
+# addon_pins), the Compose version; the chart's own default is older.
+mode: deployment
+# The Service and the pods are named collector, and the pods carry app.kubernetes.io/instance=collector, the label
+# Kafka's listener admits (deploy/helm/platform/templates/kafka.yaml).
+fullnameOverride: collector
+image:
+  # The contrib distribution, as Compose: it has the kafka_metrics receiver and the transform processor.
+  repository: otel/opentelemetry-collector-contrib
+
+# The Phase 5 memory budget: 128 / 256 MiB, Compose's 256m limit. The chart sets GOMEMLIMIT from the limit.
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 256Mi }
+
+# Replaced, not rolled: a second pod during a rollout does not fit the observability quota (check-budget.sh). Until
+# the new pod is ready the Service has no ready endpoint, so Envoy Gateway sets the Gateway's Accepted to False and
+# the front door answers without X-Trace-Id (measured, ADR 0027).
+rollout:
+  strategy: Recreate
+
+# OTLP over gRPC and HTTP, as Compose; none of the chart's Jaeger or Zipkin ports.
+ports:
+  jaeger-compact: { enabled: false }
+  jaeger-thrift: { enabled: false }
+  jaeger-grpc: { enabled: false }
+  zipkin: { enabled: false }
+
+# deploy/compose/otel-collector/config.yaml with the cluster's addresses. alternateConfig replaces the chart's
+# default configuration instead of merging into it, so nothing of the default (its debug exporter, Jaeger, Zipkin,
+# a scrape of itself) is left over. deploy/helm/tests/observability.assert.jq fails when service.pipelines differs
+# from Compose's.
+alternateConfig:
+  extensions:
+    # The chart's probes ask this extension on 13133.
+    health_check:
+      endpoint: ${env:MY_POD_IP}:13133
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: ${env:MY_POD_IP}:4317
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+    # Consumer lag, read from the broker every 15 s (ADR 0027).
+    kafka_metrics:
+      brokers: ["kafka-kafka-bootstrap.data:9092"]
+      scrapers: [consumers, topics]
+      collection_interval: 15s
+  processors:
+    memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }   # as Compose, for the same 256 MiB limit
+    batch: {}
+    # As Compose: lag and offsets count messages, so the name stays kafka_consumer_group_lag in Prometheus.
+    transform/kafka_units:
+      metric_statements:
+        - context: metric
+          statements:
+            - set(metric.unit, "{message}") where IsMatch(metric.name, "^kafka\\.(consumer_group|partition)\\..*(lag|offset)")
+  exporters:
+    otlp_grpc/tempo: { endpoint: "tempo:4317", tls: { insecure: true } }
+    otlp_http/loki: { endpoint: "http://loki:3100/otlp" }
+    otlp_http/prometheus: { endpoint: "http://kube-prometheus-stack-prometheus:9090/api/v1/otlp" }
+  service:
+    extensions: [health_check]
+    pipelines:
+      traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
+      metrics: { receivers: [otlp, kafka_metrics], processors: [memory_limiter, transform/kafka_units, batch], exporters: [otlp_http/prometheus] }
+      logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/loki] }

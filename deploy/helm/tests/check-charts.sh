@@ -203,7 +203,7 @@ if [[ -f "$here/observability.assert.jq" ]]; then
   check_lines observability "$here/observability.assert.jq" "$work/observability.json" \
     --argjson compose_collector "$compose_collector" --argjson compose_datasources "$compose_datasources" \
     --argjson compose_prometheus "$compose_prometheus" \
-    --arg grafana_tag "$GRAFANA_IMAGE_TAG" --arg loki_tag "$LOKI_IMAGE_TAG"
+    --arg grafana_tag "$GRAFANA_IMAGE_TAG" --arg loki_tag "$LOKI_IMAGE_TAG" --arg collector_tag "$OTEL_COLLECTOR_IMAGE_TAG"
 fi
 
 while IFS= read -r chart_file; do
