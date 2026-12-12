@@ -171,7 +171,7 @@ step_platform() {
 }
 
 # newstore's own services, one release each in the order of services.txt (ADR 0029). The images are built and pushed
-# first; their tag is images.sh's last line. A release's migration hook runs before its pods are replaced, and
+# first; their tag (set with --set-string: a short SHA of digits only, such as 5313632, is a number to --set and an invalid image name) is images.sh's last line. A release's migration hook runs before its pods are replaced, and
 # --rollback-on-failure puts the last good revision back if the hook or the rollout fails.
 step_services() {
     local tag release namespace chart extra
@@ -185,7 +185,7 @@ step_services() {
         helm dependency update --skip-refresh "$repo_root/$chart" > /dev/null
         # --timeout covers the migration Job, whose own deadline (300 s) comes first.
         h upgrade --install "$release" "$repo_root/$chart" --namespace "$namespace" \
-            -f "$repo_root/deploy/helm/env/kind.yaml" --set image.tag="$tag" ${extra[@]+"${extra[@]}"} \
+            -f "$repo_root/deploy/helm/env/kind.yaml" --set-string image.tag="$tag" ${extra[@]+"${extra[@]}"} \
             --rollback-on-failure --wait --timeout 6m > /dev/null
         echo "$release: $tag"
     done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$kind_dir/services.txt")
