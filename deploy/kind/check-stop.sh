@@ -14,8 +14,10 @@ deployment="${2:?usage: check-stop.sh <namespace> <deployment>}"
 
 work="$(mktemp -d)"
 follower=""
+poller=""
 cleanup() {
     [[ -n "$follower" ]] && kill "$follower" 2> /dev/null || true
+    [[ -n "$poller" ]] && kill "$poller" 2> /dev/null || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -29,12 +31,25 @@ k -n "$namespace" logs -f --timestamps "$pod" > "$work/log.txt" 2>&1 &
 follower=$!
 sleep 1
 
+# What the pod's container is doing, once a second, so a slow stop shows where the time went.
+{
+    while true; do
+        state="$(k -n "$namespace" get pod "$pod" -o json 2> /dev/null | jq -c '[.metadata.deletionTimestamp, (.status.containerStatuses[0].state | keys[0]), (.status.containerStatuses[0].state.terminated | .exitCode?)]' 2> /dev/null || echo gone)"
+        echo "$(date -u +%T) $state" >> "$work/states.txt"
+        sleep 1
+    done
+} &
+poller=$!
+
 start=$SECONDS
 k -n "$namespace" delete pod "$pod" --wait=true > /dev/null
 seconds=$((SECONDS - start))
 echo "$deployment: $pod was gone after $seconds s"
 wait "$follower" 2> /dev/null || true
 follower=""
+kill "$poller" 2> /dev/null || true
+echo "--- the pod's state each second: [deletionTimestamp, container state, exit code]"
+cat "$work/states.txt"
 echo "--- the last lines of $pod's log, with the time of each:"
 tail -n 12 "$work/log.txt"
 echo "---"
