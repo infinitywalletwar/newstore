@@ -1,0 +1,9 @@
+apiVersion: v2
+name: delivery
+description: Delivery, newstore's shipments and live tracking, as the API with its hub and the courier. Everything but its values comes from newstore-service.
+type: application
+version: 0.1.0
+dependencies:
+  - name: newstore-service
+    version: 0.1.0
+    repository: file://../../newstore-service

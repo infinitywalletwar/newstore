@@ -7,6 +7,9 @@ too, with a lower weight: Helm creates a phase's hooks in ascending weight. Thei
 (<workload>-migrate, <workload>-migrate-config), so they never collide with the objects the release keeps.
 before-hook-creation deletes the previous hook only when the next one is made, so the last Job and its log stay
 readable.
+
+The Job runs the workload's image and resources unless migration.image or migration.resources says otherwise: Media's
+seed encodes a video with FFmpeg, so its Job runs the worker's image with a limit above what a pod needs at rest.
 */}}
 {{- define "newstore-service.migration" -}}
 {{- $m := .Values.migration -}}
@@ -53,7 +56,7 @@ spec:
         newstore/postgres-client: "true"
         {{- end }}
     spec:
-      {{- include "newstore-service.podSpec" (merge (dict "serviceAccount" (printf "%s-migrate" $m.workload) "configMap" (printf "%s-migrate-config" $m.workload) "containerName" "migrate" "args" $m.args "serving" false) $ctx) | nindent 6 }}
+      {{- include "newstore-service.podSpec" (merge (dict "serviceAccount" (printf "%s-migrate" $m.workload) "configMap" (printf "%s-migrate-config" $m.workload) "containerName" "migrate" "args" $m.args "serving" false "image" $m.image "resources" $m.resources) $ctx) | nindent 6 }}
 {{- end }}
 
 {{- define "newstore-service.hook" -}}

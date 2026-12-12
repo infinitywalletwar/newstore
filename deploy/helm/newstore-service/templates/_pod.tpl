@@ -3,6 +3,8 @@ The pod a workload runs, and its migration Job runs too, so both get the same im
 security. Besides root, name and w, the dict has:
   serviceAccount, configMap, containerName, args
   serving   true for the workload (port, probes, preStop, grace period, spread); false for the Job (restartPolicy Never)
+  image, resources   optional: the Job's own (migration.image, migration.resources); the workload's when absent
+The workload's emptyDirs (a writable place besides /tmp, with a size limit) are mounted in both.
 */}}
 {{- define "newstore-service.podSpec" -}}
 {{- $root := .root -}}
@@ -30,7 +32,7 @@ restartPolicy: Never
 {{- end }}
 containers:
   - name: {{ .containerName }}
-    image: {{ printf "%s/%s:%s" $root.Values.image.registry $w.image (required "image.tag is empty: up.sh sets it to the images' tag with --set image.tag=<tag>." $root.Values.image.tag) }}
+    image: {{ printf "%s/%s:%s" $root.Values.image.registry (.image | default $w.image) (required "image.tag is empty: up.sh sets it to the images' tag with --set image.tag=<tag>." $root.Values.image.tag) }}
     imagePullPolicy: {{ $root.Values.image.pullPolicy }}
     {{- with .args }}
     args:
@@ -74,7 +76,7 @@ containers:
       - configMapRef:
           name: {{ .configMap }}
     resources:
-      {{- toYaml $w.resources | nindent 6 }}
+      {{- toYaml (.resources | default $w.resources) | nindent 6 }}
     securityContext:
       runAsNonRoot: true
       allowPrivilegeEscalation: false
@@ -86,10 +88,19 @@ containers:
     volumeMounts:
       - name: tmp
         mountPath: /tmp
+      {{- range $w.emptyDirs }}
+      - name: {{ .name }}
+        mountPath: {{ .mountPath }}
+      {{- end }}
 volumes:
   # The root filesystem is read-only; temporary files go here.
   - name: tmp
     emptyDir: {}
+  {{- range $w.emptyDirs }}
+  - name: {{ .name }}
+    emptyDir:
+      sizeLimit: {{ .sizeLimit }}
+  {{- end }}
 {{- end }}
 
 {{/* One probe: the defaults of Global Constraints, with any number or path the workload overrides. */}}

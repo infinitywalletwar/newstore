@@ -21,7 +21,7 @@
 # A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
 # the same chart rendered with one more config value for the chart's workload, to see what a config change does, and
-# $load, the chart with its values-load.yaml on top (the plain render when it has none).
+# $load and $e2e, the chart with its values-load.yaml or values-e2e.yaml on top (the plain render when it has none).
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -86,7 +86,7 @@ check_lines() { # <label> <assertion file> <rendered.json> [jq options …]: eac
 }
 
 assert() { # <chart-dir> <assertion file>
-  local chart="$1" assertions="$2" workload namespace load_options=()
+  local chart="$1" assertions="$2" workload namespace load_options=() e2e_options=()
   workload="$(basename "$chart")"
   namespace="$(service_namespace "$chart")"
   "$here/render.sh" "$chart" > "$work/rendered.json"
@@ -97,8 +97,13 @@ assert() { # <chart-dir> <assertion file>
     load_options=(-f "$chart/values-load.yaml")
   fi
   "$here/render.sh" "$chart" ${load_options[@]+"${load_options[@]}"} > "$work/load.json"
+  # $e2e: the same for values-e2e.yaml, as up.sh --values e2e installs it.
+  if [[ -f "$chart/values-e2e.yaml" ]]; then
+    e2e_options=(-f "$chart/values-e2e.yaml")
+  fi
+  "$here/render.sh" "$chart" ${e2e_options[@]+"${e2e_options[@]}"} > "$work/e2e.json"
   check_lines "$(basename "$chart") in $namespace" "$assertions" "$work/rendered.json" \
-    --slurpfile changed "$work/changed.json" --slurpfile load "$work/load.json"
+    --slurpfile changed "$work/changed.json" --slurpfile load "$work/load.json" --slurpfile e2e "$work/e2e.json"
 }
 
 refuse() { # <chart-dir> <release> <namespace> <values> <refusal file>
@@ -160,7 +165,7 @@ for assertions in "$here"/platform-*.assert.jq "$here"/platform-*.refusals; do
         validate "$work/part.yaml" || fail "platform part $part: kubeconform"
         render_ours "$helm_dir/platform" "platform-$part" default "$base" "${options[@]}" > "$work/part.json"
         check_lines "platform part $part" "$assertions" "$work/part.json" \
-          --slurpfile changed "$work/part.json" --slurpfile load "$work/part.json"
+          --slurpfile changed "$work/part.json" --slurpfile load "$work/part.json" --slurpfile e2e "$work/part.json"
       else
         fail "platform part $part: helm template"
       fi

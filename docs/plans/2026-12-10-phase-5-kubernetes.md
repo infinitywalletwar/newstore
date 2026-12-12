@@ -897,7 +897,7 @@ Branch `phase-5/video-tracking`. Uses CI; no turn on the Mac's cluster. Merges l
 | The browser's WebSocket works through an HTTP/2 edge | 3 | HTTP/1.1 only on the `https` listener, set through the client policy ([API reference](https://gateway.envoyproxy.io/docs/api/extension_types/)), and said in ADR 0032 |
 | The runner's disk and time hold a second kind job | 3 | Decision 19's list |
 
-- [ ] **Step 1: Failing checks, then the two charts**
+- [x] **Step 1: Failing checks, then the two charts**
 
 Write the assertion files first (two Deployments per chart; the worker's volume and CPU limit; no Service for the worker and the courier; the migration's image; one address for Delivery in the gateway's values). Expected: `check-charts.sh` fails, then passes with the charts; `check-budget.sh` still passes with all ten services. Commit: `feat(helm): charts for Media and Delivery, two workloads each`.
 
