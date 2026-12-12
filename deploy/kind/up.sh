@@ -172,14 +172,17 @@ step_platform() {
 
 # The telemetry add-ons (ADR 0027): Prometheus with Grafana, Loki and Tempo, each from its pinned chart with its values
 # file and the image tags of versions.env (lib.sh, observability_addons and addon_pins). Grafana's dashboards are the
-# JSON files themselves, in one ConfigMap that its pod mounts, so it is made first; applied server-side, because a
-# client-side apply would also copy the whole JSON into an annotation, whose size is limited.
+# JSON files themselves (Compose's two and the cluster's own), in one ConfigMap that its pod mounts, so it is made
+# first; applied server-side, because a client-side apply would also copy the whole JSON into an annotation, whose
+# size is limited. A changed file reaches Grafana without a restart: the kubelet updates a mounted ConfigMap, and
+# Grafana reads its dashboard files again.
 step_observability() {
     local release namespace var
     apply_prometheus_crds
     k -n observability create configmap newstore-dashboards --dry-run=client -o yaml \
         --from-file="$repo_root/deploy/compose/grafana/dashboards/checkout.json" \
         --from-file="$repo_root/deploy/compose/grafana/dashboards/kafka.json" \
+        --from-file="$repo_root/deploy/helm/addons/dashboards/cluster.json" \
         | k apply --server-side -f - > /dev/null
     echo "newstore-dashboards: $(k -n observability get configmap newstore-dashboards -o json | jq -r '.data | keys | join(", ")')"
     while read -r release namespace var; do

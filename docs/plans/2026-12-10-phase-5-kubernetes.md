@@ -806,7 +806,7 @@ Expected within 90 s of `curl --cacert ca.crt 'https://localhost:8443/api/videos
 
 Request `https://localhost:8443/api/videos?q=marker-7c1e`. Read that trace from Tempo by its `X-Trace-Id`. Expected: a span of `front-door` is the root, and the gateway's span is its child. Write down the span's attributes. `marker-7c1e` must be in no attribute of the `front-door` span and in no line of Envoy's access log (Loki). Then make the checkout dashboard's "Recent purchases" query match the pay request on both stacks; if it changes, stop the cluster (`stop.sh`), check the query on Compose, stop Compose (never `down -v`) and start the cluster again. Commit: `feat(kind): the trace starts at Envoy, named front-door`.
 
-- [ ] **Step 4: The dashboards**
+- [x] **Step 4: The dashboards**
 
 Load the three dashboards. Expected: `deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards` finds the three uids, and every metric `cluster.json` names is in Prometheus. The checkout's metrics arrive with Task 8, so this step may list them as missing and must list nothing else. Break one name in a copy: the script names the panel. Commit: `feat(grafana): a dashboard for the cluster`.
 
