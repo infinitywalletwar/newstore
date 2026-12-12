@@ -1,0 +1,88 @@
+# Who may open a connection to whom: the audit of Decision 17 (default deny, every path named). One path per line:
+#   <caller's namespace/workload> <host:port> allow|deny
+# deploy/kind/check-policies.sh runs a throwaway pod with the caller's labels for each line and tries the port: an
+# allow line must connect and a deny line must not. Every allowed path of the system is here, and each callee has a
+# caller that must be refused. A new call between services is a line in the callee's callers and a line here.
+#
+# A caller is a Deployment, StatefulSet or Job of that name (its pod template's labels), or a running pod labelled
+# app.kubernetes.io/name=<workload> (the Envoy proxies, whose Deployment Envoy Gateway names). Three callers are
+# made up by the script:
+#   <namespace>/stranger                 a pod with no labels at all
+#   newstore/k6                          the load test's Job k6: the label batch.kubernetes.io/job-name=k6 only. Its
+#                                        lines run only with --values load, where the gateway admits it.
+#   <ns>/<workload>-without-<x>-client   the workload's labels without newstore/<x>-client
+
+# The front door: the Gateway's proxies reach the gateway, the app and Keycloak. Nothing else reaches the gateway but
+# the load test, so a pod without the Job's label is refused.
+envoy-gateway-system/envoy gateway.newstore:8080 allow
+newstore/k6 gateway.newstore:8080 allow
+newstore/stranger gateway.newstore:8080 deny
+envoy-gateway-system/envoy web.newstore:8080 allow
+newstore/gateway web.newstore:8080 deny
+
+# Catalog: the gateway routes the shop's reads; Inventory looks up a video's owner.
+newstore/gateway catalog.newstore:8080 allow
+newstore/inventory catalog.newstore:8080 allow
+newstore/orders catalog.newstore:8080 deny
+
+# Inventory: the gateway (the warehouse, the copies) and Orders (reservations).
+newstore/gateway inventory.newstore:8080 allow
+newstore/orders inventory.newstore:8080 allow
+newstore/payments inventory.newstore:8080 deny
+
+# Orders: the gateway only.
+newstore/gateway orders.newstore:8080 allow
+newstore/inventory orders.newstore:8080 deny
+
+# Payments: Orders creates payments, and FakePay sends its webhook from stubs.
+newstore/orders payments.newstore:8080 allow
+stubs/fakepay payments.newstore:8080 allow
+newstore/gateway payments.newstore:8080 deny
+
+# FakePay admits any sender (callers.anyone): a browser reaches its pay page through the node port from an address we
+# cannot name. Only two pods need it: Payments (the API) and, under the load values, k6 (the test endpoint). So no
+# caller can be refused here; a tighter policy would admit those two and the node port's visitors only.
+newstore/payments fakepay.stubs:8080 allow
+newstore/k6 fakepay.stubs:8080 allow
+
+# Keycloak admits every pod of newstore (their keys and tokens) and the Gateway's proxies (browsers), not stubs.
+envoy-gateway-system/envoy keycloak.identity:8080 allow
+newstore/gateway keycloak.identity:8080 allow
+newstore/catalog keycloak.identity:8080 allow
+newstore/inventory keycloak.identity:8080 allow
+newstore/orders keycloak.identity:8080 allow
+newstore/payments keycloak.identity:8080 allow
+newstore/k6 keycloak.identity:8080 allow
+stubs/fakepay keycloak.identity:8080 deny
+
+# Postgres: the pods with the client label (the migration Jobs carry it too, call 4), Keycloak and the operator. Orders'
+# labels without the client label are refused, though the Service and DNS are the same.
+newstore/catalog postgres-rw.data:5432 allow
+newstore/inventory postgres-rw.data:5432 allow
+newstore/orders postgres-rw.data:5432 allow
+newstore/payments postgres-rw.data:5432 allow
+newstore/catalog-migrate postgres-rw.data:5432 allow
+newstore/inventory-migrate postgres-rw.data:5432 allow
+newstore/orders-migrate postgres-rw.data:5432 allow
+newstore/payments-migrate postgres-rw.data:5432 allow
+identity/keycloak postgres-rw.data:5432 allow
+cnpg-system/cloudnative-pg postgres-rw.data:5432 allow
+newstore/orders-without-postgres-client postgres-rw.data:5432 deny
+
+# Kafka: the pods with the client label, and KEDA (it scales by lag).
+newstore/catalog kafka-kafka-bootstrap.data:9092 allow
+newstore/inventory kafka-kafka-bootstrap.data:9092 allow
+newstore/orders kafka-kafka-bootstrap.data:9092 allow
+newstore/payments kafka-kafka-bootstrap.data:9092 allow
+keda/keda-operator kafka-kafka-bootstrap.data:9092 allow
+newstore/gateway kafka-kafka-bootstrap.data:9092 deny
+
+# Redis: Catalog's cache and the gateway's sessions.
+newstore/catalog redis.data:6379 allow
+newstore/gateway redis.data:6379 allow
+newstore/orders redis.data:6379 deny
+
+# Floci: External Secrets (the store) and the seed Job (it fills the store).
+external-secrets/external-secrets floci.stubs:4566 allow
+stubs/secret-seed floci.stubs:4566 allow
+stubs/stranger floci.stubs:4566 deny
