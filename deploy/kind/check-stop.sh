@@ -25,7 +25,7 @@ pod="$(k -n "$namespace" get pods -l "$selector" -o jsonpath='{.items[0].metadat
 old_uid="$(k -n "$namespace" get pod "$pod" -o jsonpath='{.metadata.uid}')"
 
 # The log is read while the pod stops: once the pod is gone, so is its log.
-k -n "$namespace" logs -f "$pod" > "$work/log.txt" 2>&1 &
+k -n "$namespace" logs -f --timestamps "$pod" > "$work/log.txt" 2>&1 &
 follower=$!
 sleep 1
 
@@ -35,6 +35,9 @@ seconds=$((SECONDS - start))
 echo "$deployment: $pod was gone after $seconds s"
 wait "$follower" 2> /dev/null || true
 follower=""
+echo "--- the last lines of $pod's log, with the time of each:"
+tail -n 12 "$work/log.txt"
+echo "---"
 if [[ "$seconds" -ge 15 ]]; then
     echo "FAIL $deployment: $pod took $seconds s to go; 15 s is the limit (the grace period is 45 s)" >&2
     exit 1
