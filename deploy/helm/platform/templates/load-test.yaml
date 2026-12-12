@@ -1,0 +1,10 @@
+{{- if .Values.loadTest.enabled }}
+# The last-copy load test (up.sh --values load): the Job k6 (deploy/kind/k6.sh) creates its client and buyers through
+# Keycloak's admin API, so it reads Keycloak's admin from the store, like Keycloak itself (secret-store.yaml).
+# The paths need no rule here: Keycloak admits every pod of newstore, FakePay admits any sender, and the gateway admits
+# the Job through its own values-load.yaml (callers.k6). deploy/kind/paths.txt lists all three.
+{{ include "platform.externalSecret" (dict "root" . "name" "k6-keycloak-admin" "namespace" "newstore"
+  "from" (list (dict "as" "username" "key" "newstore/keycloak/admin" "property" "username")
+               (dict "as" "password" "key" "newstore/keycloak/admin" "property" "password"))
+  "data" (dict "username" "{{ .username }}" "password" "{{ .password }}")) }}
+{{- end }}
