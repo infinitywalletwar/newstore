@@ -68,7 +68,8 @@ workloads:
     autoscaling: { mode: none, min: 1, max: 1, cpuPercent: 70, kafka: {} }
     routes: []
     probes: {}
-    shutdown: {}
+    # Nothing sends it traffic, so there are no endpoints to wait for: no preStop sleep, and a stop is the host's alone.
+    shutdown: { preStopSeconds: 0 }
 # One migration for the service. The seed encodes the HLS sample with FFmpeg, so the Job runs the worker's image and its
 # settings, with room for the encode (ADR 0020) and a smaller request than the worker's.
 migration:

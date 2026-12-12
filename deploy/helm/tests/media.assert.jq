@@ -36,5 +36,8 @@ first(.[] | select(.kind == "ConfigMap" and .metadata.name == "media-worker-migr
 first(.[] | select(.kind == "Job" and .metadata.name == "media-worker-migrate")) | .spec.template.metadata.labels | .["app.kubernetes.io/name"] == "media-worker" and .["newstore/postgres-client"] == "true" # the Job's pod is named media-worker, so Floci's policy admits it, and is a Postgres client
 [.[] | select(.kind == "Job")] | length == 1 # one migration for the chart, not one per workload
 
+first(.[] | select(.kind == "Deployment" and .metadata.name == "media-worker")) | .spec.template.spec.containers[0] | has("lifecycle") | not # the worker has no preStop sleep: no Service sends it traffic
+first(.[] | select(.kind == "Deployment" and .metadata.name == "media")) | .spec.template.spec.containers[0].lifecycle.preStop == {sleep: {seconds: 5}} # the API keeps its preStop sleep of 5 s
+
 # Every object.
 all(.[]; .metadata.labels | .["app.kubernetes.io/name"] != null and .["app.kubernetes.io/instance"] == "media" and .["app.kubernetes.io/part-of"] == "newstore" and .["app.kubernetes.io/component"] != null) # every object has the four labels

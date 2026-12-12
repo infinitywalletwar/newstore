@@ -30,6 +30,9 @@ first(.[] | select(.kind == "NetworkPolicy" and .metadata.name == "delivery-cour
 [.[] | select(.kind == "PodDisruptionBudget" and .metadata.name == "delivery-courier")] == [] # one copy, so no disruption budget
 first(.[] | select(.kind == "ConfigMap" and .metadata.name == "delivery-courier-config")) | .data | has("Delivery__Courier__PrepareTime") | not # by default the courier keeps the code's 30 s of preparing and 5 minutes of trip
 
+first(.[] | select(.kind == "Deployment" and .metadata.name == "delivery-courier")) | .spec.template.spec.containers[0] | has("lifecycle") | not # the courier has no preStop sleep: no Service sends it traffic
+first(.[] | select(.kind == "Deployment" and .metadata.name == "delivery")) | .spec.template.spec.containers[0].lifecycle.preStop == {sleep: {seconds: 5}} # the API keeps its preStop sleep of 5 s
+
 # The migration: Delivery's own image, and no seed.
 first(.[] | select(.kind == "Job" and .metadata.name == "delivery-migrate")) | .spec.template.spec.containers[0] | .image == "localhost:5001/newstore/delivery:check" and .args == ["migrate"] and .resources == {requests: {cpu: "100m", memory: "256Mi"}, limits: {memory: "256Mi"}} # the Job delivery-migrate runs migrate with the API's resources
 [.[] | select(.kind == "Job")] | length == 1 # one migration for the chart, not one per workload
