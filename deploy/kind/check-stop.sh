@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Proves a workload stops cleanly: one of its pods is deleted, and it must be gone within 15 s, with the host's shutdown
+# line in its log. The grace period is 45 s, so a pod that is gone in 15 s was not killed when the period ended. Then
+# the workload's replacement must become ready.
+#
+# Usage: deploy/kind/check-stop.sh <namespace> <deployment>   (CI's kind-smoke runs it for the courier and the worker)
+# A takeover in the middle of work (a trip, an encode) is proved by the two-hosts tests, not here (AGENTS.md, "Cluster").
+set -euo pipefail
+
+namespace="${1:?usage: check-stop.sh <namespace> <deployment>}"
+deployment="${2:?usage: check-stop.sh <namespace> <deployment>}"
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+work="$(mktemp -d)"
+follower=""
+cleanup() {
+    [[ -n "$follower" ]] && kill "$follower" 2> /dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+selector="$(k -n "$namespace" get deploy "$deployment" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"
+pod="$(k -n "$namespace" get pods -l "$selector" -o jsonpath='{.items[0].metadata.name}')"
+old_uid="$(k -n "$namespace" get pod "$pod" -o jsonpath='{.metadata.uid}')"
+
+# The log is read while the pod stops: once the pod is gone, so is its log.
+k -n "$namespace" logs -f "$pod" > "$work/log.txt" 2>&1 &
+follower=$!
+sleep 1
+
+start=$SECONDS
+k -n "$namespace" delete pod "$pod" --wait=true > /dev/null
+seconds=$((SECONDS - start))
+echo "$deployment: $pod was gone after $seconds s"
+wait "$follower" 2> /dev/null || true
+follower=""
+if [[ "$seconds" -ge 15 ]]; then
+    echo "FAIL $deployment: $pod took $seconds s to go; 15 s is the limit (the grace period is 45 s)" >&2
+    exit 1
+fi
+if ! grep -q "Application is shutting down" "$work/log.txt"; then
+    echo "FAIL $deployment: the log of $pod has no \"Application is shutting down\" line:" >&2
+    tail -n 20 "$work/log.txt" >&2
+    exit 1
+fi
+echo "$deployment: the host logged \"Application is shutting down\""
+
+for _ in $(seq 90); do
+    new="$(k -n "$namespace" get pods -l "$selector" -o json | jq -r --arg old "$old_uid" '
+        [.items[] | select(.metadata.uid != $old and .metadata.deletionTimestamp == null
+            and any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length')"
+    [[ "$new" -ge 1 ]] && { echo "$deployment: the replacement is ready"; exit 0; }
+    sleep 2
+done
+echo "FAIL $deployment: no replacement became ready in 180 s" >&2
+exit 1

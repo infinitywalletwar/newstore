@@ -424,6 +424,29 @@ jobs:
           kubectl -n stubs get pods -l app.kubernetes.io/name=fakepay -o json | jq -e '
             [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 1' > /dev/null
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null -w '%{http_code}\n' http://localhost:8105/health/ready | grep -qx 200
+      - name: The routing checks have their services
+        # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
+        # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
+        run: tests/smoke/routing.sh https://localhost:8443 ca.crt
+      - name: The seed left the sample video and its files
+        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
+        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
+      - name: The worker's image has FFmpeg
+        # The seed's encode ran with it; here the running worker answers, as a pod with a read-only root filesystem.
+        run: kubectl -n newstore exec deploy/media-worker -- ffmpeg -version | head -n 1
+      - name: Every Deployment is Available and no pod has restarted
+        run: |
+          for namespace in newstore stubs; do
+            kubectl -n "$namespace" get deploy,pods -o wide
+            kubectl -n "$namespace" wait --for=condition=Available deploy --all --timeout=180s
+            kubectl -n "$namespace" get pods -o json | jq -e '[.items[].status | (.containerStatuses // [])[].restartCount] | add // 0 | . == 0' > /dev/null
+          done
+      - name: The courier and the worker stop cleanly
+        # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
+        # replacement ready. A takeover in the middle of work is proved by Delivery.Tests and Media.Tests.
+        run: |
+          deploy/kind/check-stop.sh newstore delivery-courier
+          deploy/kind/check-stop.sh newstore media-worker
       - name: Show the cluster
         if: failure()
         run: |
@@ -434,6 +457,11 @@ jobs:
           kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true
           kubectl -n stubs logs deploy/fakepay --tail=40 || true
+          kubectl -n newstore logs job/media-worker-migrate --tail=40 || true
+          kubectl -n newstore logs job/delivery-migrate --tail=40 || true
+          for deployment in media media-worker delivery delivery-courier; do
+            kubectl -n newstore logs "deploy/$deployment" --tail=40 || true
+          done
           kubectl get gateway,httproute -A
           kubectl -n edge get gateway newstore -o jsonpath='{.status.conditions}'; echo
           kubectl -n envoy-gateway-system logs -l app.kubernetes.io/component=proxy -c envoy --tail=20 || true
