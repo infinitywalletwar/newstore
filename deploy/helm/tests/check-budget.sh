@@ -2,8 +2,9 @@
 # Adds up the memory the cluster's pods ask for and fails when it breaks the memory rule (AGENTS.md, "Cluster").
 #
 # Usage: deploy/helm/tests/check-budget.sh [values file …] [--objects manifest.yaml …]   (needs helm, jq and ruby)
-#        A values file is added to every service chart's render, e.g. a copy with a planted request; --objects adds
-#        the objects of a manifest as they are, e.g. a planted custom resource. Neither needs a cluster.
+#        A values file is added to every render of a chart of ours, e.g. a copy with a planted request or a planted
+#        postgres.roles; --objects adds the objects of a manifest as they are, e.g. a planted custom resource. Neither
+#        needs a cluster.
 #
 # It reads rendered objects only: every install of a chart of ours (lib.sh, our_installs), and every add-on of
 # deploy/kind/lib.sh at its pin with its values file. A pod's memory is the sum of its containers' (or its largest
@@ -21,6 +22,13 @@
 #   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none.
 # A hook Job (a chart's helm.sh/hook) runs during an install or upgrade and is gone at rest; each is listed with its
 # numbers, and counts as the surge pod of its namespace's quota.
+#
+# Then the connection rule (ruling P29 of the Phase 5 plan's pre-flight): Postgres's max_connections must hold every
+# connection the pods can open at their most. A workload opens up to its pool size (Maximum Pool Size in its <name>-db
+# connection string) plus 2 for readiness (ADR 0001) per pod, and its most pods are its autoscaler's maximum, or its
+# replicas, plus one surge pod. A workload whose chart does not exist yet counts the pods of its Global Constraints row.
+# Keycloak opens its own pool (KC_DB_POOL_MAX_SIZE) per pod, and 15 are kept for the migration Jobs, the operator and
+# the superuser. It fails when the sum is above max_connections, and names the largest role and its arithmetic.
 set -euo pipefail
 shopt -s nullglob
 
@@ -53,11 +61,7 @@ done
 
 {
   while read -r chart release namespace values; do
-    if [[ "$chart" == "$helm_dir"/services/* ]]; then
-      render_ours "$chart" "$release" "$namespace" "$values" ${extra_values[@]+"${extra_values[@]}"}
-    else
-      render_ours "$chart" "$release" "$namespace" "$values"
-    fi
+    render_ours "$chart" "$release" "$namespace" "$values" ${extra_values[@]+"${extra_values[@]}"}
   done <<< "$installs"
   while read -r release namespace var; do
     render_addon "$release" "$namespace" "$var"
@@ -167,7 +171,52 @@ jq -r \
     ] | .[]
 ' "$work/objects.json" | tee "$work/report.txt"
 
+# The connection rule. The most pods of each workload as the Phase 5 plan's Global Constraints table plans them (its
+# autoscaler's maximum plus a surge pod). A row counts only while the workload has no chart: a rendered Deployment or
+# autoscaler wins.
+planned_pods='{"catalog": 4, "inventory": 4, "orders": 4, "delivery": 4, "payments": 2, "media": 2, "media-worker": 2, "delivery-courier": 2}'
+reserved_connections=15
+jq -r --argjson planned "$planned_pods" --argjson reserved "$reserved_connections" '
+  . as $all
+  | (first($all[] | select((.apiVersion | startswith("postgresql.cnpg.io/")) and .kind == "Cluster"))
+     | .spec.postgresql.parameters.max_connections | tonumber) as $max
+  | ([$all[] | select(.kind == "HorizontalPodAutoscaler" and .metadata.namespace == "newstore")
+      | {(.spec.scaleTargetRef.name): .spec.maxReplicas}] | add // {}) as $scalers
+  | ([$all[] | select(.kind == "Deployment" and .metadata.namespace == "newstore")
+      | {(.metadata.name): .spec.replicas}] | add // {}) as $replicas
+  # Every workload with a connection string: the platform chart writes one ExternalSecret <workload>-db per workload of
+  # postgres.roles, and the string names the role and the pool size.
+  | [$all[] | select(.kind == "ExternalSecret" and .metadata.namespace == "newstore")
+      | (.spec.target.template.data["connection-string"] // empty) as $string
+      | {workload: (.metadata.name | rtrimstr("-db")), role: ($string | capture("Username=(?<r>[^;]+)").r),
+         pool: ($string | capture("Maximum Pool Size=(?<n>[0-9]+)").n | tonumber)}
+      | .workload as $w
+      | (if $scalers[$w] != null then {pods: ($scalers[$w] + 1), from: "autoscaler max \($scalers[$w]) + 1 surge"}
+         elif $replicas[$w] != null then {pods: ($replicas[$w] + 1), from: "\($replicas[$w]) replicas + 1 surge"}
+         elif $planned[$w] != null then {pods: $planned[$w], from: "no chart yet: the Global Constraints row"}
+         else {pods: null, from: "no Deployment and no Global Constraints row"} end) as $count
+      | . + $count | .connections = (if .pods == null then null else (.pool + 2) * .pods end)] as $workloads
+  | [$all[] | select(.kind == "StatefulSet" and .metadata.name == "keycloak")
+      | {pool: (.spec.template.spec.containers[0].env[] | select(.name == "KC_DB_POOL_MAX_SIZE") | .value | tonumber), pods: (.spec.replicas // 1)}
+      | .connections = .pool * .pods] as $keycloak
+  | ($workloads | group_by(.role) | map({role: .[0].role, workloads: ., connections: (map(.connections // 0) | add)})) as $roles
+  | (($roles | map(.connections) | add // 0) + ($keycloak | map(.connections) | add // 0) + $reserved) as $total
+  | ($roles | max_by(.connections)) as $largest
+  | def arithmetic: "\(.workload) (\(.pool) + 2) × \(.pods) = \(.connections)";
+  [
+    "Postgres connections at the most pods, (pool + 2 for readiness) × pods:",
+    ($roles[] | "  role \(.role): \(.connections) (\(.workloads | map(arithmetic + ", " + .from) | join("; ")))"),
+    ($keycloak[] | "  Keycloak: its pool \(.pool) × \(.pods) pod = \(.connections)"),
+    "  the migration Jobs, the operator and the superuser: \($reserved)",
+    "  total \($total) of max_connections \($max)",
+    ($workloads[] | select(.pods == null) | "FAIL connections: \(.workload) has a connection string but \(.from)"),
+    (if $total > $max then
+       "FAIL connections: \($total) at the most pods, above max_connections \($max); the largest is role \($largest.role) with \($largest.connections) (\($largest.workloads | map(arithmetic) | join("; ")))"
+     else empty end)
+  ] | .[]
+' "$work/objects.json" | tee -a "$work/report.txt"
+
 if grep -q '^FAIL' "$work/report.txt"; then
   exit 1
 fi
-echo "the memory budget holds"
+echo "the memory and connection budgets hold"
