@@ -802,7 +802,7 @@ Write the three values files and the assertions (each pod's requests and limits,
 
 Expected within 90 s of `curl --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough'`: Tempo has a trace of `gateway` and Loki a line with `{service_name="catalog"}` (both through Grafana's proxy, as `telemetry.sh` asks); Prometheus has `http_server_request_duration_seconds_count{job="catalog"}` and `kube_pod_container_status_restarts_total`; Loki has a line from the Postgres pod, which the agent read. Commit: `feat(kind): a collector for OTLP and an agent for pod logs`.
 
-- [ ] **Step 3: The front door's span**
+- [x] **Step 3: The front door's span**
 
 Request `https://localhost:8443/api/videos?q=marker-7c1e`. Read that trace from Tempo by its `X-Trace-Id`. Expected: a span of `front-door` is the root, and the gateway's span is its child. Write down the span's attributes. `marker-7c1e` must be in no attribute of the `front-door` span and in no line of Envoy's access log (Loki). Then make the checkout dashboard's "Recent purchases" query match the pay request on both stacks; if it changes, stop the cluster (`stop.sh`), check the query on Compose, stop Compose (never `down -v`) and start the cluster again. Commit: `feat(kind): the trace starts at Envoy, named front-door`.
 

@@ -14,6 +14,15 @@ receivers:
 processors:
   memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }   # 256m container, so it refuses data before the OOM killer acts
   batch: {}
+  # The front door's span carries the request's URL: Envoy's http.url, Nginx's http.target. A query string can hold what
+  # a user typed (a search) or a sign-in's state, so it is cut off before Tempo keeps the span for seven days. The
+  # access logs already leave it out (ADR 0024).
+  transform/drop_query:
+    trace_statements:
+      - context: span
+        statements:
+          - replace_pattern(span.attributes["http.url"], "\\?.*$", "")
+          - replace_pattern(span.attributes["http.target"], "\\?.*$", "")
   # The receiver gives lag and offsets the unit 1, which Prometheus turns into the suffix _ratio
   # (kafka_consumer_group_lag_ratio). They count messages, so the unit says so, and the name stays kafka_consumer_group_lag.
   transform/kafka_units:
@@ -27,6 +36,6 @@ exporters:
   otlp_http/prometheus: { endpoint: "http://prometheus:9090/api/v1/otlp" }
 service:
   pipelines:
-    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
+    traces:  { receivers: [otlp], processors: [memory_limiter, transform/drop_query, batch], exporters: [otlp_grpc/tempo] }
     metrics: { receivers: [otlp, kafka_metrics], processors: [memory_limiter, transform/kafka_units, batch], exporters: [otlp_http/prometheus] }
     logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_http/loki] }

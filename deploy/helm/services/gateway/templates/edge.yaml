@@ -20,7 +20,7 @@ Envoy's access log has their trace id (ADR 0032).
   "source" "Local"
   "response" (dict
     "contentType" "application/problem+json"
-    "body" (dict "type" "Inline" "inline" "{\"type\":\"urn:newstore:problem:unavailable\",\"title\":\"The service is not available. Try again in a moment.\",\"status\":503}")
+    "body" (dict "type" "Inline" "inline" "{\"type\":\"urn:newstore:problem:unavailable\",\"title\":\"The service is not available. Try again in a moment.\",\"status\":503,\"traceId\":\"00-%TRACE_ID%-%SPAN_ID%-01\"}")
     "header" (dict "set" (append $edgeHeaders (dict "name" "Retry-After" "value" "5")))) }}
 ---
 # /api, /auth and the sign-in callbacks: at most 1 MiB of a request body (Nginx's client_max_body_size 1m). Envoy
@@ -47,7 +47,7 @@ spec:
         contentType: application/problem+json
         body:
           type: Inline
-          inline: '{"type":"urn:newstore:problem:too-large","title":"The request is too large.","status":413}'
+          inline: '{"type":"urn:newstore:problem:too-large","title":"The request is too large.","status":413,"traceId":"00-%TRACE_ID%-%SPAN_ID%-01"}'
         header:
           set:
             {{- toYaml $edgeHeaders | nindent 12 }}
