@@ -40,6 +40,11 @@ networkPolicies:
   enabled: false
   defaultDeny: [newstore, data, identity, stubs]
 
+# Who may scrape a metrics port through a default-deny (templates/scrape-policies.yaml): Prometheus, Postgres's
+# exporter. Installed with the release platform, which runs Postgres; the PodMonitors are kube-prometheus-stack's.
+scrapePolicies:
+  enabled: false
+
 # Every value below that names an image or a version is empty here: up.sh sets it from deploy/kind/versions.env
 # (lib.sh, platform_pins), and a template refuses to render without it.
 

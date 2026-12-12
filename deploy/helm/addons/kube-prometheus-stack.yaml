@@ -1,0 +1,171 @@
+# Chart kube-prometheus-stack from https://prometheus-community.github.io/helm-charts at KUBE_PROMETHEUS_STACK_VERSION
+# (Prometheus operator v0.95.2, Prometheus v3.16.0, the Compose version), release kube-prometheus-stack in
+# observability. Used on kind only. Grafana's image tag is GRAFANA_IMAGE_TAG (deploy/kind/lib.sh, addon_pins).
+#
+# Prometheus keeps ADR 0027's job, receiving OTLP from the collector, and on the cluster also scrapes what cannot push:
+# kube-state-metrics, the kubelets (with their cAdvisor) and the operators. Everything the chart adds for a full
+# production stack and that nothing here reads is off.
+
+# up.sh applies the CRDs it uses itself, a subset of the chart's ten (deploy/kind/up.sh, apply_prometheus_crds).
+crds: { enabled: false }
+alertmanager: { enabled: false }
+nodeExporter: { enabled: false }
+# The chart's alerting and recording rules feed Alertmanager and its own dashboards, both off here.
+defaultRules: { create: false }
+# The control plane's own components: on kind they listen on 127.0.0.1 of their node, so their targets would be down,
+# and the API server's metrics are many series for a dashboard we do not have.
+kubeApiServer: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }
+coreDns: { enabled: false }
+
+prometheusOperator:
+  # The Phase 5 memory budget: 64 / 128 MiB.
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+  # The admission webhook validates the operator's own resources (rules and monitors) and needs two hook Jobs to make
+  # its certificate. Rules are off and the monitors are written below, so it is off: no hook Job to fit in the quota.
+  admissionWebhooks: { enabled: false }
+  tls: { enabled: false }
+  # The operator adds this sidecar to the Prometheus pod; it reloads Prometheus when a monitor changes. Not in the
+  # budget table, so it gets small explicit numbers, counted by check-budget.sh (ruling P32).
+  prometheusConfigReloader:
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { memory: 32Mi }
+
+kube-state-metrics:
+  # The Phase 5 memory budget: 32 / 64 MiB.
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+prometheus:
+  # The Mac's 9090 (deploy/kind/cluster.yaml).
+  service:
+    type: NodePort
+    nodePort: 30090
+  prometheusSpec:
+    # As Compose's --web.enable-otlp-receiver: the collector pushes our services' metrics here (ADR 0027).
+    enableOTLPReceiver: true
+    retention: 7d
+    # As deploy/compose/prometheus/prometheus.yml: the OTLP guide suggests a window for pushed samples.
+    tsdb:
+      outOfOrderTimeWindow: 30m
+    # The Phase 5 memory budget: 320 / 512 MiB.
+    resources:
+      requests: { cpu: 100m, memory: 320Mi }
+      limits: { memory: 512Mi }
+    # Every monitor in the cluster, not only those carrying this release's label: the operators' monitors below do,
+    # and a later one should not need to know about it.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+  # The operators that publish metrics, by the port name each pod declares. Their CRDs arrive with this chart, so
+  # the monitors are written here and not in each operator's values file, which is installed before it. KEDA's
+  # operator opens no metrics port with its chart's defaults (deploy/helm/addons/keda.yaml), so it has none.
+  additionalPodMonitors:
+    - name: cert-manager
+      namespaceSelector: { matchNames: [cert-manager] }
+      selector: { matchLabels: { app.kubernetes.io/instance: cert-manager } }
+      podMetricsEndpoints: [{ port: http-metrics }]
+    - name: cloudnative-pg
+      namespaceSelector: { matchNames: [cnpg-system] }
+      selector: { matchLabels: { app.kubernetes.io/name: cloudnative-pg } }
+      podMetricsEndpoints: [{ port: metrics }]
+    - name: envoy-gateway
+      namespaceSelector: { matchNames: [envoy-gateway-system] }
+      selector: { matchLabels: { control-plane: envoy-gateway } }
+      podMetricsEndpoints: [{ port: metrics }]
+    - name: external-secrets
+      namespaceSelector: { matchNames: [external-secrets] }
+      selector: { matchLabels: { app.kubernetes.io/instance: external-secrets } }
+      podMetricsEndpoints: [{ port: metrics }]
+    - name: strimzi
+      namespaceSelector: { matchNames: [strimzi] }
+      selector: { matchLabels: { name: strimzi-cluster-operator } }
+      podMetricsEndpoints: [{ port: http, path: /metrics }]
+    # CloudNativePG's Postgres instance exports its own metrics on 9187; the platform chart's scrape policy lets
+    # Prometheus through data's default-deny (deploy/helm/platform/templates/scrape-policies.yaml).
+    - name: postgres
+      namespaceSelector: { matchNames: [data] }
+      selector: { matchLabels: { cnpg.io/cluster: postgres } }
+      podMetricsEndpoints: [{ port: metrics }]
+
+grafana:
+  # The Phase 5 memory budget: 256 / 384 MiB.
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 384Mi }
+  # The Mac's 3000 (deploy/kind/cluster.yaml).
+  service:
+    type: NodePort
+    port: 3000
+    nodePort: 30300
+  # As compose.yaml: no sign-in (anonymous Admin on 127.0.0.1 only, local only), no reports, and none of the ~15
+  # preinstalled plugin backends, which took Compose's Grafana to 615-658 MiB.
+  grafana.ini:
+    auth: { disable_login_form: true }
+    auth.anonymous: { enabled: true, org_role: Admin }
+    analytics: { reporting_enabled: false, check_for_updates: false }
+    plugins: { preinstall_disabled: true }
+  # The chart's dashboards (they read node-exporter and the rules, both off) and its two sidecars, which would load
+  # dashboards and data sources from ConfigMaps: a container each that the observability quota has no room for.
+  # Data sources and dashboards are files instead, as on Compose.
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards: { enabled: false }
+    datasources: { enabled: false }
+  serviceMonitor: { enabled: false }
+  testFramework: { enabled: false }
+  # deploy/compose/grafana/provisioning/datasources/datasources.yaml with the cluster's addresses: the same ids and
+  # the same links between them. deploy/helm/tests/observability.assert.jq compares the two.
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://kube-prometheus-stack-prometheus:9090
+          isDefault: true
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki:3100
+          jsonData:
+            derivedFields:
+              - name: trace_id
+                type: label
+                matcherRegex: trace_id
+                datasourceUid: tempo
+        - name: Tempo
+          uid: tempo
+          type: tempo
+          access: proxy
+          url: http://tempo:3200
+          jsonData:
+            tracesToLogsV2:
+              datasourceUid: loki
+              tags: [{ key: 'service.name', value: 'service_name' }]
+              filterByTraceID: true
+              spanStartTimeShift: -5m
+              spanEndTimeShift: 5m
+  # The dashboards are the ConfigMap newstore-dashboards, which up.sh makes from the JSON files before this chart is
+  # installed (deploy/kind/up.sh, step observability). Grafana reads the mounted files as Compose's provider does.
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: newstore
+          type: file
+          disableDeletion: true
+          allowUiUpdates: false
+          options:
+            path: /var/lib/grafana/dashboards/newstore
+  dashboardsConfigMaps:
+    newstore: newstore-dashboards

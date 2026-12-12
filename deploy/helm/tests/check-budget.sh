@@ -61,7 +61,7 @@ done
   done <<< "$installs"
   while read -r release namespace var; do
     render_addon "$release" "$namespace" "$var"
-  done < <(addons)
+  done < <(addons; observability_addons)
   for file in ${extra_objects[@]+"${extra_objects[@]}"}; do
     yaml_to_json < "$file"
   done
@@ -116,6 +116,17 @@ jq -r \
            {copies: (.spec.instances // 1), resources: .spec.resources}
          elif (.apiVersion | startswith("kafka.strimzi.io/")) and .kind == "KafkaNodePool" then
            {copies: .spec.replicas, resources: .spec.resources}
+         elif (.apiVersion | startswith("monitoring.coreos.com/")) and .kind == "Prometheus" then
+           # Prometheus, plus the config-reloader sidecar the Prometheus operator adds to its pod, with the numbers
+           # the Deployment of the operator passes it (--config-reloader-memory-request and -limit; "0" is none).
+           ([$all[] | select(.kind == "Deployment") | .spec.template.spec.containers[].args[]?
+             | capture("^--config-reloader-memory-(?<which>request|limit)=(?<value>.*)$")
+             | {(.which): (if .value == "0" then null else .value end)}] | add // {}) as $reloader
+           | def part_sum($which; $reloader_value): [(.spec.resources[$which].memory | mib), ($reloader_value | mib)]
+               | if any(. == null) then null else "\(add)Mi" end;
+           {copies: (.spec.replicas // 1), resources: {
+             requests: {memory: part_sum("requests"; $reloader.request)},
+             limits: {memory: part_sum("limits"; $reloader.limit)}}}
          elif (.apiVersion | startswith("gateway.envoyproxy.io/")) and .kind == "EnvoyProxy" then
            # Envoy, plus each sidecar the Deployment patch gives resources (the shutdown-manager, ADR 0032).
            .spec.provider.kubernetes.envoyDeployment

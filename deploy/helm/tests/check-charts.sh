@@ -18,6 +18,8 @@
 #      assertion. A refusal line carries its own --set <part>.enabled=true.
 # Then the platform chart's assertions (tests/platform.assert.jq) run once against its three releases rendered
 # together, as up.sh installs them, so a line can follow a value from the seed Job to the ExternalSecret that reads it.
+# Then the telemetry add-ons' assertions (tests/observability.assert.jq) run against the add-ons of up.sh's step
+# observability, rendered together at their pins with their values files.
 # A library chart is linted only: it renders nothing by itself. A chart that no install covers fails.
 # An assertion line is one jq expression that must be true, then " # " and the message it prints. It can read $changed,
 # the same chart rendered with one more config value for the chart's workload, to see what a config change does, and
@@ -46,7 +48,9 @@ for assertions in "$here"/*.assert.jq "$here"/*.refusals; do
   name="$(basename "$assertions")"
   name="${name%.assert.jq}"
   name="${name%.refusals}"
-  if [[ "$name" == platform-* ]]; then
+  if [[ "$name" == observability ]]; then
+    : # the add-ons of up.sh's step observability (deploy/kind/lib.sh, observability_addons), checked below
+  elif [[ "$name" == platform-* ]]; then
     if [[ ! -f "$helm_dir/platform/templates/${name#platform-}.yaml" ]]; then
       fail "template deploy/helm/platform/templates/${name#platform-}.yaml not found (for $(basename "$assertions"))"
     fi
@@ -181,6 +185,25 @@ if [[ -f "$here/platform.assert.jq" ]]; then
   check_lines platform "$here/platform.assert.jq" "$work/platform.json" \
     --arg floci_image "$FLOCI_IMAGE" --arg aws_cli_image "$AWS_CLI_IMAGE" --arg postgres_image "$POSTGRES_IMAGE" \
     --arg redis_image "$REDIS_IMAGE" --arg kafka_version "$KAFKA_VERSION"
+fi
+
+# The telemetry add-ons (up.sh's step observability), each at its pin with its values file and image tags, rendered
+# together against tests/observability.assert.jq. A line can compare them with Compose's files: $compose_collector,
+# $compose_datasources and $compose_prometheus are deploy/compose/'s collector, data source and Prometheus files.
+if [[ -f "$here/observability.assert.jq" ]]; then
+  echo "== the add-ons of the step observability (observability.assert.jq)"
+  # A render that fails ends the check here (set -e), instead of leaving every line to fail for the wrong reason.
+  while read -r release namespace var; do
+    render_addon "$release" "$namespace" "$var" || exit 1
+  done < <(observability_addons) | jq -s 'add' > "$work/observability.json"
+  compose="$repo/deploy/compose"
+  compose_collector="$(yaml_to_json < "$compose/otel-collector/config.yaml" | jq '.[0]')"
+  compose_datasources="$(yaml_to_json < "$compose/grafana/provisioning/datasources/datasources.yaml" | jq '.[0]')"
+  compose_prometheus="$(yaml_to_json < "$compose/prometheus/prometheus.yml" | jq '.[0]')"
+  check_lines observability "$here/observability.assert.jq" "$work/observability.json" \
+    --argjson compose_collector "$compose_collector" --argjson compose_datasources "$compose_datasources" \
+    --argjson compose_prometheus "$compose_prometheus" \
+    --arg grafana_tag "$GRAFANA_IMAGE_TAG" --arg loki_tag "$LOKI_IMAGE_TAG"
 fi
 
 while IFS= read -r chart_file; do

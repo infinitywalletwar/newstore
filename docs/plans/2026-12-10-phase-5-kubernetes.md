@@ -794,7 +794,7 @@ Branch `phase-5/telemetry`. Owns the Mac's cluster in wave C. Read: topic 08 (tr
 | Envoy's span attributes, and its path without the query string (moved here from Task 5: the collector exists only now) | 3 | The dashboard's query is written from a real span; the access log's format drops the query |
 | The stores fit their requests with cluster metrics added | 5 | The cut list, in its order |
 
-- [ ] **Step 1: The stores and Grafana**
+- [x] **Step 1: The stores and Grafana**
 
 Write the three values files and the assertions (each pod's requests and limits, no Alertmanager, the three data source ids). `up.sh --from observability`. Expected: `curl -s http://localhost:3000/api/health` has `"database":"ok"`; `curl -s http://localhost:3000/api/datasources/uid/<id>/health` says `OK` for the three ids; `curl -s http://localhost:9090/-/ready` answers 200. Commit: `feat(kind): Prometheus, Loki, Tempo and Grafana in the cluster`.
 

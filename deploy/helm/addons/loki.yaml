@@ -1,0 +1,68 @@
+# Chart loki from https://grafana-community.github.io/helm-charts at LOKI_CHART_VERSION, release loki in observability.
+# The image tag is LOKI_IMAGE_TAG (deploy/kind/lib.sh, addon_pins): the chart's own default is 3.7.10, Compose runs
+# 3.7.11. One process (the chart's Monolithic mode) with deploy/compose/loki/loki.yaml's settings, written as the
+# chart's values; the paths differ because the chart mounts its volume at /var/loki.
+deploymentMode: Monolithic
+
+loki:
+  auth_enabled: false
+  server:
+    http_listen_port: 3100
+    log_level: warn
+  # One copy and its ring in memory, as Compose's common block.
+  commonConfig:
+    replication_factor: 1
+    ring:
+      kvstore:
+        store: inmemory
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2020-10-24"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  limits_config:
+    allow_structured_metadata: true   # OTLP attributes other than service.name arrive as structured metadata
+    retention_period: 168h
+    # Compose's reason holds here too: EF Core's command logs carry the SQL as structured metadata, and the default
+    # 64KB rejected Inventory's batches under the load test.
+    max_structured_metadata_size: 256KB
+  compactor:
+    working_directory: /var/loki/compactor
+    retention_enabled: true
+    delete_request_store: filesystem
+  analytics:
+    reporting_enabled: false
+
+singleBinary:
+  replicas: 1
+  # The Phase 5 memory budget: 192 / 384 MiB. GOMEMLIMIT is Compose's, below the same 384 MiB limit (compose.yaml).
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+  extraEnv:
+    - { name: GOMEMLIMIT, value: 300MiB }
+  # A pod with a volume runs on the stateful worker (Phase 5 plan, Contracts, "The cluster").
+  nodeSelector:
+    newstore/stateful: "true"
+  persistence:
+    enabled: true
+    size: 2Gi
+
+# Everything else the chart can add is off: the read, write and backend targets of the scalable modes, the Nginx
+# gateway in front of Loki, the two memcached caches, the canary and the chart's test pod.
+read: { replicas: 0 }
+write: { replicas: 0 }
+backend: { replicas: 0 }
+gateway: { enabled: false }
+chunksCache: { enabled: false }
+resultsCache: { enabled: false }
+lokiCanary: { enabled: false }
+test: { enabled: false }
+sidecar:
+  rules: { enabled: false }

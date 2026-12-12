@@ -48,6 +48,27 @@ metrics-server    kube-system           METRICS_SERVER_CHART_VERSION
 EOF
 }
 
+# The telemetry add-ons (up.sh, step observability), in install order, in the same form as addons(). Each has its
+# values file, deploy/helm/addons/<release>.yaml. The stores and Grafana come first, so the collector's exporters have
+# somewhere to send.
+observability_addons() {
+    cat <<'EOF'
+kube-prometheus-stack  observability  KUBE_PROMETHEUS_STACK_VERSION
+loki                   observability  LOKI_CHART_VERSION
+tempo                  observability  TEMPO_CHART_VERSION
+EOF
+}
+
+# The image tags an add-on takes from versions.env besides its chart's version, as helm options: where a chart's
+# default image is not the version Compose runs (ruling T7 of the Phase 5 pre-flight). up.sh installs with them, and
+# the checks render with them, so check-images.sh inspects the image the cluster really pulls.
+addon_pins() { # <release>
+    case "$1" in
+        kube-prometheus-stack) echo "--set grafana.image.tag=$GRAFANA_IMAGE_TAG" ;;
+        loki) echo "--set loki.image.tag=$LOKI_IMAGE_TAG" ;;
+    esac
+}
+
 # The arguments that name a chart and its pinned version for helm show, template and upgrade, e.g.
 #   helm show chart $(chart_args KEDA_VERSION)
 chart_args() {

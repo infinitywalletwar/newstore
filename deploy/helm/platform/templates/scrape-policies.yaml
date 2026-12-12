@@ -1,0 +1,23 @@
+{{- if .Values.scrapePolicies.enabled }}
+# Prometheus (observability) scrapes Postgres's own exporter, which CloudNativePG runs in the instance's pod on 9187,
+# through data's default-deny (the PodMonitor postgres in deploy/helm/addons/kube-prometheus-stack.yaml). Only that
+# port: Postgres's 5432 stays with its clients (templates/postgres.yaml). Kafka has no such rule: on kind it exports
+# no metrics (templates/kafka.yaml sets no metricsConfig), and the collector reads its consumer lag (ADR 0027).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-scrapes-postgres
+  namespace: data
+spec:
+  podSelector:
+    matchLabels: { cnpg.io/cluster: postgres }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { port: 9187, protocol: TCP }
+      from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: observability }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+{{- end }}

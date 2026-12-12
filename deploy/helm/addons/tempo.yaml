@@ -1,0 +1,37 @@
+# Chart tempo from https://grafana-community.github.io/helm-charts at TEMPO_CHART_VERSION (Tempo 3.1.1, the Compose
+# version), release tempo in observability. One binary on a local volume with deploy/compose/tempo/tempo.yaml's
+# settings, written as the chart's values.
+tempo:
+  # The Phase 5 memory budget: 192 / 384 MiB.
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+  reportingEnabled: false
+  server:
+    http_listen_port: 3200
+    log_level: warn
+  # Seven days, as Compose: the chart writes it as the backend scheduler's and the backend worker's block_retention.
+  retention: 168h
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/blocks
+      wal:
+        path: /var/tempo/wal
+  # OTLP over gRPC, as Compose: the collector is the one sender. Helm merges these values into the chart's, whose
+  # default also has OTLP over HTTP (null removes it) and Jaeger's four protocols, which stay: the chart's Service
+  # template reads them and fails to render without them.
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http: null
+
+# The volume holds /var/tempo; a pod with a volume runs on the stateful worker (Phase 5 plan, Contracts).
+persistence:
+  enabled: true
+  size: 2Gi
+nodeSelector:
+  newstore/stateful: "true"

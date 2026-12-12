@@ -22,9 +22,9 @@ processors:
         statements:
           - set(metric.unit, "{message}") where IsMatch(metric.name, "^kafka\\.(consumer_group|partition)\\..*(lag|offset)")
 exporters:
-  otlp_grpc/tempo: { endpoint: tempo:4317, tls: { insecure: true } }
-  otlp_http/loki: { endpoint: http://loki:3100/otlp }
-  otlp_http/prometheus: { endpoint: http://prometheus:9090/api/v1/otlp }
+  otlp_grpc/tempo: { endpoint: "tempo:4317", tls: { insecure: true } }
+  otlp_http/loki: { endpoint: "http://loki:3100/otlp" }
+  otlp_http/prometheus: { endpoint: "http://prometheus:9090/api/v1/otlp" }
 service:
   pipelines:
     traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }

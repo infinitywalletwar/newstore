@@ -5,13 +5,13 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster, addons, stubs, platform, services
+# Steps, in order: cluster, addons, stubs, platform, observability, services
 set -euo pipefail
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster addons stubs platform services)
+steps=(cluster addons stubs platform observability services)
 values=""
 from=""
 only=""
@@ -168,6 +168,49 @@ step_platform() {
     k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null
     k wait --for=condition=Ready kafka/kafka -n data --timeout=5m > /dev/null
     echo "platform: Postgres and Kafka are ready"
+}
+
+# The telemetry add-ons (ADR 0027): Prometheus with Grafana, Loki and Tempo, each from its pinned chart with its values
+# file and the image tags of versions.env (lib.sh, observability_addons and addon_pins). Grafana's dashboards are the
+# JSON files themselves, in one ConfigMap that its pod mounts, so it is made first; applied server-side, because a
+# client-side apply would also copy the whole JSON into an annotation, whose size is limited.
+step_observability() {
+    local release namespace var
+    apply_prometheus_crds
+    k -n observability create configmap newstore-dashboards --dry-run=client -o yaml \
+        --from-file="$repo_root/deploy/compose/grafana/dashboards/checkout.json" \
+        --from-file="$repo_root/deploy/compose/grafana/dashboards/kafka.json" \
+        | k apply --server-side -f - > /dev/null
+    echo "newstore-dashboards: $(k -n observability get configmap newstore-dashboards -o json | jq -r '.data | keys | join(", ")')"
+    while read -r release namespace var; do
+        # shellcheck disable=SC2046 # chart_args and addon_pins are several arguments
+        h upgrade --install "$release" $(chart_args "$var") --namespace "$namespace" \
+            -f "$repo_root/deploy/helm/addons/$release.yaml" $(addon_pins "$release") --wait --timeout 5m > /dev/null
+        echo "$release: ${!var}"
+    done < <(observability_addons)
+}
+
+# kube-prometheus-stack's CRDs that this cluster uses, from the pinned chart (helm show crds), applied one at a time
+# server-side; the chart's own crds part is off (deploy/helm/addons/kube-prometheus-stack.yaml). The API server keeps
+# every CRD's schema in memory, and the chart's ten came to 4.6 MB of YAML: installing them all at once took the
+# control plane node's pods to their 1,536 MiB fence and the API server was killed (measured, ADR 0027). The operator
+# starts a controller only for a CRD that is installed (prometheus-operator#6351), so Alertmanager, ThanosRuler,
+# PrometheusAgent and ScrapeConfig, which nothing here uses, are left out.
+prometheus_crds=(prometheuses servicemonitors podmonitors probes prometheusrules)
+apply_prometheus_crds() {
+    local crds name
+    # shellcheck disable=SC2046 # chart_args is several arguments
+    crds="$(helm show crds $(chart_args KUBE_PROMETHEUS_STACK_VERSION))"
+    for name in "${prometheus_crds[@]}"; do
+        # The document whose metadata.name is the CRD's (a line "  name: <plural>.monitoring.coreos.com").
+        awk -v want="$name.monitoring.coreos.com" '
+            /^---/ { if (hit) printf "%s", doc; doc = ""; hit = 0; next }
+            { doc = doc $0 "\n" }
+            $1 == "name:" && $2 == want { hit = 1 }
+            END { if (hit) printf "%s", doc }' <<<"$crds" | k apply --server-side -f - > /dev/null
+        k wait --for=condition=Established "crd/$name.monitoring.coreos.com" --timeout=1m > /dev/null
+    done
+    echo "kube-prometheus-stack's CRDs: ${prometheus_crds[*]}"
 }
 
 # newstore's own services, one release each in the order of services.txt (ADR 0029). The images are built and pushed
