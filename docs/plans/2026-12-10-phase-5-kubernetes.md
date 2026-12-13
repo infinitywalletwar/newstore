@@ -814,7 +814,7 @@ Load the three dashboards. Expected: `deploy/compose/grafana/check-dashboards.sh
 
 `kubectl top pods -n observability` after an hour with the system idle and after step 2's requests. Each pod must be under 80 % of its limit, and the namespace inside its quota; otherwise apply the cut list in order and say which cut. The numbers go into ADR 0027's note and the budget table.
 
-- [ ] **Step 6: CI, ADR, pull request**
+- [x] **Step 6: CI, ADR, pull request**
 
 1. **`kind-smoke`** gains: the three data sources are healthy, a trace of `gateway`, a line from the agent, the cluster dashboard's check.
 2. **ADR 0027:** a dated note: on the cluster Prometheus also scrapes what cannot push (kube-state-metrics, the kubelets, the operators); two collectors and why; the OpenTelemetry Operator and the collector's own cluster receivers as the alternatives not taken.
