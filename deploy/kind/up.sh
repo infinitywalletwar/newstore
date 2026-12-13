@@ -211,7 +211,16 @@ apply_prometheus_crds() {
             { doc = doc $0 "\n" }
             $1 == "name:" && $2 == want { hit = 1 }
             END { if (hit) printf "%s", doc }' <<<"$crds" | k apply --server-side -f - > /dev/null
-        k wait --for=condition=Established "crd/$name.monitoring.coreos.com" --timeout=1m > /dev/null
+        # Not kubectl wait: right after the apply a new CRD can have no conditions yet, and kubectl wait then fails at
+        # once ("<nil> is of the type <nil>", measured on a new cluster) instead of waiting.
+        for _ in $(seq 60); do
+            [ "$(k get crd "$name.monitoring.coreos.com" \
+                -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" = True ] && break
+            sleep 1
+        done
+        [ "$(k get crd "$name.monitoring.coreos.com" \
+            -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" = True ] \
+            || { echo "the CRD $name.monitoring.coreos.com is not Established after 60 s" >&2; exit 1; }
     done
     echo "kube-prometheus-stack's CRDs: ${prometheus_crds[*]}"
 }
