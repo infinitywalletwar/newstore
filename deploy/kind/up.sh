@@ -49,6 +49,13 @@ step_cluster() {
     install_platform_base
     check_the_fence
     check_the_api_server_memory
+    # The control plane node bind-mounts kubeadm's patches from the checkout that created it (cluster.yaml). kubeadm
+    # reads them only when it makes the node, but the bind stays: on OrbStack a container whose bind source was deleted
+    # started again and Docker made the path anew, empty (measured; other Docker engines may refuse to start it). So
+    # the cluster belongs to that checkout; to move it, recreate it from the checkout you keep (ADR 0028).
+    echo "the control plane node binds $(docker inspect "$cluster_name-control-plane" \
+        --format '{{range .Mounts}}{{if eq .Destination "/kind/kubeadm-patches"}}{{.Source}}{{end}}{{end}}'):" \
+        "keep that checkout while this cluster lives"
 }
 
 start_registry() {
