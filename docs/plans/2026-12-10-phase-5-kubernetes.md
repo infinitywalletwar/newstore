@@ -103,7 +103,7 @@ Found while writing this plan, and checked:
   | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 192 / 192; inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 64 / 128; Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 128 / 256; Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
-  | Observability | Prometheus 320 / 512; Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
+  | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
   | Comes and goes | k6 Job 512 / 1,024; one surge pod per rollout; autoscalers' extra copies; migration Jobs |
 
   A .NET pod's memory request equals its limit. It has a CPU request (50m to 200m) and no CPU limit, and sets `DOTNET_PROCESSOR_COUNT=2`. The media worker is the exception: a low request, a high limit, and a CPU limit as in Compose.
@@ -810,7 +810,7 @@ Request `https://localhost:8443/api/videos?q=marker-7c1e`. Read that trace from 
 
 Load the three dashboards. Expected: `deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards` finds the three uids, and every metric `cluster.json` names is in Prometheus. The checkout's metrics arrive with Task 8, so this step may list them as missing and must list nothing else. Break one name in a copy: the script names the panel. Commit: `feat(grafana): a dashboard for the cluster`.
 
-- [ ] **Step 5: Measure**
+- [x] **Step 5: Measure**
 
 `kubectl top pods -n observability` after an hour with the system idle and after step 2's requests. Each pod must be under 80 % of its limit, and the namespace inside its quota; otherwise apply the cut list in order and say which cut. The numbers go into ADR 0027's note and the budget table.
 
