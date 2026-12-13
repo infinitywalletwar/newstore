@@ -170,12 +170,12 @@ step_platform() {
     echo "platform: Postgres and Kafka are ready"
 }
 
-# The telemetry add-ons (ADR 0027): Prometheus with Grafana, Loki and Tempo, each from its pinned chart with its values
-# file and the image tags of versions.env (lib.sh, observability_addons and addon_pins). Grafana's dashboards are the
-# JSON files themselves (Compose's two and the cluster's own), in one ConfigMap that its pod mounts, so it is made
-# first; applied server-side, because a client-side apply would also copy the whole JSON into an annotation, whose
-# size is limited. A changed file reaches Grafana without a restart: the kubelet updates a mounted ConfigMap, and
-# Grafana reads its dashboard files again.
+# The telemetry add-ons (ADR 0027): Prometheus with Grafana, Loki, Tempo and the two collectors, each from its pinned
+# chart with its values file and the image tags of versions.env (lib.sh, observability_addons and addon_pins).
+# Grafana's dashboards are the JSON files themselves (Compose's two and the cluster's own), in one ConfigMap that its
+# pod mounts, so it is made first; applied server-side, because a client-side apply would also copy the whole JSON
+# into an annotation, whose size is limited. A changed file reaches Grafana without a restart (measured: 71 s): the
+# kubelet updates a mounted ConfigMap, and Grafana reads its dashboard files again.
 step_observability() {
     local release namespace var
     apply_prometheus_crds
@@ -194,11 +194,11 @@ step_observability() {
 }
 
 # kube-prometheus-stack's CRDs that this cluster uses, from the pinned chart (helm show crds), applied one at a time
-# server-side; the chart's own crds part is off (deploy/helm/addons/kube-prometheus-stack.yaml). The API server keeps
-# every CRD's schema in memory, and the chart's ten came to 4.6 MB of YAML: installing them all at once took the
-# control plane node's pods to their 1,536 MiB fence and the API server was killed (measured, ADR 0027). The operator
-# starts a controller only for a CRD that is installed (prometheus-operator#6351), so Alertmanager, ThanosRuler,
-# PrometheusAgent and ScrapeConfig, which nothing here uses, are left out.
+# server-side; the chart's own crds part is off (deploy/helm/addons/kube-prometheus-stack.yaml). The chart's ten came
+# to 4.6 MB of YAML, and installing all ten took the control plane node's pods to their 1,536 MiB fence and the API
+# server was killed (measured, ADR 0028's note of 2026-12-13). The operator starts a controller only for a CRD that is
+# installed (prometheus-operator#6351), so Alertmanager, AlertmanagerConfig, ThanosRuler, PrometheusAgent and
+# ScrapeConfig, which nothing here uses and which are 3.5 MB of the 4.6, are left out.
 prometheus_crds=(prometheuses servicemonitors podmonitors probes prometheusrules)
 apply_prometheus_crds() {
     local crds name

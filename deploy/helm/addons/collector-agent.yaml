@@ -16,6 +16,12 @@ image:
 resources:
   requests: { cpu: 20m, memory: 48Mi }
   limits: { memory: 96Mi }
+# The chart would set GOMEMLIMIT to 80 % of the limit (76 MiB). Measured with it, the agents' working set stayed at
+# 70 to 76 MiB while their memory limiter logged 25 to 30 MiB in use after each GC: the Go runtime kept what the limit
+# let it. A lower soft limit for the runtime keeps them under 80 % of the limit (ADR 0027).
+useGOMEMLIMIT: false
+extraEnvs:
+  - { name: GOMEMLIMIT, value: 60MiB }
 
 # The control plane node's taint keeps our services off it; the agent tolerates it, so the API server's, etcd's and
 # CoreDNS's logs are read too.

@@ -52,9 +52,9 @@ alternateConfig:
   processors:
     memory_limiter: { check_interval: 1s, limit_mib: 200, spike_limit_mib: 50 }   # as Compose, for the same 256 MiB limit
     batch: {}
-    # The front door's span carries the request's URL: Envoy's http.url, Nginx's http.target. A query string can hold what
-    # a user typed (a search) or a sign-in's state, so it is cut off before Tempo keeps the span for seven days. The
-    # access logs already leave it out (ADR 0024).
+    # The front door's span carries the request's URL: Envoy's http.url, Nginx's http.target. A query string can hold
+    # what a user typed (a search) or a sign-in's state, so it is cut off before Tempo keeps the span for seven days.
+    # The access logs already leave it out (ADR 0024).
     transform/drop_query:
       trace_statements:
         - context: span
