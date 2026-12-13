@@ -120,6 +120,23 @@ check_the_fence() {
     done
 }
 
+# kube-apiserver's soft memory limit for Go's runtime, from kubeadm's patch (deploy/kind/kubeadm-patches/): without it
+# the API server outgrew the control plane node's 1,536 MiB share while kube-prometheus-stack installed (ADR 0028's
+# note of 2026-12-13). Fails when the running API server has a different one, as on a cluster made before the patch
+# (then recreate it: deploy/kind/down.sh && deploy/kind/up.sh).
+check_the_api_server_memory() {
+    local want got runtime
+    want="$(awk '/name: GOMEMLIMIT/ { getline; print $2 }' "$kind_dir/kubeadm-patches/kube-apiserver+strategic.yaml")"
+    got="$(k -n kube-system get pod "kube-apiserver-$cluster_name-control-plane" \
+        -o jsonpath='{.spec.containers[0].env[?(@.name=="GOMEMLIMIT")].value}')"
+    runtime="$(k get --raw /metrics | awk '$1 == "go_gc_gomemlimit_bytes" { printf "%d", $2 }')"
+    echo "kube-apiserver: GOMEMLIMIT '$got' in its pod, $runtime bytes in its runtime; the patch says '$want'"
+    if [ -z "$want" ] || [ "$got" != "$want" ] || [ "$runtime" != "$(( ${want%MiB} * 1024 * 1024 ))" ]; then
+        echo "the API server has no GOMEMLIMIT of $want; recreate the cluster: deploy/kind/down.sh && deploy/kind/up.sh" >&2
+        return 1
+    fi
+}
+
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so

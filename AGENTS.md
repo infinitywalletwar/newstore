@@ -181,7 +181,7 @@ Phase 5 runs the system on a kind cluster. Its plan (`docs/plans/2026-12-10-phas
   - `deploy/kind/down.sh [--registry]`: deletes the cluster; with the flag, the registry container and its images too.
   - `deploy/kind/stop.sh` and `deploy/kind/start.sh`: stop the three node containers to free their memory, and start them again with everything on them (about a minute, ADR 0028). `start.sh` refuses to start beside Compose, as `up.sh` does.
   - `deploy/kind/images.sh`: builds every image with `docker compose build` and pushes it to the registry as `localhost:5001/newstore/<name>:<tag>`; its last line is the tag.
-  - `deploy/kind/check-cluster.sh`: proves the nodes, the fence, and `newstore`'s LimitRange, quota, pod security and default-deny policy by what each refuses (CI's `kind-smoke` runs it).
+  - `deploy/kind/check-cluster.sh`: proves the nodes, the fence (with the API server's `GOMEMLIMIT`, ADR 0028), and `newstore`'s LimitRange, quota, pod security and default-deny policy by what each refuses (CI's `kind-smoke` runs it).
   - `deploy/kind/check-data.sh`: proves the secret store and the data layer from pods: every `ExternalSecret` synced, a role refused by another service's database, Redis's password, and that a pod without the client label cannot open Floci's, Postgres's, Kafka's or Redis's port (CI's `kind-smoke` runs it).
 - **One task at a time owns the Mac's cluster;** the plan says which. A task that does not own it checks its work with `helm lint`, `helm template`, kubeconform and the kind jobs in CI, where every pull request gets a cluster of its own.
 - **Other projects on the Mac are never touched.** Never stop, restart or remove a container of `sql-labs` or `azure-local`.

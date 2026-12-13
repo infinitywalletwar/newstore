@@ -48,6 +48,7 @@ step_cluster() {
     use_registry_on_every_node
     install_platform_base
     check_the_fence
+    check_the_api_server_memory
 }
 
 start_registry() {
@@ -70,6 +71,7 @@ create_cluster() {
     sed -e "s|@NODE_IMAGE@|$KIND_NODE_IMAGE|" \
         -e "s|@CONTROL_PLANE_RESERVED@|$(( vm_mib - control_plane_share - memory_eviction_threshold ))|" \
         -e "s|@WORKER_RESERVED@|$(( vm_mib - worker_share - memory_eviction_threshold ))|" \
+        -e "s|@KUBEADM_PATCHES@|$kind_dir/kubeadm-patches|" \
         "$kind_dir/cluster.yaml" > "$config"
     echo "the VM has $vm_mib MiB; each node reserves all of it but its share"
     kind create cluster --config "$config" --wait 3m
@@ -212,10 +214,11 @@ apply_prometheus_crds() {
             $1 == "name:" && $2 == want { hit = 1 }
             END { if (hit) printf "%s", doc }' <<<"$crds" | k apply --server-side -f - > /dev/null
         # Not kubectl wait: right after the apply a new CRD can have no conditions yet, and kubectl wait then fails at
-        # once ("<nil> is of the type <nil>", measured on a new cluster) instead of waiting.
+        # once ("<nil> is of the type <nil>", measured on a new cluster) instead of waiting. The jsonpath fails the same
+        # way until the conditions exist, so its error is dropped and the loop asks again.
         for _ in $(seq 60); do
             [ "$(k get crd "$name.monitoring.coreos.com" \
-                -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" = True ] && break
+                -o jsonpath='{.status.conditions[?(@.type=="Established")].status}' 2> /dev/null)" = True ] && break
             sleep 1
         done
         [ "$(k get crd "$name.monitoring.coreos.com" \
