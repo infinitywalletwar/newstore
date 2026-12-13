@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the cluster by what it refuses: three Ready nodes on the pinned Kubernetes, each node's allocatable memory at
 # its share, the API server's GOMEMLIMIT (lib.sh, check_the_api_server_memory), and in the namespace newstore the
-# LimitRange's defaults, the quota, pod security and the default-deny NetworkPolicy. CI's kind-smoke runs it after up.sh; on the Mac it runs against the cluster up.sh made.
+# LimitRange's defaults, the quota, pod security and the default-deny NetworkPolicy. CI's kind-smoke runs it after
+# up.sh; on the Mac it runs against the cluster up.sh made.
 #
 # Usage: deploy/kind/check-cluster.sh   (removes the two pods and the policy it creates, also when it fails)
 set -euo pipefail
