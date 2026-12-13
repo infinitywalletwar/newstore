@@ -52,13 +52,21 @@ alternateConfig:
     health_check:
       endpoint: ${env:MY_POD_IP}:13133
   receivers:
-    # The preset writes the rest of this receiver (include, the parser, start_at); a value here replaces the preset's.
-    # Left out: newstore's pods, whose services already send their logs over OTLP (ADR 0003), and the agent's own
-    # files. The path is /var/log/pods/<namespace>_<pod>_<uid>/<container>/<n>.log.
+    # The preset writes the rest of this receiver (include, the parser, start_at); a value here replaces the
+    # preset's, whose exclude held the collector's own files. A file's path is
+    # /var/log/pods/<namespace>_<pod>_<uid>/<container>/<n>.log, so a pod is left out by its namespace and name: its
+    # labels are not in the path, and reading them takes the k8s_attributes processor, which "uses the kubernetes API
+    # to discover all pods running in a cluster" (its README), from each of the three agents. Left out:
+    # - the pods whose .NET services send their logs over OTLP (ADR 0003): every pod in newstore, and FakePay in
+    #   stubs. web, in newstore too, is Nginx serving files: it sends no logs over OTLP, so its lines reach Loki by
+    #   neither way;
+    # - both collectors' own files, the collector's and the agents' (the pods named collector-*), so a line about a
+    #   failed export does not go back through the collector it failed in.
     file_log:
       exclude:
         - /var/log/pods/newstore_*/*/*.log
-        - /var/log/pods/observability_collector-agent-*/*/*.log
+        - /var/log/pods/stubs_fakepay-*/*/*.log
+        - /var/log/pods/observability_collector-*/*/*.log
   processors:
     memory_limiter: { check_interval: 1s, limit_mib: 72, spike_limit_mib: 18 }   # 75 % and 19 % of the 96 MiB limit
     batch: {}
