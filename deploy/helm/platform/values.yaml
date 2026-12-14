@@ -22,12 +22,15 @@ namespaces:
     keda: {}
 
 # A ResourceQuota on memory per namespace: its pods at rest plus headroom (the Phase 5 plan's Global Constraints).
-# newstore's 1,248 MiB of headroom is for the k6 Job, a surge pod and the autoscalers' extra copies. Each namespace
-# with a quota also gets a LimitRange, so a pod that names no resources gets the defaults instead of a refusal.
+# newstore's 1,248 MiB of headroom is for the k6 Job, a surge pod and the autoscalers' extra copies. Its limits were
+# 6,912 until wave C put Media's worker (a 1,536 MiB limit, for FFmpeg) beside the k6 Job: at rest 4,896 + that surge
+# pod + the Job's 1,024 = 7,456, rounded up to 7,488. A quota admits pods; the fence still caps the memory. Each
+# namespace with a quota also gets a LimitRange, so a pod that names no resources gets the defaults instead of a
+# refusal.
 quotas:
   enabled: false
   list:
-    newstore: { requests: 5120Mi, limits: 6912Mi }
+    newstore: { requests: 5120Mi, limits: 7488Mi }
     data: { requests: 1408Mi, limits: 1920Mi }
     identity: { requests: 704Mi, limits: 1088Mi }
     stubs: { requests: 448Mi, limits: 768Mi }
