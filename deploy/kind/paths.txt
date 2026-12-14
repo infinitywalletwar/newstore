@@ -39,6 +39,14 @@ newstore/orders payments.newstore:8080 allow
 stubs/fakepay payments.newstore:8080 allow
 newstore/gateway payments.newstore:8080 deny
 
+# Media: the gateway only (uploads, a video's files). The worker has no port.
+newstore/gateway media.newstore:8080 allow
+newstore/orders media.newstore:8080 deny
+
+# Delivery: the gateway only (the warehouse, the tracking hub). The courier has no port.
+newstore/gateway delivery.newstore:8080 allow
+newstore/catalog delivery.newstore:8080 deny
+
 # FakePay admits any sender (callers.anyone): a browser reaches its pay page through the node port from an address we
 # cannot name. Only two pods need it: Payments (the API) and, under the load values, k6 (the test endpoint). So no
 # caller can be refused here; a tighter policy would admit those two and the node port's visitors only.
@@ -52,6 +60,8 @@ newstore/catalog keycloak.identity:8080 allow
 newstore/inventory keycloak.identity:8080 allow
 newstore/orders keycloak.identity:8080 allow
 newstore/payments keycloak.identity:8080 allow
+newstore/media keycloak.identity:8080 allow
+newstore/delivery keycloak.identity:8080 allow
 newstore/k6 keycloak.identity:8080 allow
 stubs/fakepay keycloak.identity:8080 deny
 
@@ -61,10 +71,16 @@ newstore/catalog postgres-rw.data:5432 allow
 newstore/inventory postgres-rw.data:5432 allow
 newstore/orders postgres-rw.data:5432 allow
 newstore/payments postgres-rw.data:5432 allow
+newstore/media postgres-rw.data:5432 allow
+newstore/media-worker postgres-rw.data:5432 allow
+newstore/delivery postgres-rw.data:5432 allow
+newstore/delivery-courier postgres-rw.data:5432 allow
 newstore/catalog-migrate postgres-rw.data:5432 allow
 newstore/inventory-migrate postgres-rw.data:5432 allow
 newstore/orders-migrate postgres-rw.data:5432 allow
 newstore/payments-migrate postgres-rw.data:5432 allow
+newstore/media-worker-migrate postgres-rw.data:5432 allow
+newstore/delivery-migrate postgres-rw.data:5432 allow
 identity/keycloak postgres-rw.data:5432 allow
 cnpg-system/cloudnative-pg postgres-rw.data:5432 allow
 newstore/orders-without-postgres-client postgres-rw.data:5432 deny
@@ -74,15 +90,25 @@ newstore/catalog kafka-kafka-bootstrap.data:9092 allow
 newstore/inventory kafka-kafka-bootstrap.data:9092 allow
 newstore/orders kafka-kafka-bootstrap.data:9092 allow
 newstore/payments kafka-kafka-bootstrap.data:9092 allow
+newstore/media kafka-kafka-bootstrap.data:9092 allow
+newstore/media-worker kafka-kafka-bootstrap.data:9092 allow
+newstore/delivery kafka-kafka-bootstrap.data:9092 allow
+newstore/delivery-courier kafka-kafka-bootstrap.data:9092 allow
 keda/keda-operator kafka-kafka-bootstrap.data:9092 allow
 newstore/gateway kafka-kafka-bootstrap.data:9092 deny
 
-# Redis: Catalog's cache and the gateway's sessions.
+# Redis: Catalog's cache, the gateway's sessions and Delivery's SignalR backplane. Media does not use it.
 newstore/catalog redis.data:6379 allow
 newstore/gateway redis.data:6379 allow
+newstore/delivery redis.data:6379 allow
 newstore/orders redis.data:6379 deny
+newstore/media redis.data:6379 deny
 
-# Floci: External Secrets (the store) and the seed Job (it fills the store).
+# Floci: External Secrets (the store), the seed Job (it fills the store) and Media's two workloads (S3). No other
+# newstore pod.
 external-secrets/external-secrets floci.stubs:4566 allow
 stubs/secret-seed floci.stubs:4566 allow
+newstore/media floci.stubs:4566 allow
+newstore/media-worker floci.stubs:4566 allow
+newstore/catalog floci.stubs:4566 deny
 stubs/stranger floci.stubs:4566 deny

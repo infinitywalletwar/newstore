@@ -177,7 +177,7 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 
 | Namespace | Holds | Pod security (enforce) | Quota: requests / limits, MiB |
 |---|---|---|---|
-| `newstore` | our services | `restricted` | 5,120 / 6,912 |
+| `newstore` | our services | `restricted` | 5,120 / 7,488 (6,912 until wave C's Media worker) |
 | `data` | Postgres, Kafka, Redis | `restricted`; Task 4's fallback is `baseline` | 1,408 / 1,920 |
 | `identity` | Keycloak | `baseline` | 704 / 1,088 |
 | `stubs` | Floci, FakePay, the seed Job | `baseline` | 448 / 768 |
@@ -853,19 +853,19 @@ Branch `phase-5/checkout`. Uses CI first, then the Mac's cluster after Task 7 ha
 
 Write the three assertion files, `paths.txt` and the connection rule. Expected: `check-charts.sh` fails on the missing charts; `check-budget.sh` with a pool of 20 planted for `orders` fails and names the role and the sum.
 
-- [ ] **Step 2: The three charts**
+- [x] **Step 2: The three charts**
 
 Write them. Expected: the three checks pass. In the kind job: the three hooks complete, five pods are ready, and `kubectl get pods -n newstore` shows no restart. Commit: `feat(helm): charts for Inventory, Orders and Payments`.
 
-- [ ] **Step 3: Every path, and no other (Decision 17)**
+- [x] **Step 3: Every path, and no other (Decision 17)**
 
 `deploy/kind/check-policies.sh`. Expected: every `allow` line connects, every `deny` line does not, and the script prints the table. Two cases must be in it: a pod with Orders' labels cannot open Catalog's database port without the Postgres label, and the migration Job's labels can (call 4). Commit: `test(kind): every allowed path connects and a refused caller does not`.
 
-- [ ] **Step 4: One load test by hand**
+- [ ] **Step 4: One load test by hand** (ran 2026-12-14: copy numbers held, the burst timed out on saturated pools; ADR 0002's measured note, carried to Task 11)
 
 On the Mac: `deploy/kind/up.sh --values load`, then `deploy/kind/k6.sh last-copy.js`. Expected: the correctness thresholds pass (10 sold of 1,000, numbers 1 to 10, the expiry scenario); no pod has `OOMKilled` in its last state; no restart. Record the latency lines and `kubectl top pods` at the burst; they are not a gate here, Task 11 sets the gate. Read `SELECT datname, count(*) FROM pg_stat_activity GROUP BY 1` during the steady load and put it next to the budget.
 
-- [ ] **Step 5: CI, ADR, pull request**
+- [x] **Step 5: CI, ADR, pull request**
 
 1. **`kind-smoke`** gains: `service-token.sh` with the secret from `orders-client`; `check-policies.sh`; "every Deployment is Available and no pod has restarted". `telemetry.sh` asks for a trace, a log line and lag of `orders`, which only a purchase makes, so it joins with Task 11's load test.
 2. **ADR 0002:** a dated note: why 132 of 200 no longer holds, the table of Global Constraints with the measured counts of step 4, `max_connections` 250, and PgBouncer (CloudNativePG's `Pooler`) and RDS Proxy as the answers when pods outgrow it.
