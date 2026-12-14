@@ -1,0 +1,33 @@
+# Payments: what the service decides, the provider's payments and its webhook (ADR 0014). The environment's addresses
+# come from deploy/helm/env/kind.yaml (.Values.env), and the library chart newstore-service writes the objects.
+# Settings are compose.yaml's for payments, with the cluster's addresses.
+workloads:
+  payments:
+    component: api
+    image: payments
+    args: []
+    service: true
+    nodePort: 0
+    # One copy (Global Constraints, "Who scales").
+    replicas: 1
+    resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 192Mi } }
+    config:
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # The issuer is appsettings.json's public one; the keys come from the address a pod can reach (ADR 0012).
+      Auth__Audience: payments
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+      Payments__Provider__BaseUrl: "{{ .Values.env.fakepayUrl }}"
+    secrets:
+      - { env: ConnectionStrings__Payments, secret: payments-db, key: connection-string }
+      - { env: Payments__Provider__ApiKey, secret: payments-fakepay, key: api-key }
+      - { env: Payments__Provider__WebhookSecret, secret: payments-fakepay, key: webhook-secret }
+    clients: { postgres: true, kafka: true, redis: false }
+    # Orders creates payments; FakePay sends its webhook from stubs.
+    callers: { workloads: [orders, stubs/fakepay], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 1, max: 1, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+# compose.yaml's payments-migrate runs migrate.
+migration: { enabled: true, workload: payments, args: [migrate] }

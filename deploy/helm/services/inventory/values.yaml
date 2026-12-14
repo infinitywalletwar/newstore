@@ -1,0 +1,34 @@
+# Inventory: what the service decides. The environment's addresses come from deploy/helm/env/kind.yaml (.Values.env),
+# and the library chart newstore-service writes the objects. Settings are compose.yaml's for inventory, with the
+# cluster's addresses.
+workloads:
+  inventory:
+    component: api
+    image: inventory
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 320Mi }, limits: { memory: 320Mi } }
+    config:
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # Tokens carry the public issuer; the keys come from the address a pod can reach (ADR 0012).
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+      # Inventory asks Catalog who owns a video, with its own client's token (ADR 0012, ADR 0016).
+      Auth__ClientId: inventory
+      Auth__TokenEndpoint: "{{ .Values.env.keycloakUrl }}/realms/newstore/protocol/openid-connect/token"
+      Services__Catalog: http://catalog:8080
+    secrets:
+      - { env: ConnectionStrings__Inventory, secret: inventory-db, key: connection-string }
+      - { env: Auth__ClientSecret, secret: inventory-client, key: client-secret }
+    clients: { postgres: true, kafka: true, redis: false }
+    # The gateway routes the warehouse and the copies; Orders reserves and releases copies.
+    callers: { workloads: [gateway, orders], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+# compose.yaml's inventory-migrate runs migrate seed.
+migration: { enabled: true, workload: inventory, args: [migrate, seed] }

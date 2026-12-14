@@ -1,0 +1,8 @@
+# The last-copy load test (up.sh --values load): what compose.load.yaml changes for Orders. The policy stays as it is:
+# k6 calls the gateway, never Orders itself.
+workloads:
+  orders:
+    config:
+      # The k6 client (tests/load/keycloak.js) signs users in like the gateway does, so a user's token from it is
+      # taken too.
+      Auth__UserClients__1: k6

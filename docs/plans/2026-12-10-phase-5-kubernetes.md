@@ -849,7 +849,7 @@ Branch `phase-5/checkout`. Uses CI first, then the Mac's cluster after Task 7 ha
 |---|---|---|
 | The services' limits hold under the load test (no OOM kill) | 4 | Raise the limit from the headroom, and change the table in this pull request |
 
-- [ ] **Step 1: Failing checks**
+- [x] **Step 1: Failing checks**
 
 Write the three assertion files, `paths.txt` and the connection rule. Expected: `check-charts.sh` fails on the missing charts; `check-budget.sh` with a pool of 20 planted for `orders` fails and names the role and the sum.
 
