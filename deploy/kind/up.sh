@@ -168,9 +168,13 @@ step_stubs() {
 # The release platform: the secret store with its ExternalSecrets, and the data layer. Helm's --wait does not know
 # when an operator has finished, so each custom resource is waited for by its own condition.
 step_platform() {
+    # --values load turns on the load test's part (Keycloak's admin for the Job k6, deploy/kind/k6.sh).
+    local load_test=false
+    [ "$values" = load ] && load_test=true
     # shellcheck disable=SC2046 # platform_pins is several options
     h upgrade --install platform "$repo_root/deploy/helm/platform" --namespace default \
-        -f "$repo_root/deploy/helm/platform/profiles/main.yaml" $(platform_pins) --wait --timeout 10m > /dev/null
+        -f "$repo_root/deploy/helm/platform/profiles/main.yaml" $(platform_pins) --set "loadTest.enabled=$load_test" \
+        --wait --timeout 10m > /dev/null
     k wait --for=condition=Ready clustersecretstore/newstore --timeout=2m > /dev/null
     k wait --for=condition=Ready externalsecret --all -A --timeout=2m > /dev/null
     echo "platform: the store is valid and every ExternalSecret is synced"

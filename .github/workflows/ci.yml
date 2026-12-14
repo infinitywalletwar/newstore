@@ -430,8 +430,8 @@ jobs:
         # ADR 0027 on the cluster, asked through Grafana on 3000 as telemetry.sh asks: the three data sources are healthy;
         # a search through the front door leaves a trace in which Envoy's front-door span is the gateway's ancestor; Loki
         # has a line from the Postgres pod, which only the agents read (Postgres does not speak OTLP); and the cluster
-        # dashboard is loaded with every metric it names in Prometheus. Until Task 8 installs the checkout, the metrics
-        # of Compose's two dashboards are absent, so only a complaint about them is let through.
+        # dashboard is loaded with every metric it names in Prometheus. No step of this job buys anything, so the
+        # metrics of Compose's two dashboards (checkout, Kafka) are absent, and only a complaint about them is let through.
         run: |
           kubectl get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
           grafana=http://localhost:3000/api/datasources
@@ -458,12 +458,43 @@ jobs:
           # A missing dashboard, a name of cluster.json or a failed request is any other line. (Not "! grep": bash's
           # set -e ignores a command whose status ! inverts.)
           if grep -v -E '^(checkout|kafka)\.json, panel ' dashboards.txt; then exit 1; fi
+      - name: Inventory, Orders and Payments run on the cluster
+        # Their three migration hooks completed, and five pods are ready: two of Inventory and Orders, one of Payments.
+        run: |
+          kubectl -n newstore wait --for=condition=Complete job/inventory-migrate job/orders-migrate job/payments-migrate --timeout=60s
+          for deployment in inventory orders payments; do
+            kubectl -n newstore rollout status "deploy/$deployment" --timeout=180s
+          done
+          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o wide
+          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o json | jq -e '
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 5' > /dev/null
+      - name: Every path of paths.txt, and no other
+        # Decision 17: a throwaway pod with each caller's labels tries each callee's port; an allow line must connect and a
+        # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
+        # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
+        run: deploy/kind/check-policies.sh --values load
+      - name: Every Deployment is Available and no pod of ours has restarted
+        # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod), in newstore and stubs.
+        run: |
+          kubectl wait --for=condition=Available deployment --all -A --timeout=180s
+          kubectl get pods -n newstore -o wide
+          # A restarted container prints its pod, its count and why it last stopped (OOMKilled, Error); none may.
+          for namespace in newstore stubs; do
+            kubectl -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
+              .items[] | select(.status.phase == "Running") | .metadata.name as $pod | .status.containerStatuses[]
+              | select(.restartCount > 0)
+              | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
+          done | tee restarts.txt
+          [ ! -s restarts.txt ]
       - name: Show the cluster
         if: failure()
         run: |
           kubectl get pods -A -o wide
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
           kubectl -n newstore logs job/catalog-migrate --tail=40 || true
+          kubectl -n newstore logs job/inventory-migrate --tail=40 || true
+          kubectl -n newstore logs job/orders-migrate --tail=40 || true
+          kubectl -n newstore logs job/payments-migrate --tail=40 || true
           kubectl -n stubs logs job/secret-seed --tail=20 || true
           kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true

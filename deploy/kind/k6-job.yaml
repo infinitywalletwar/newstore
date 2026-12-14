@@ -1,0 +1,65 @@
+# The Job k6: one run of a load test from tests/load/, inside the cluster, as compose.load.yaml's k6 service runs it on
+# Compose. deploy/kind/k6.sh applies it after setting the image (K6_IMAGE) and the args (the script and its -e options),
+# and makes the ConfigMap k6-scripts it mounts.
+#
+# The name k6 matters: the Job controller labels its pod batch.kubernetes.io/job-name=k6, the one label the gateway's
+# policy admits under the load values (callers.k6). The pod sets no label of its own.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6
+  namespace: newstore
+  labels:
+    app.kubernetes.io/name: k6
+    app.kubernetes.io/part-of: newstore
+    app.kubernetes.io/component: load-test
+spec:
+  # One try: a second run would buy from the same editions and prove nothing. A run lasts a few minutes.
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # newstore enforces the restricted Pod Security Standard. The image's user is k6, uid 12345 (docker image inspect).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: k6
+          image: K6_IMAGE   # k6.sh sets it from deploy/kind/versions.env
+          args: []          # k6.sh sets them: run, the script, its -e options
+          env:
+            # The same addresses compose.load.yaml gives the test, inside the cluster. k6 reads the container's
+            # environment as __ENV, and a -e option of the same name wins (measured with grafana/k6:2.4.0). Quoted: the
+            # Mac's Ruby 2.6 YAML parser, which k6.sh reads this file with, refuses a ":" in a flow mapping.
+            - { name: BASE_URL, value: "http://gateway:8080" }
+            - { name: FAKEPAY_URL, value: "http://fakepay.stubs:8080" }
+            - { name: KEYCLOAK_URL, value: "http://keycloak.identity:8080" }
+            # The sample creator orbital-kitchen signs in to create the test editions; a sample user's password is its
+            # username (test data, ADR 0031).
+            - { name: CREATOR_PASSWORD, value: orbital-kitchen }
+            # The latency bounds the Phase 5 plan starts kind at (Global Constraints); Task 11 measures and sets kind's
+            # own. The correctness thresholds do not change.
+            - { name: P99_MS, value: "3500" }
+            - { name: BURST_P99_MS, value: "8000" }
+            # setup() creates the client k6 and the buyers through Keycloak's admin API (tests/load/keycloak.js).
+            - name: KEYCLOAK_ADMIN_USER
+              valueFrom: { secretKeyRef: { name: k6-keycloak-admin, key: username } }
+            - name: KEYCLOAK_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: k6-keycloak-admin, key: password } }
+          # The Phase 5 budget for the Job: 512 / 1,024 MiB (Compose's limit is 1 GiB; its peak was 613 MiB).
+          resources:
+            requests: { cpu: 500m, memory: 512Mi }
+            limits: { memory: 1024Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+      volumes:
+        - name: scripts
+          configMap: { name: k6-scripts }

@@ -162,6 +162,11 @@ keycloak:
       gateway.envoyproxy.io/owning-gateway-namespace: edge
   route: { gateway: newstore, namespace: edge, listener: keycloak }
 
+# The last-copy load test's part (templates/load-test.yaml): Keycloak's admin for the Job k6, as k6-keycloak-admin in
+# newstore. No profile turns it on: up.sh does, with --values load only.
+loadTest:
+  enabled: false
+
 # The front door (templates/gateway.yaml, ADR 0032): the GatewayClass, the proxies' EnvoyProxy, the Gateway newstore in
 # edge, the CA and its issuers, and the edge's ClientTrafficPolicy. Needs the add-ons Envoy Gateway and cert-manager.
 # The EnvoyProxy's tracing backend is the collector (deploy/helm/addons/collector.yaml): until up.sh's step

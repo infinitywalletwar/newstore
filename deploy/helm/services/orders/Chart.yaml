@@ -1,0 +1,9 @@
+apiVersion: v2
+name: orders
+description: Orders, the checkout saga (ADR 0017). Everything but its values comes from newstore-service.
+type: application
+version: 0.1.0
+dependencies:
+  - name: newstore-service
+    version: 0.1.0
+    repository: file://../../newstore-service

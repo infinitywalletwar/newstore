@@ -1,0 +1,13 @@
+# The last-copy load test (up.sh --values load): what compose.load.yaml changes for Inventory. The policy stays as it
+# is: k6 calls the gateway, never Inventory itself.
+workloads:
+  inventory:
+    config:
+      # 30 s, so the expiry scenario runs in half a minute; deploy/kind/k6.sh passes the same RESERVATION_TTL_SECONDS
+      # (compose.load.yaml says why 30 s).
+      Inventory__ReservationTtl: "00:00:30"
+      Inventory__ExpirySweepInterval: "00:00:01"   # last-copy.js assumes 1 s (SWEEP_SECONDS)
+      Inventory__ReserveStrategy: ConditionalUpdate
+      # The k6 client (tests/load/keycloak.js) signs users in like the gateway does, so a user's token from it is
+      # taken too.
+      Auth__UserClients__1: k6

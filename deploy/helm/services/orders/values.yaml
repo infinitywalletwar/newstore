@@ -1,0 +1,37 @@
+# Orders: what the service decides, the checkout saga (ADR 0017). The environment's addresses come from
+# deploy/helm/env/kind.yaml (.Values.env), and the library chart newstore-service writes the objects. Settings are
+# compose.yaml's for orders, with the cluster's addresses.
+workloads:
+  orders:
+    component: api
+    image: orders
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 320Mi }, limits: { memory: 320Mi } }
+    config:
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # Tokens carry the public issuer; the keys come from the address a pod can reach (ADR 0012).
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+      # Orders' own client, for calls to Inventory and Payments.
+      Auth__ClientId: orders
+      Auth__TokenEndpoint: "{{ .Values.env.keycloakUrl }}/realms/newstore/protocol/openid-connect/token"
+      Services__Inventory: http://inventory:8080
+      Services__Payments: http://payments:8080
+      # The provider's page sends the buyer back to the app, at the public origin.
+      Orders__WebBaseUrl: "{{ .Values.env.publicOrigin }}"
+    secrets:
+      - { env: ConnectionStrings__Orders, secret: orders-db, key: connection-string }
+      - { env: Auth__ClientSecret, secret: orders-client, key: client-secret }
+    clients: { postgres: true, kafka: true, redis: false }
+    # The gateway routes the shop's purchases; nothing else calls Orders.
+    callers: { workloads: [gateway], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+# compose.yaml's orders-migrate runs migrate.
+migration: { enabled: true, workload: orders, args: [migrate] }
