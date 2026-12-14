@@ -1,0 +1,54 @@
+# Delivery: one service in two roles, so one chart with two workloads and one migration. delivery serves the API and the
+# tracking hub and makes a shipment from Orders' ShipmentRequested; delivery-courier walks the shipments and produces
+# each position to delivery.positions. Settings are compose.yaml's, with the cluster's addresses.
+workloads:
+  delivery:
+    component: api
+    image: delivery
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 2
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
+    config:
+      Delivery__Role: Api
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # Tokens carry the public issuer; the keys come from the address a pod can reach (ADR 0012). Delivery calls no
+      # service, so it has no client of its own.
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+    secrets:
+      - { env: ConnectionStrings__Delivery, secret: delivery-db, key: connection-string }
+      # The SignalR backplane: a position one pod consumes reaches a browser connected to the other.
+      - { env: ConnectionStrings__Redis, secret: redis-connection, key: connection-string }
+    clients: { postgres: true, kafka: true, redis: true }
+    callers: { workloads: [gateway], envoy: false, k6: false, anyone: false }
+    # Fixed at two until Task 11 gives it a ScaledObject.
+    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+  delivery-courier:
+    component: courier
+    image: delivery
+    args: []
+    # No Service: it serves no API. The pod still listens on 8080 for its probes.
+    service: false
+    nodePort: 0
+    replicas: 1
+    resources: { requests: { cpu: 50m, memory: 160Mi }, limits: { memory: 160Mi } }
+    config:
+      Delivery__Role: Courier
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+    secrets:
+      - { env: ConnectionStrings__Delivery, secret: delivery-courier-db, key: connection-string }
+    clients: { postgres: true, kafka: true, redis: false }
+    callers: { workloads: [], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 1, max: 1, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    # Nothing sends it traffic, so there are no endpoints to wait for: no preStop sleep, and a stop is the host's alone.
+    shutdown: { preStopSeconds: 0 }
+# One migration for the service, run with the API's image, settings and resources. Delivery has no seed.
+migration: { enabled: true, workload: delivery, args: [migrate] }

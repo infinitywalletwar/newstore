@@ -1,0 +1,79 @@
+# Media: one service in two roles (ADR 0020), so one chart with two workloads and one migration. media serves the API and
+# signs the part URLs of resumable uploads; media-worker claims processing jobs and runs FFmpeg. The environment's
+# addresses come from deploy/helm/env/kind.yaml (.Values.env). Settings are compose.yaml's, with the cluster's addresses.
+workloads:
+  media:
+    component: api
+    image: media
+    args: []
+    service: true
+    nodePort: 0
+    replicas: 1
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
+    config:
+      Media__Role: Api
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # Tokens carry the public issuer; the keys come from the address a pod can reach (ADR 0012).
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+      Auth__Audience: media
+      # Media's own client, for calls to Catalog; its secret is media-client.
+      Auth__ClientId: media
+      Auth__TokenEndpoint: "{{ .Values.env.keycloakUrl }}/realms/newstore/protocol/openid-connect/token"
+      Services__Catalog: http://catalog:8080
+      # The address a pod uses, and the one a browser's part URLs are signed for.
+      Media__Storage__ServiceUrl: "{{ .Values.env.s3Url }}"
+      Media__Storage__PublicServiceUrl: "{{ .Values.env.s3PublicUrl }}"
+    secrets:
+      - { env: ConnectionStrings__Media, secret: media-db, key: connection-string }
+      - { env: Auth__ClientSecret, secret: media-client, key: client-secret }
+      - { env: Media__Storage__AccessKey, secret: media-s3, key: access-key }
+      - { env: Media__Storage__SecretKey, secret: media-s3, key: secret-key }
+    clients: { postgres: true, kafka: true, redis: false }
+    callers: { workloads: [gateway], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 1, max: 1, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    shutdown: {}
+  media-worker:
+    component: worker
+    image: media-worker
+    args: []
+    # No Service: nobody calls the worker. The pod still listens on 8080 for its probes.
+    service: false
+    nodePort: 0
+    replicas: 1
+    # A low request and a high limit, as the plan's exception for FFmpeg's bursts; the CPU limit is Compose's.
+    resources: { requests: { cpu: 200m, memory: 512Mi }, limits: { cpu: "4", memory: 1536Mi } }
+    config:
+      Media__Role: Worker
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      Media__Storage__ServiceUrl: "{{ .Values.env.s3Url }}"
+      Media__Storage__PublicServiceUrl: "{{ .Values.env.s3PublicUrl }}"
+      # The root filesystem is read-only, so FFmpeg's files go to the emptyDir below.
+      Media__Processing__WorkDirectory: /work
+      # Read by the seed only, which the migration Job runs from this workload's settings: the bucket's CORS.
+      Media__Storage__CorsOrigins__0: "{{ .Values.env.publicOrigin }}"
+      Media__Storage__CorsOrigins__1: https://localhost:4200
+    secrets:
+      - { env: ConnectionStrings__Media, secret: media-worker-db, key: connection-string }
+      - { env: Media__Storage__AccessKey, secret: media-s3, key: access-key }
+      - { env: Media__Storage__SecretKey, secret: media-s3, key: secret-key }
+    # The work directory, bounded: an encode that writes more is evicted, not left to fill the node's disk.
+    emptyDirs:
+      - { name: work, mountPath: /work, sizeLimit: 2Gi }
+    clients: { postgres: true, kafka: true, redis: false }
+    callers: { workloads: [], envoy: false, k6: false, anyone: false }
+    autoscaling: { mode: none, min: 1, max: 1, cpuPercent: 70, kafka: {} }
+    routes: []
+    probes: {}
+    # Nothing sends it traffic, so there are no endpoints to wait for: no preStop sleep, and a stop is the host's alone.
+    shutdown: { preStopSeconds: 0 }
+# One migration for the service. The seed encodes the HLS sample with FFmpeg, so the Job runs the worker's image and its
+# settings, with room for the encode (ADR 0020) and a smaller request than the worker's.
+migration:
+  enabled: true
+  workload: media-worker
+  args: [migrate, seed]
+  resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1024Mi } }

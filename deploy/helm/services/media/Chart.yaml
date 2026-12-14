@@ -1,0 +1,9 @@
+apiVersion: v2
+name: media
+description: Media, newstore's resumable uploads and video processing, as the API and the worker. Everything but its values comes from newstore-service.
+type: application
+version: 0.1.0
+dependencies:
+  - name: newstore-service
+    version: 0.1.0
+    repository: file://../../newstore-service

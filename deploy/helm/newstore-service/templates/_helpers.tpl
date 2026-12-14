@@ -66,6 +66,17 @@ app.kubernetes.io/component: {{ .component }}
 {{- fail (printf "workloads.%s.routes[%d] needs a name and at least one path: { name: <HTTPRoute>, paths: [/prefix] }." $name $index) }}
 {{- end }}
 {{- end }}
+{{- range $index, $dir := $w.emptyDirs }}
+{{- if not (and $dir.name $dir.mountPath) }}
+{{- fail (printf "workloads.%s.emptyDirs[%d] needs a name and a mountPath: { name: work, mountPath: /work, sizeLimit: 2Gi }." $name $index) }}
+{{- end }}
+{{- if eq (toString $dir.name) "tmp" }}
+{{- fail (printf "workloads.%s.emptyDirs[%d] is named tmp: that is the volume at /tmp that the library always adds; pick another name." $name $index) }}
+{{- end }}
+{{- if not $dir.sizeLimit }}
+{{- fail (printf "workloads.%s.emptyDirs[%d] (%s) has no sizeLimit: an emptyDir with no limit can fill the node's disk." $name $index (toString $dir.name)) }}
+{{- end }}
+{{- end }}
 {{- $callers := $w.callers | default dict }}
 {{- if and $w.routes (not $callers.envoy) }}
 {{- fail (printf "workloads.%s has routes but callers.envoy is false: the network policy would refuse the Envoy proxies the routes send to." $name) }}

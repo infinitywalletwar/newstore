@@ -1,0 +1,4 @@
+# Wrong values the library must refuse (check-charts.sh): helm template options, " # ", and the sentence it must print.
+--set-json workloads.media-worker.emptyDirs=[{"name":"work","mountPath":"/work"}] # workloads.media-worker.emptyDirs[0] (work) has no sizeLimit: an emptyDir with no limit can fill the node's disk.
+--set-json workloads.media-worker.emptyDirs=[{"name":"tmp","mountPath":"/work","sizeLimit":"1Gi"}] # workloads.media-worker.emptyDirs[0] is named tmp: that is the volume at /tmp that the library always adds; pick another name.
+--set-json workloads.media-worker.emptyDirs=[{"name":"work","sizeLimit":"1Gi"}] # workloads.media-worker.emptyDirs[0] needs a name and a mountPath
