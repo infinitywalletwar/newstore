@@ -37,17 +37,23 @@ The stack runs one PostgreSQL server. `deploy/compose/postgres/init.sql` creates
 
 | Workload | Pool | Pods at most (planned) | Planned | Rendered now | Measured under load (step 4 of Task 8) |
 |---|---|---|---|---|---|
-| orders | 10 | 4 | 48 | 36 (2 + 1 surge) | not yet measured |
-| inventory | 10 | 4 | 48 | 36 (2 + 1 surge) | not yet measured |
-| catalog | 5 | 4 | 28 | 21 (2 + 1 surge) | not yet measured |
-| delivery | 5 | 4 | 28 | 28 (no chart yet) | not yet measured |
-| payments | 8 | 2 | 20 | 20 (1 + 1 surge) | not yet measured |
-| media | 8 | 2 | 20 | 20 (no chart yet) | not yet measured |
-| media-worker, delivery-courier | 4 | 2 | 12 each | 12 each (no chart yet) | not yet measured |
-| Keycloak | 15 | 1 | 15 | 15 | not yet measured |
+| orders | 10 | 4 | 48 | 36 (2 + 1 surge) | 23 |
+| inventory | 10 | 4 | 48 | 36 (2 + 1 surge) | 22 |
+| catalog | 5 | 4 | 28 | 21 (2 + 1 surge) | 6 |
+| delivery | 5 | 4 | 28 | 21 (2 + 1 surge) | 7, with the courier (one database) |
+| payments | 8 | 2 | 20 | 20 (1 + 1 surge) | 9 |
+| media | 8 | 2 | 20 | 20 (1 + 1 surge) | 5, with the worker (one database) |
+| media-worker, delivery-courier | 4 | 2 | 12 each | 12 each (1 + 1 surge) | in their service's row |
+| Keycloak | 15 | 1 | 15 | 15 | 15, its whole pool |
 | Migration Jobs, the operator and superuser slots | | | 15 | 15 | |
-| **Total** | | | **246** | **215** | |
+| **Total** | | | **246** | **208** | **88** at the busiest sample |
 
 "Planned" is the Phase 5 plan's table, with each autoscaler at its maximum (Task 11 adds them); "rendered now" is what `check-budget.sh` prints today. A pool is a ceiling, not a count: its minimum is 0 by default ("Minimum Pool Size … 0", [Npgsql connection string parameters](https://www.npgsql.org/doc/connection-string-parameters.html)), so the measured column, read with `SELECT datname, count(*) FROM pg_stat_activity GROUP BY 1` during the load test, shows how far below the ceiling the system runs.
+
+**Measured, 2026-12-14** (Task 8's step 4, on the Mac's cluster from `main` at `d299d9b`, `up.sh --values load`, then `k6.sh last-copy.js`). The "measured" column is the largest count per database in samples of `pg_stat_activity` taken every 3 s through the run. The sum never passed 88 of 250, so `max_connections` is not what limits us. Three pools hit their own ceiling instead:
+- Keycloak held all 15 of its connections from the burst's first seconds to its end. Its readiness probe timed out during the burst, sign-ins had a p95 of 60 s, and 260 of 1,621 timed out (k6's 60 s timeout).
+- Orders and Inventory sat at 22–23 of their 24 ((10 + 2) × 2 pods) while 1,000 buyers reserved one edition. The reservations had a median of 52 s.
+
+The correctness that the pools protect held: each edition sold copy numbers exactly 1 to 10, and no request got a 5xx. But the buyers who timed out never learned they had lost, so the counts of sold-out answers and paid winners failed their thresholds. No pod of ours restarted or was OOM-killed, and none passed 230 MiB. Keycloak restarted twice during `up.sh`, before the run: it started before CloudNativePG had made its database (`database "keycloak" does not exist`), and it recovered by itself. Which pool to widen, or whether the burst needs a queue in front of it, is Task 11's question ("Autoscaling and the last copy"), which sets the latency gate. This run is its baseline.
 
 **When pods outgrow it.** Raising `max_connections` is not free: "PostgreSQL sizes certain resources based directly on the value of `max_connections`. Increasing its value leads to higher allocation of those resources, including shared memory." ([Connections and authentication](https://www.postgresql.org/docs/current/runtime-config-connection.html)), and the server's memory here is 384 / 512 MiB. The answer is a pooler between the pods and Postgres: on the cluster, CloudNativePG's `Pooler`, which runs PgBouncer ("CloudNativePG provides native support for connection pooling with PgBouncer", [Connection pooling](https://cloudnative-pg.io/docs/1.30/connection_pooling)); on AWS, RDS Proxy ("you can allow your applications to pool and share database connections to improve their ability to scale", [Amazon RDS Proxy](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html)). Either lets many client connections share fewer server connections, at the cost of one more component to run between the services and the database.
