@@ -4,5 +4,8 @@ catalog newstore deploy/helm/services/catalog
 fakepay stubs deploy/helm/services/fakepay
 web newstore deploy/helm/services/web
 gateway newstore deploy/helm/services/gateway
+inventory newstore deploy/helm/services/inventory
+payments newstore deploy/helm/services/payments
+orders newstore deploy/helm/services/orders
 media newstore deploy/helm/services/media
 delivery newstore deploy/helm/services/delivery

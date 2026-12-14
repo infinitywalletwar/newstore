@@ -424,6 +424,16 @@ jobs:
           kubectl -n stubs get pods -l app.kubernetes.io/name=fakepay -o json | jq -e '
             [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 1' > /dev/null
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null -w '%{http_code}\n' http://localhost:8105/health/ready | grep -qx 200
+      - name: Inventory, Orders and Payments run on the cluster
+        # Their three migration hooks completed, and five pods are ready: two of Inventory and Orders, one of Payments.
+        run: |
+          kubectl -n newstore wait --for=condition=Complete job/inventory-migrate job/orders-migrate job/payments-migrate --timeout=60s
+          for deployment in inventory orders payments; do
+            kubectl -n newstore rollout status "deploy/$deployment" --timeout=180s
+          done
+          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o wide
+          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o json | jq -e '
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 5' > /dev/null
       - name: The routing checks have their services
         # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
         # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
@@ -431,13 +441,11 @@ jobs:
       - name: The worker's image has FFmpeg
         # The seed's encode ran with it; here the running worker answers, as a pod with a read-only root filesystem.
         run: kubectl -n newstore exec deploy/media-worker -- ffmpeg -version | head -n 1
-      - name: Every Deployment is Available and no pod has restarted
-        run: |
-          for namespace in newstore stubs; do
-            kubectl -n "$namespace" get deploy,pods -o wide
-            kubectl -n "$namespace" wait --for=condition=Available deploy --all --timeout=180s
-            kubectl -n "$namespace" get pods -o json | jq -e '[.items[].status | (.containerStatuses // [])[].restartCount] | add // 0 | . == 0' > /dev/null
-          done
+      - name: Every path of paths.txt, and no other
+        # Decision 17: a throwaway pod with each caller's labels tries each callee's port; an allow line must connect and a
+        # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
+        # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
+        run: deploy/kind/check-policies.sh --values load
       - name: The courier and the worker stop cleanly
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
         # replacement ready. A takeover in the middle of work is proved by Delivery.Tests and Media.Tests.
@@ -447,9 +455,22 @@ jobs:
           deploy/kind/check-stop.sh newstore delivery-courier || failed=1
           deploy/kind/check-stop.sh newstore media-worker || failed=1
           exit "$failed"
+      - name: Every Deployment is Available and no pod of ours has restarted
+        # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the courier's and the
+        # worker's deleted pods), in newstore and stubs.
+        run: |
+          kubectl wait --for=condition=Available deployment --all -A --timeout=180s
+          kubectl get pods -n newstore -o wide
+          # A restarted container prints its pod, its count and why it last stopped (OOMKilled, Error); none may.
+          for namespace in newstore stubs; do
+            kubectl -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
+              .items[] | select(.status.phase == "Running") | .metadata.name as $pod | .status.containerStatuses[]
+              | select(.restartCount > 0)
+              | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
+          done | tee restarts.txt
+          [ ! -s restarts.txt ]
       - name: The seed left the sample video and its files
-        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka, so this stays red
-        # until that chart is merged. It is last so the steps above it still run.
+        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: Show the cluster
@@ -458,6 +479,9 @@ jobs:
           kubectl get pods -A -o wide
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
           kubectl -n newstore logs job/catalog-migrate --tail=40 || true
+          kubectl -n newstore logs job/inventory-migrate --tail=40 || true
+          kubectl -n newstore logs job/orders-migrate --tail=40 || true
+          kubectl -n newstore logs job/payments-migrate --tail=40 || true
           kubectl -n stubs logs job/secret-seed --tail=20 || true
           kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true
