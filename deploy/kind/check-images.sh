@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks every pin in versions.env before anything is built on it: each image has linux/arm64 (the Mac) and linux/amd64
-# (CI), and each chart exists at its version. Then it renders each add-on at its pin with its values file and checks
-# every image the chart names the same way, operators' images included. Then the images ours are built from: every FROM
+# (CI), and each chart exists at its version. Then it renders each add-on at its pin with its values file and its image
+# tags (lib.sh, addon_pins) and checks every image the chart names the same way, operators' images included. Then the images ours are built from: every FROM
 # of each Dockerfile that Compose builds for the cluster (the profile kind). Fails with the name of every pin that does
 # not. An image may be a Docker Hub short name (nginx:1.31.0-alpine) or a digest only (busybox@sha256:...).
 #
@@ -50,9 +50,9 @@ done < <(charts)
 image_pattern='[a-z0-9.-]+\.[a-z]{2,}(:[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+(@sha256:[a-f0-9]{64})?'
 while read -r release namespace var; do
     [ "$release" = gateway-crds ] && continue # CRDs only, no image
-    # shellcheck disable=SC2046 # chart_args is several arguments
+    # shellcheck disable=SC2046 # chart_args and addon_pins are several arguments
     if ! rendered="$(helm template "$release" $(chart_args "$var") --namespace "$namespace" \
-        -f "$repo_root/deploy/helm/addons/$release.yaml" 2> /dev/null)"; then
+        -f "$repo_root/deploy/helm/addons/$release.yaml" $(addon_pins "$release") 2> /dev/null)"; then
         failures+=("$release: helm template failed at ${!var}")
         continue
     fi
@@ -62,7 +62,7 @@ while read -r release namespace var; do
     while read -r image; do
         [ -n "$image" ] && check_image "$release" "$image"
     done <<<"$images"
-done < <(addons)
+done < <(addons; observability_addons)
 
 # The images a Dockerfile's FROM lines name, leaving out a stage of the same file (FROM build). A FROM with a variable
 # cannot be checked without building, so it fails instead of being skipped.

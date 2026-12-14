@@ -5,13 +5,13 @@
 # Usage: deploy/kind/up.sh [--values load|e2e] [--from <step>] [--only <step>]
 #   --values  adds each chart's values-load.yaml or values-e2e.yaml where one exists (a CI job picks one, at install)
 #   --from    starts at a step and runs the rest; --only runs one step
-# Steps, in order: cluster, addons, stubs, platform, services
+# Steps, in order: cluster, addons, stubs, platform, observability, services
 set -euo pipefail
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-steps=(cluster addons stubs platform services)
+steps=(cluster addons stubs platform observability services)
 values=""
 from=""
 only=""
@@ -48,6 +48,14 @@ step_cluster() {
     use_registry_on_every_node
     install_platform_base
     check_the_fence
+    check_the_api_server_memory
+    # The control plane node bind-mounts kubeadm's patches from the checkout that created it (cluster.yaml). kubeadm
+    # reads them only when it makes the node, but the bind stays: on OrbStack a container whose bind source was deleted
+    # started again and Docker made the path anew, empty (measured; other Docker engines may refuse to start it). So
+    # the cluster belongs to that checkout; to move it, recreate it from the checkout you keep (ADR 0028).
+    echo "the control plane node binds $(docker inspect "$cluster_name-control-plane" \
+        --format '{{range .Mounts}}{{if eq .Destination "/kind/kubeadm-patches"}}{{.Source}}{{end}}{{end}}'):" \
+        "keep that checkout while this cluster lives"
 }
 
 start_registry() {
@@ -70,6 +78,7 @@ create_cluster() {
     sed -e "s|@NODE_IMAGE@|$KIND_NODE_IMAGE|" \
         -e "s|@CONTROL_PLANE_RESERVED@|$(( vm_mib - control_plane_share - memory_eviction_threshold ))|" \
         -e "s|@WORKER_RESERVED@|$(( vm_mib - worker_share - memory_eviction_threshold ))|" \
+        -e "s|@KUBEADM_PATCHES@|$kind_dir/kubeadm-patches|" \
         "$kind_dir/cluster.yaml" > "$config"
     echo "the VM has $vm_mib MiB; each node reserves all of it but its share"
     kind create cluster --config "$config" --wait 3m
@@ -172,6 +181,62 @@ step_platform() {
     k wait --for=condition=Ready cluster/postgres -n data --timeout=5m > /dev/null
     k wait --for=condition=Ready kafka/kafka -n data --timeout=5m > /dev/null
     echo "platform: Postgres and Kafka are ready"
+}
+
+# The telemetry add-ons (ADR 0027): Prometheus with Grafana, Loki, Tempo and the two collectors, each from its pinned
+# chart with its values file and the image tags of versions.env (lib.sh, observability_addons and addon_pins).
+# Grafana's dashboards are the JSON files themselves (Compose's two and the cluster's own), in one ConfigMap that its
+# pod mounts, so it is made first; applied server-side, because a client-side apply would also copy the whole JSON
+# into an annotation, whose size is limited. A changed file reaches Grafana without a restart (measured: 71 s): the
+# kubelet updates a mounted ConfigMap, and Grafana reads its dashboard files again.
+step_observability() {
+    local release namespace var
+    apply_prometheus_crds
+    k -n observability create configmap newstore-dashboards --dry-run=client -o yaml \
+        --from-file="$repo_root/deploy/compose/grafana/dashboards/checkout.json" \
+        --from-file="$repo_root/deploy/compose/grafana/dashboards/kafka.json" \
+        --from-file="$repo_root/deploy/helm/addons/dashboards/cluster.json" \
+        | k apply --server-side -f - > /dev/null
+    echo "newstore-dashboards: $(k -n observability get configmap newstore-dashboards -o json | jq -r '.data | keys | join(", ")')"
+    while read -r release namespace var; do
+        # shellcheck disable=SC2046 # chart_args and addon_pins are several arguments
+        h upgrade --install "$release" $(chart_args "$var") --namespace "$namespace" \
+            -f "$repo_root/deploy/helm/addons/$release.yaml" $(addon_pins "$release") --wait --timeout 5m > /dev/null
+        echo "$release: ${!var}"
+    done < <(observability_addons)
+}
+
+# kube-prometheus-stack's CRDs that this cluster uses, from the pinned chart (helm show crds), applied one at a time
+# server-side; the chart's own crds part is off (deploy/helm/addons/kube-prometheus-stack.yaml). The chart's ten came
+# to 4.6 MB of YAML, and installing all ten took the control plane node's pods to their 1,536 MiB fence and the API
+# server was killed (measured, ADR 0028's note of 2026-12-13). The operator starts a controller only for a CRD that is
+# installed (prometheus-operator#6351), so Alertmanager, AlertmanagerConfig, ThanosRuler, PrometheusAgent and
+# ScrapeConfig, which nothing here uses and which are 3.5 MB of the 4.6, are left out.
+prometheus_crds=(prometheuses servicemonitors podmonitors probes prometheusrules)
+apply_prometheus_crds() {
+    local crds name
+    # shellcheck disable=SC2046 # chart_args is several arguments
+    crds="$(helm show crds $(chart_args KUBE_PROMETHEUS_STACK_VERSION))"
+    for name in "${prometheus_crds[@]}"; do
+        # The document whose metadata.name is the CRD's (a line "  name: <plural>.monitoring.coreos.com").
+        awk -v want="$name.monitoring.coreos.com" '
+            /^---/ { if (hit) printf "%s", doc; doc = ""; hit = 0; next }
+            { doc = doc $0 "\n" }
+            $1 == "name:" && $2 == want { hit = 1 }
+            END { if (hit) printf "%s", doc }' <<<"$crds" | k apply --server-side -f - > /dev/null
+        # Not kubectl wait: right after the apply a new CRD can have no conditions yet, and kubectl wait then fails at
+        # once ("<nil> is of the type <nil>", measured on a new cluster) instead of waiting. The jsonpath fails the same
+        # way until the conditions exist, so its error is dropped and the loop asks again.
+        for _ in $(seq 60); do
+            [ "$(k get crd "$name.monitoring.coreos.com" \
+                -o jsonpath='{.status.conditions[?(@.type=="Established")].status}' 2> /dev/null)" = True ] && break
+            sleep 1
+        done
+        [ "$(k get crd "$name.monitoring.coreos.com" \
+            -o jsonpath='{.status.conditions[?(@.type=="Established")].status}')" = True ] \
+            || { echo "the CRD $name.monitoring.coreos.com is not Established after 60 s" >&2; exit 1; }
+    done
+    echo "kube-prometheus-stack's CRDs: ${prometheus_crds[*]}"
 }
 
 # newstore's own services, one release each in the order of services.txt (ADR 0029). The images are built and pushed

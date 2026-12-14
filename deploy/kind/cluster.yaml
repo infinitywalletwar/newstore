@@ -4,6 +4,7 @@
 #   @NODE_IMAGE@               KIND_NODE_IMAGE from versions.env, by digest
 #   @CONTROL_PLANE_RESERVED@   memory the control plane node's kubelet keeps from pods, in MiB
 #   @WORKER_RESERVED@          the same for each worker
+#   @KUBEADM_PATCHES@          the absolute path of deploy/kind/kubeadm-patches on this machine
 #
 # The fence. A kind node is a container, and its kubelet sees the whole VM's memory as the node's capacity. The kubelet
 # computes allocatable as capacity minus the reservations minus the eviction threshold ("Reserve Compute Resources" in
@@ -23,12 +24,19 @@ networking:
 nodes:
   - role: control-plane
     image: @NODE_IMAGE@
+    # patches.directory: kubeadm patches the control plane's static pods with the files there, each named
+    # "target[suffix][+patchtype].extension" (kubeadm's v1beta3 Patches; kind writes v1beta3). The one file gives
+    # kube-apiserver a GOMEMLIMIT, so it fits this node's share (ADR 0028's note of 2026-12-13).
     kubeadmConfigPatches:
       - |
         kind: InitConfiguration
         nodeRegistration:
           kubeletExtraArgs:
             system-reserved: "memory=@CONTROL_PLANE_RESERVED@Mi"
+        patches:
+          directory: /kind/kubeadm-patches
+    extraMounts:
+      - { hostPath: "@KUBEADM_PATCHES@", containerPath: /kind/kubeadm-patches, readOnly: true }
     # The Mac's ports, on 127.0.0.1 only. Each reaches a NodePort Service through this node, so such a Service keeps
     # externalTrafficPolicy: Cluster: no pod of ours runs on this node (its taint stays). Floci's 4566 is the
     # exception, on the stateful worker below.

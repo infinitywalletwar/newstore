@@ -35,5 +35,8 @@ status="$(head -c 2000000 /dev/zero | curl -s -o "$work/body.json" -w '%{http_co
 echo "status: $status"
 test "$status" = 413
 jq -e '.type == "urn:newstore:problem:too-large"' "$work/body.json"
+# The edge's own problems name their trace as the services' do (traceId, W3C traceparent's form): the 413 never reaches
+# a service, and on the cluster it has no X-Trace-Id header (ADR 0032).
+jq -e '.traceId | test("^00-[0-9a-f]{32}-[0-9a-f]{16}-01$")' "$work/body.json"
 
 echo "front-door.sh: all checks passed"

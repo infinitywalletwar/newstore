@@ -48,6 +48,31 @@ metrics-server    kube-system           METRICS_SERVER_CHART_VERSION
 EOF
 }
 
+# The telemetry add-ons (up.sh, step observability), in install order, in the same form as addons(). Each has its
+# values file, deploy/helm/addons/<release>.yaml. The stores and Grafana come first, so the collector's exporters have
+# somewhere to send, and the collector before its agents, which send to it. The collector and its agents are two
+# releases of one chart.
+observability_addons() {
+    cat <<'EOF'
+kube-prometheus-stack  observability  KUBE_PROMETHEUS_STACK_VERSION
+loki                   observability  LOKI_CHART_VERSION
+tempo                  observability  TEMPO_CHART_VERSION
+collector              observability  OTEL_COLLECTOR_CHART_VERSION
+collector-agent        observability  OTEL_COLLECTOR_CHART_VERSION
+EOF
+}
+
+# The image tags an add-on takes from versions.env besides its chart's version, as helm options: where a chart's
+# default image is not the version Compose runs (ruling T7 of the Phase 5 pre-flight). up.sh installs with them, and
+# the checks render with them, so check-images.sh inspects the image the cluster really pulls.
+addon_pins() { # <release>
+    case "$1" in
+        kube-prometheus-stack) echo "--set grafana.image.tag=$GRAFANA_IMAGE_TAG" ;;
+        loki) echo "--set loki.image.tag=$LOKI_IMAGE_TAG" ;;
+        collector | collector-agent) echo "--set image.tag=$OTEL_COLLECTOR_IMAGE_TAG" ;;
+    esac
+}
+
 # The arguments that name a chart and its pinned version for helm show, template and upgrade, e.g.
 #   helm show chart $(chart_args KEDA_VERSION)
 chart_args() {
@@ -93,6 +118,23 @@ check_the_fence() {
             return 1
         fi
     done
+}
+
+# kube-apiserver's soft memory limit for Go's runtime, from kubeadm's patch (deploy/kind/kubeadm-patches/): without it
+# the API server outgrew the control plane node's 1,536 MiB share while kube-prometheus-stack installed (ADR 0028's
+# note of 2026-12-13). Fails when the running API server has a different one, as on a cluster made before the patch
+# (then recreate it: deploy/kind/down.sh && deploy/kind/up.sh).
+check_the_api_server_memory() {
+    local want got runtime
+    want="$(awk '/name: GOMEMLIMIT/ { getline; print $2 }' "$kind_dir/kubeadm-patches/kube-apiserver+strategic.yaml")"
+    got="$(k -n kube-system get pod "kube-apiserver-$cluster_name-control-plane" \
+        -o jsonpath='{.spec.containers[0].env[?(@.name=="GOMEMLIMIT")].value}')"
+    runtime="$(k get --raw /metrics | awk '$1 == "go_gc_gomemlimit_bytes" { printf "%d", $2 }')"
+    echo "kube-apiserver: GOMEMLIMIT '$got' in its pod, $runtime bytes in its runtime; the patch says '$want'"
+    if [ -z "$want" ] || [ "$got" != "$want" ] || [ "$runtime" != "$(( ${want%MiB} * 1024 * 1024 ))" ]; then
+        echo "the API server has no GOMEMLIMIT of $want; recreate the cluster: deploy/kind/down.sh && deploy/kind/up.sh" >&2
+        return 1
+    fi
 }
 
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").

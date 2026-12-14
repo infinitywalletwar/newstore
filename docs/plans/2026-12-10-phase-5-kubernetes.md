@@ -103,7 +103,7 @@ Found while writing this plan, and checked:
   | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 192 / 192; inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 64 / 128; Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 128 / 256; Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
-  | Observability | Prometheus 320 / 512; Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
+  | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
   | Comes and goes | k6 Job 512 / 1,024; one surge pod per rollout; autoscalers' extra copies; migration Jobs |
 
   A .NET pod's memory request equals its limit. It has a CPU request (50m to 200m) and no CPU limit, and sets `DOTNET_PROCESSOR_COUNT=2`. The media worker is the exception: a low request, a high limit, and a CPU limit as in Compose.
@@ -794,27 +794,27 @@ Branch `phase-5/telemetry`. Owns the Mac's cluster in wave C. Read: topic 08 (tr
 | Envoy's span attributes, and its path without the query string (moved here from Task 5: the collector exists only now) | 3 | The dashboard's query is written from a real span; the access log's format drops the query |
 | The stores fit their requests with cluster metrics added | 5 | The cut list, in its order |
 
-- [ ] **Step 1: The stores and Grafana**
+- [x] **Step 1: The stores and Grafana**
 
 Write the three values files and the assertions (each pod's requests and limits, no Alertmanager, the three data source ids). `up.sh --from observability`. Expected: `curl -s http://localhost:3000/api/health` has `"database":"ok"`; `curl -s http://localhost:3000/api/datasources/uid/<id>/health` says `OK` for the three ids; `curl -s http://localhost:9090/-/ready` answers 200. Commit: `feat(kind): Prometheus, Loki, Tempo and Grafana in the cluster`.
 
-- [ ] **Step 2: The two collectors**
+- [x] **Step 2: The two collectors**
 
 Expected within 90 s of `curl --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough'`: Tempo has a trace of `gateway` and Loki a line with `{service_name="catalog"}` (both through Grafana's proxy, as `telemetry.sh` asks); Prometheus has `http_server_request_duration_seconds_count{job="catalog"}` and `kube_pod_container_status_restarts_total`; Loki has a line from the Postgres pod, which the agent read. Commit: `feat(kind): a collector for OTLP and an agent for pod logs`.
 
-- [ ] **Step 3: The front door's span**
+- [x] **Step 3: The front door's span**
 
 Request `https://localhost:8443/api/videos?q=marker-7c1e`. Read that trace from Tempo by its `X-Trace-Id`. Expected: a span of `front-door` is the root, and the gateway's span is its child. Write down the span's attributes. `marker-7c1e` must be in no attribute of the `front-door` span and in no line of Envoy's access log (Loki). Then make the checkout dashboard's "Recent purchases" query match the pay request on both stacks; if it changes, stop the cluster (`stop.sh`), check the query on Compose, stop Compose (never `down -v`) and start the cluster again. Commit: `feat(kind): the trace starts at Envoy, named front-door`.
 
-- [ ] **Step 4: The dashboards**
+- [x] **Step 4: The dashboards**
 
 Load the three dashboards. Expected: `deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards` finds the three uids, and every metric `cluster.json` names is in Prometheus. The checkout's metrics arrive with Task 8, so this step may list them as missing and must list nothing else. Break one name in a copy: the script names the panel. Commit: `feat(grafana): a dashboard for the cluster`.
 
-- [ ] **Step 5: Measure**
+- [x] **Step 5: Measure**
 
 `kubectl top pods -n observability` after an hour with the system idle and after step 2's requests. Each pod must be under 80 % of its limit, and the namespace inside its quota; otherwise apply the cut list in order and say which cut. The numbers go into ADR 0027's note and the budget table.
 
-- [ ] **Step 6: CI, ADR, pull request**
+- [x] **Step 6: CI, ADR, pull request**
 
 1. **`kind-smoke`** gains: the three data sources are healthy, a trace of `gateway`, a line from the agent, the cluster dashboard's check.
 2. **ADR 0027:** a dated note: on the cluster Prometheus also scrapes what cannot push (kube-state-metrics, the kubelets, the operators); two collectors and why; the OpenTelemetry Operator and the collector's own cluster receivers as the alternatives not taken.
