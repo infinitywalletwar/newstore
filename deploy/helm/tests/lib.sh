@@ -4,7 +4,7 @@
 
 tests_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 helm_dir="$(dirname "$tests_dir")"
-# The pins, and charts(), addons() and chart_args for the upstream charts.
+# The pins, and charts(), addons(), observability_addons(), addon_pins and chart_args for the upstream charts.
 # shellcheck source-path=SCRIPTDIR source=../../kind/lib.sh
 . "$helm_dir/../kind/lib.sh"
 
@@ -17,6 +17,25 @@ kube_version="${kube_version%%@*}"
 yaml_to_json() {
     # shellcheck disable=SC2016 # $stdin is Ruby's, not the shell's
     ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream($stdin.read).compact)'
+}
+
+# The same, with each ConfigMap's files that hold YAML (a collector's relay, Grafana's datasources.yaml) also parsed,
+# under .parsed.<key>, so an assertion can compare a configuration and not its text. A value that is not a YAML
+# mapping (a dashboard's JSON is one, an INI file is not) is left out of .parsed.
+yaml_to_json_parsing_configmaps() {
+    # shellcheck disable=SC2016 # the Ruby code is not the shell's
+    ruby -ryaml -rjson -e '
+        docs = YAML.load_stream($stdin.read).compact
+        docs.each do |doc|
+            next unless doc["kind"] == "ConfigMap" && doc["data"]
+            parsed = {}
+            doc["data"].each do |key, text|
+                value = (YAML.safe_load(text) rescue nil)
+                parsed[key] = value if value.is_a?(Hash)
+            end
+            doc["parsed"] = parsed
+        end
+        puts JSON.generate(docs)'
 }
 
 # The namespace a service chart is installed into: its line in deploy/kind/services.txt, the file up.sh installs from, so
@@ -84,12 +103,13 @@ render_ours() {
     template_ours "$@" | yaml_to_json | jq --arg ns "$namespace" '[.[] | .metadata.namespace //= $ns]'
 }
 
-# Renders one add-on at its pin with its values file, as JSON: <release> <namespace> <version variable>.
-# An OCI chart's download prints "Pulled:" and "Digest:" on stderr; only those two lines are dropped.
+# Renders one add-on at its pin with its values file and its image tags (addon_pins), as JSON with its ConfigMaps'
+# YAML files parsed: <release> <namespace> <version variable>. An OCI chart's download prints "Pulled:" and "Digest:" on stderr; only
+# those two lines are dropped.
 render_addon() {
     local release="$1" namespace="$2" var="$3"
-    # shellcheck disable=SC2046 # chart_args is several arguments
+    # shellcheck disable=SC2046 # chart_args and addon_pins are several arguments
     helm template "$release" $(chart_args "$var") --namespace "$namespace" --kube-version "$kube_version" \
-        -f "$helm_dir/addons/$release.yaml" 2> >(grep -v '^Pulled: \|^Digest: ' >&2) \
-        | yaml_to_json | jq --arg ns "$namespace" '[.[] | .metadata.namespace //= $ns]'
+        -f "$helm_dir/addons/$release.yaml" $(addon_pins "$release") 2> >(grep -v '^Pulled: \|^Digest: ' >&2) \
+        | yaml_to_json_parsing_configmaps | jq --arg ns "$namespace" '[.[] | .metadata.namespace //= $ns]'
 }

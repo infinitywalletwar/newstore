@@ -55,3 +55,38 @@ Lag is how many messages of a partition a consumer group has not committed yet. 
 - **Tempo 3 retention.** Tempo 3 has no `compactor` block. The configuration page shows `backend_scheduler.provider.compaction.compaction.block_retention` and `backend_worker.compaction.block_retention` (default 336h, "Duration to keep blocks"); both are set to 168h, and `GET /status/config` of the running Tempo shows `block_retention: 168h0m0s` in both places ([Tempo configuration](https://grafana.com/docs/tempo/latest/configuration/)). Open item: in single-binary mode Tempo logs, every 15 s at `warn` and `error` level, `error calling scheduler ... no jobs found` from the backend worker's long poll of the scheduler. It is harmless (nothing is wrong, there is simply no compaction job yet) but noisy, and I found no documented setting that turns it off; the 7-day deletion itself was not observed, only configured.
 - **`down -v` now also deletes** four named volumes: `tempo-data`, `loki-data`, `prometheus-data` and `grafana-data`, so every trace, log line and metric is lost, as are Grafana's own database and sessions. `down` alone keeps them.
 - **After you change a mounted file** (a store's configuration, a data source), restart that service: `docker compose up -d` does not recreate a container for a changed file (AGENTS.md).
+
+## Note, 2026-12-13 (Phase 5 Task 7): the same stores on the cluster
+
+**What carries over.** On the kind cluster the four stores run from community charts with this ADR's settings written as their values (`deploy/helm/addons/`): Prometheus from kube-prometheus-stack (OTLP receiver on, seven days, the 30 m out-of-order window), Loki in one process and Tempo, each with a 2 GiB volume on the stateful worker, and Grafana with the same three data source ids, linked the same way, without a sign-in. The collector keeps this ADR's pipelines with the cluster's addresses, and `deploy/helm/tests/observability.assert.jq` fails when its `service.pipelines` differ from `deploy/compose/otel-collector/config.yaml`'s or a data source's `uid`, `type` or `jsonData` from Compose's. The dashboards are the same JSON files, loaded by `up.sh --only observability`, plus `cluster.json`.
+
+**On the cluster Prometheus also scrapes what cannot push.** Our services still only push (ADR 0003). What the cluster knows about them, a restart, a pod the scheduler cannot place, a Deployment's ready copies, each container's memory, lives in the API server and the kubelets, which push it nowhere: kube-state-metrics and the kubelets' cAdvisor expose it for a scraper. The operators expose Prometheus endpoints too, and their charts ship monitors for the Prometheus Operator. So Prometheus scrapes kube-state-metrics, the kubelets, cert-manager, CloudNativePG, Envoy Gateway, External Secrets, Strimzi, and Postgres's own exporter (on 9187, through a NetworkPolicy in `data`). KEDA's operator opens no metrics port with its chart's defaults and Kafka exports none on kind, so neither is scraped; consumer lag still comes from the collector.
+
+**Two collectors.** The collector that services and Envoy send to is a Deployment of one pod, so the lag is read once. Pods that do not speak OTLP (the operators, Postgres, Kafka, Keycloak, Envoy's access log) still write to stdout, which the runtime keeps in files on their node, so the second collector is a DaemonSet with a pod on every node, the control plane included. It reads those files, leaves out those of the pods whose services send their logs over OTLP (every pod in `newstore`, and FakePay in `stubs`) and the collectors' own, and sends the lines to the collector, which stays the one place that decides where a signal goes. It goes by a file's path, which names the pod's namespace and name but not its labels, so `web`, in `newstore` but Nginx serving files with nothing sent over OTLP, has its lines collected by neither way.
+
+**Alternatives not taken.** The OpenTelemetry Operator manages "OpenTelemetry Collector" and "auto-instrumentation of the workloads using OpenTelemetry instrumentation libraries" ([README](https://github.com/open-telemetry/opentelemetry-operator)); our services are instrumented in code, so it would be a controller to run for collectors that two chart releases already give. The collector's own cluster receivers instead of Prometheus's scraping: the Kubernetes Cluster receiver collects "cluster-level metrics and entity events from the Kubernetes API server", one instance per cluster ([k8sclusterreceiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8sclusterreceiver/README.md)). It would keep one pipeline, but the operators' monitors and dashboards assume Prometheus.
+
+**The query string is cut off.** Envoy's front-door span had the whole URL in `http.url`, a search's query included (ADR 0032's note). Both collectors now run `transform/drop_query`, which cuts everything from `?` off `http.url` and Nginx's `http.target` before Tempo stores a span, as the access logs already leave the query out (ADR 0024).
+
+**What was measured, and what it changed.**
+
+- Installing kube-prometheus-stack with its ten CRDs took the control plane's pods to their fence and the API server was killed. `up.sh` applies the five that are used (ADR 0028's note).
+- The `observability` quota (1,408 / 2,560 MiB) is full at rest plus one surge pod: the table's pods, plus the config reloader the Prometheus operator adds to Prometheus's pod (16 / 32, now in the budget table), come to 1,344 / 2,432, and the largest pod that can surge is the Prometheus operator (64 / 128). So Grafana and the collector are `Recreate`; while a new collector pod starts, the front door answers without trace ids (ADR 0032's note).
+- The agents' working set stayed at 70 to 76 MiB of 96 with the chart's `GOMEMLIMIT` (76 MiB), with 25 to 30 MiB in use after a GC; with `GOMEMLIMIT=60MiB` it is 53 to 57.
+- cAdvisor's `container_oom_events_total` stayed at 0 for a container OOM-killed three times, so the cluster dashboard reads the termination reason from kube-state-metrics instead.
+- Grafana loaded a changed dashboard ConfigMap 71 s after `up.sh --only observability`, without a restart.
+
+**Measured use (Phase 5 Task 7, step 5).** `kubectl top pods -n observability`, every 5 minutes for an hour with the system idle (00:02 to 01:02), and once 60 s after 300 searches through the front door:
+
+| Pod | Idle hour, MiB (lowest to highest) | After the searches, MiB | Request / limit, MiB | Highest of limit |
+|---|---|---|---|---|
+| Prometheus (with its config reloader) | 196 to 216 | 211 | 336 / 544 | 40 % |
+| Prometheus operator | 17 to 32 | 28 | 64 / 128 | 25 % |
+| kube-state-metrics | 25 to 35 | 25 | 32 / 64 | 55 % |
+| Grafana | 245 to 273 | 270 | 256 / 384 | 71 % |
+| Loki | 90 to 118 | 151 | 192 / 384 | 39 % |
+| Tempo | 147 to 259 | 192 | 192 / 384 | 67 % |
+| collector | 61 to 82 | 93 | 128 / 256 | 36 % |
+| collector agent (each) | 53 to 63 | 55 to 64 | 48 / 96 | 67 % |
+
+Every pod stayed under 80 % of its limit, and the namespace used 1,344 / 2,432 MiB of its 1,408 / 2,560 quota, so no cut of the list was needed. Grafana works above its request (245 to 273 against 256): it is the first to watch.

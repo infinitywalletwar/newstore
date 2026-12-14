@@ -74,3 +74,7 @@ The gateway believes `X-Forwarded-For` and `X-Forwarded-Proto` from the addresse
 ## 2026-12-10, Phase 5: on the cluster the edge is Envoy, and Nginx only serves files
 
 On the kind cluster the browser's front door is the Gateway `newstore`, run by Envoy Gateway (ADR 0032). The jobs of the table above split again: TLS, the three security headers, the 1 MiB body limit with its 413 problem, the 503 problem with `Retry-After`, the start of the trace and `X-Trace-Id` are Envoy's, and "to the gateway or a file" is two `HTTPRoute`s. Nginx keeps only the app's files, their cache headers and the fallback to `index.html`, in a second target of `web/Dockerfile` (`files`, on `nginx:1.31.0-alpine`, plain HTTP on 8080, no certificate script, no proxy rules, no OpenTelemetry module). The session, tokens, CSRF, the route table and the rate limits stay in the gateway. Compose keeps Nginx whole: its `nginx` service builds the `front-door` target, which is the image this ADR describes.
+
+## 2026-12-13, Phase 5 Task 7: the edge's two problems name their trace
+
+Nginx's 413 and 503 problems now carry `traceId`, as the services' problems do, in W3C `traceparent`'s form (`00-$otel_trace_id-$otel_span_id-01`). Envoy writes the same member on the cluster, where these two replies have no `X-Trace-Id` header (ADR 0032, the note of 2026-12-13). Both collectors also cut the query string off the front door's URL attributes (Nginx's `http.target`, Envoy's `http.url`) before a span is stored, as the access log already leaves it out (ADR 0027, the note of 2026-12-13).

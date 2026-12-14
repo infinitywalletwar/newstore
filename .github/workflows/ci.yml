@@ -307,8 +307,9 @@ jobs:
           tests/smoke/front-door.sh https://localhost:8443 ca.crt
           curl -fsS --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough' | jq -e '.total == 1'
       - name: With no gateway pod, Envoy answers its own 503 problem
-        # Envoy's local reply, rewritten by the route's responseOverride: the unavailable problem, Retry-After and the
-        # three security headers. It has no X-Trace-Id (ADR 0032). Then both pods come back, and the next request works.
+        # Envoy's local reply, rewritten by the route's responseOverride: the unavailable problem with its traceId,
+        # Retry-After and the three security headers. It has no X-Trace-Id header (ADR 0032). Then both pods come back,
+        # and the next request works.
         run: |
           # Whatever fails below, the gateway comes back, so the later steps and "Show the cluster" see it running.
           trap 'kubectl -n newstore scale deploy/gateway --replicas=2' EXIT
@@ -329,6 +330,7 @@ jobs:
           grep -qi '^x-frame-options: DENY$' headers.lf
           grep -qi '^referrer-policy: strict-origin-when-cross-origin$' headers.lf
           jq -e '.type == "urn:newstore:problem:unavailable"' body.json
+          jq -e '.traceId | test("^00-[0-9a-f]{32}-[0-9a-f]{16}-01$")' body.json
           kubectl -n newstore scale deploy/gateway --replicas=2
           trap - EXIT
           kubectl -n newstore rollout status deploy/gateway --timeout=180s
@@ -424,6 +426,38 @@ jobs:
           kubectl -n stubs get pods -l app.kubernetes.io/name=fakepay -o json | jq -e '
             [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 1' > /dev/null
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null -w '%{http_code}\n' http://localhost:8105/health/ready | grep -qx 200
+      - name: Telemetry reaches the stores on the cluster
+        # ADR 0027 on the cluster, asked through Grafana on 3000 as telemetry.sh asks: the three data sources are healthy;
+        # a search through the front door leaves a trace in which Envoy's front-door span is the gateway's ancestor; Loki
+        # has a line from the Postgres pod, which only the agents read (Postgres does not speak OTLP); and the cluster
+        # dashboard is loaded with every metric it names in Prometheus. No step of this job buys anything, so the
+        # metrics of Compose's two dashboards (checkout, Kafka) are absent, and only a complaint about them is let through.
+        run: |
+          kubectl get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
+          grafana=http://localhost:3000/api/datasources
+          for id in prometheus loki tempo; do
+            curl -fsS --retry 20 --retry-delay 3 --retry-all-errors "$grafana/uid/$id/health" | jq -e '.status == "OK"'
+          done
+          trace=$(curl -fsS -o /dev/null -w '%header{x-trace-id}' --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough')
+          echo "trace $trace"
+          poll() { # <jq filter> <curl arguments …>: up to 90 s
+            local filter="$1"; shift
+            for _ in $(seq 30); do
+              curl -fsS --get "$@" 2> /dev/null | jq -e "$filter" > /dev/null && return 0
+              sleep 3
+            done
+            echo "no answer: $filter" >&2; return 1
+          }
+          poll '[.trace.resourceSpans[]?.resource.attributes[] | select(.key == "service.name") | .value.stringValue] | index("front-door") != null and index("gateway") != null' \
+            "$grafana/proxy/uid/tempo/api/v2/traces/$trace"
+          poll '.data.result | length > 0' "$grafana/proxy/uid/loki/loki/api/v1/query_range" \
+            --data-urlencode 'query={k8s_namespace_name="data", k8s_container_name="postgres"}' --data-urlencode limit=1
+          deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards \
+            2> dashboards.txt || true
+          cat dashboards.txt
+          # A missing dashboard, a name of cluster.json or a failed request is any other line. (Not "! grep": bash's
+          # set -e ignores a command whose status ! inverts.)
+          if grep -v -E '^(checkout|kafka)\.json, panel ' dashboards.txt; then exit 1; fi
       - name: Inventory, Orders and Payments run on the cluster
         # Their three migration hooks completed, and five pods are ready: two of Inventory and Orders, one of Payments.
         run: |
@@ -468,3 +502,5 @@ jobs:
           kubectl get gateway,httproute -A
           kubectl -n edge get gateway newstore -o jsonpath='{.status.conditions}'; echo
           kubectl -n envoy-gateway-system logs -l app.kubernetes.io/component=proxy -c envoy --tail=20 || true
+          kubectl -n observability get pods -o wide
+          kubectl -n observability logs deploy/collector --tail=40 || true

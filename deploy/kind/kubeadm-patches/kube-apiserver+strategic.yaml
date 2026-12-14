@@ -1,0 +1,12 @@
+# kubeadm applies this strategic merge patch to kube-apiserver's static pod when it makes the control plane node
+# (cluster.yaml mounts this directory and names it in InitConfiguration.patches.directory). GOMEMLIMIT is Go's soft
+# memory limit: near it the runtime collects garbage harder instead of growing. Without it the API server reached
+# 1,226 MiB while kube-prometheus-stack installed, the node's pods sat at their 1,536 MiB share, and Helm lost its
+# connections; with it the API server stayed at 1,002 MiB at most (ADR 0028's note of 2026-12-13). lib.sh's
+# check_the_api_server_memory reads the value here.
+spec:
+  containers:
+    - name: kube-apiserver
+      env:
+        - name: GOMEMLIMIT
+          value: 1000MiB

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the cluster by what it refuses: three Ready nodes on the pinned Kubernetes, each node's allocatable memory at
-# its share, and in the namespace newstore the LimitRange's defaults, the quota, pod security and the default-deny
-# NetworkPolicy. CI's kind-smoke runs it after up.sh; on the Mac it runs against the cluster up.sh made.
+# its share, the API server's GOMEMLIMIT (lib.sh, check_the_api_server_memory), and in the namespace newstore the
+# LimitRange's defaults, the quota, pod security and the default-deny NetworkPolicy. CI's kind-smoke runs it after
+# up.sh; on the Mac it runs against the cluster up.sh made.
 #
 # Usage: deploy/kind/check-cluster.sh   (removes the two pods and the policy it creates, also when it fails)
 set -euo pipefail
@@ -43,6 +44,7 @@ ready="$(k get nodes -o json | jq -r --arg v "$version" \
 [ "$ready" = 3 ] || fail "$ready of 3 nodes are Ready on $version"
 echo "three nodes, Ready, $version"
 check_the_fence
+check_the_api_server_memory
 
 echo "== a pod without resources gets the LimitRange's defaults"
 pod check-defaults '{}' '["true"]' | k create --dry-run=server -o json -f - > "$work/defaults.json"
