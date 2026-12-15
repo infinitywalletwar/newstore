@@ -2,14 +2,15 @@
 # Proves that a rolling restart and a node drain drop no request (ADR 0034). While tests/load/rollout.js sends 50 searches
 # a second through the front door for 120 s, it:
 #   1. refuses to start unless every workload with a disruption budget has a ready pod on newstore-worker (so draining
-#      newstore-worker2 leaves a copy serving) and the gateway's rate limiter is off (the load values);
+#      newstore-worker2 leaves a copy serving) and the gateway's rate limiter is off (the load values); it checks the
+#      budgets again right before the drain, because the restart in 3 places gateway's and catalog's pods anew;
 #   2. starts the load: k6 in a container on the host's network (lib.sh, start_load);
 #   3. restarts gateway and catalog with kubectl rollout restart, and waits for both;
-#   4. drains newstore-worker2, lists the pods left Pending, then uncordons it;
+#   4. drains newstore-worker2 (after the second check of 1), lists the pods left Pending, then uncordons it;
 #   5. waits for every Deployment to be Available;
 #   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
-#   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes;
-#   8. fails if a container of ours (newstore, stubs, the Gateway's proxies) has restarted.
+#   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes, and names the groups that lag;
+#   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted).
 #
 # Usage: deploy/kind/rollout-proof.sh   (the cluster up with --values load; CI's kind-smoke runs it as its last check)
 set -euo pipefail
@@ -24,32 +25,46 @@ cordoned=false
 cleanup() {
     # Whatever fails, the node takes pods again and k6 does not outlive the script.
     [[ "$cordoned" == true ]] && k uncordon "$drained" > /dev/null 2>&1 || true
-    [[ -n "$load_pid" ]] && kill "$load_pid" 2> /dev/null || true
+    stop_load
     rm -rf "$work"
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# Every PodDisruptionBudget must have a ready pod on $kept; prints one line per budget: namespace/name, how many pods
+# it selects, and how many of them are ready on $kept. The soft spread (ScheduleAnyway) may put both copies of a
+# workload on one node, and a drain of that node would then take both, one after the other.
+check_budgets() {
+    local budget pods ready missing=0
+    k get pods -A -o json > "$work/pods.json"
+    k get pdb -A -o json | jq -r --arg node "$kept" --slurpfile pods "$work/pods.json" '
+        .items[] | . as $pdb | (.spec.selector.matchLabels // {}) as $selector
+        | [$pods[0].items[] | select(.metadata.namespace == $pdb.metadata.namespace and .metadata.deletionTimestamp == null)
+            | select(.metadata.labels as $labels | $selector | to_entries | all(.value == $labels[.key]))] as $selected
+        | [$selected[] | select(.spec.nodeName == $node and any(.status.conditions[]?; .type == "Ready" and .status == "True"))] as $ready
+        | "\($pdb.metadata.namespace)/\($pdb.metadata.name) \($selected | length) \($ready | length)"' > "$work/budgets.txt"
+    printf '%-50s %5s %s\n' "budget" "pods" "ready on $kept"
+    while read -r budget pods ready; do
+        printf '%-50s %5s %s\n' "$budget" "$pods" "$ready"
+        [[ "$ready" -ge 1 ]] || missing=1
+    done < "$work/budgets.txt"
+    [[ "$missing" == 0 ]] || fail "a workload with a budget has no ready pod on $kept; see the table (kubectl get pods -A -o wide)"
+    echo "every budget has a ready pod on $kept"
+}
+
+# Every container's restart count, one line each: namespace/pod/container count last-reason.
+restart_counts() {
+    k get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .metadata.name as $pod
+        | .status.containerStatuses[]? | "\($ns)/\($pod)/\(.name) \(.restartCount) \(.lastState.terminated.reason // "unknown")"' \
+        | sort
+}
+
 echo "== 1. Before the load: a copy of each budgeted workload on $kept, and the rate limiter off"
-# One line per PodDisruptionBudget: its namespace/name, how many pods it selects, and how many of them are ready on $kept.
-k get pods -A -o json > "$work/pods.json"
-k get pdb -A -o json | jq -r --arg node "$kept" --slurpfile pods "$work/pods.json" '
-    .items[] | . as $pdb | (.spec.selector.matchLabels // {}) as $selector
-    | [$pods[0].items[] | select(.metadata.namespace == $pdb.metadata.namespace and .metadata.deletionTimestamp == null)
-        | select(.metadata.labels as $labels | $selector | to_entries | all(.value == $labels[.key]))] as $selected
-    | [$selected[] | select(.spec.nodeName == $node and any(.status.conditions[]?; .type == "Ready" and .status == "True"))] as $ready
-    | "\($pdb.metadata.namespace)/\($pdb.metadata.name) \($selected | length) \($ready | length)"' > "$work/budgets.txt"
-printf '%-50s %5s %s\n' "budget" "pods" "ready on $kept"
-missing=0
-while read -r budget pods ready; do
-    printf '%-50s %5s %s\n' "$budget" "$pods" "$ready"
-    [[ "$ready" -ge 1 ]] || missing=1
-done < "$work/budgets.txt"
-# The soft spread (ScheduleAnyway) may put both copies on one node; a drain of that node would then take both.
-[[ "$missing" == 0 ]] || fail "a workload with a budget has no ready pod on $kept; see the table (kubectl get pods -A -o wide)"
+check_budgets
 limiter="$(k -n newstore get configmap gateway-config -o jsonpath='{.data.Gateway__RateLimiting__Enabled}')"
 [[ "$limiter" == false ]] || fail "the gateway's rate limiter is on ('$limiter'): install with deploy/kind/up.sh --values load"
-echo "every budget has a ready pod on $kept; the gateway's rate limiter is off"
+echo "the gateway's rate limiter is off"
+restart_counts > "$work/restarts-before.txt"
 
 echo "== 2. The load starts"
 start_load "$work"
@@ -63,8 +78,10 @@ k -n newstore rollout status deploy/catalog --timeout=300s
 echo "both rollouts finished ($(since_load))"
 
 echo "== 4. A drain of $drained ($(since_load))"
+check_budgets
 cordoned=true
-# The eviction API respects each budget: a pod whose budget allows no disruption now is retried until it does.
+# kubectl drain evicts through the eviction API, so each budget holds: "Any drains that would cause the number of
+# healthy replicas to fall below the specified budget are blocked" (ADR 0034, which links the page).
 k drain "$drained" --ignore-daemonsets --delete-emptydir-data --timeout=300s
 left="$(k get pods -A --field-selector "spec.nodeName=$drained" -o json \
     | jq -r '[.items[] | select(.metadata.ownerReferences[0].kind != "DaemonSet")] | length')"
@@ -90,23 +107,29 @@ finish_load || k6_code=$?
 [[ "$drain_ended" -lt 120 ]] || fail "the drain ended $drain_ended s after the load started, after the load's 120 s"
 
 echo "== 7. Every consumer group caught up: max(kafka_consumer_group_lag) is 0 within 2 minutes"
+prometheus() { # <PromQL>: the query's JSON answer
+    curl -fsS --get http://localhost:9090/api/v1/query --data-urlencode "query=$1"
+}
 lag=""
 for _ in $(seq 24); do
-    lag="$(curl -fsS --get http://localhost:9090/api/v1/query --data-urlencode 'query=max(kafka_consumer_group_lag)' \
-        | jq -r '.data.result[0].value[1] // "none"')" || lag="unreachable"
+    lag="$(prometheus 'max(kafka_consumer_group_lag)' | jq -r '.data.result[0].value[1] // "none"')" || lag="unreachable"
     [[ "$lag" == 0 ]] && break
     sleep 5
 done
 echo "max(kafka_consumer_group_lag): $lag"
-[[ "$lag" == 0 ]] || fail "the consumer lag is $lag after 2 minutes, not 0"
+if [[ "$lag" != 0 ]]; then
+    echo "the groups, topics and partitions that lag:"
+    prometheus 'kafka_consumer_group_lag > 0' \
+        | jq -r '.data.result[] | "  \(.metric.group) \(.metric.topic) partition \(.metric.partition): \(.value[1])"' || true
+    fail "the consumer lag is $lag after 2 minutes, not 0"
+fi
 
-echo "== 8. No container of ours restarted"
-for namespace in newstore stubs envoy-gateway-system; do
-    k -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
-        .items[] | select(.status.phase == "Running") | .metadata.name as $pod | .status.containerStatuses[]
-        | select(.restartCount > 0)
-        | "\($ns)/\($pod) \(.name): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
-done | tee "$work/restarts.txt"
-[[ ! -s "$work/restarts.txt" ]] || fail "a container restarted (above)"
+echo "== 8. No container restarted while the proof ran, in any namespace"
+# A count above the one at step 1, or a new pod that has restarted. A restart from before the proof (an add-on that
+# restarted once while it installed) is another check's business, not this one's.
+restart_counts > "$work/restarts-after.txt"
+awk 'NR == FNR { before[$1] = $2; next } $2 > (($1 in before) ? before[$1] : 0)' \
+    "$work/restarts-before.txt" "$work/restarts-after.txt" | tee "$work/restarts.txt"
+[[ ! -s "$work/restarts.txt" ]] || fail "a container restarted during the proof (above: container, restarts, last reason)"
 echo "no container restarted"
 echo "PASS: a rolling restart and a drain of $drained under 50 requests a second; no request failed"

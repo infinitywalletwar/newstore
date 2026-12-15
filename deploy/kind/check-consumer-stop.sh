@@ -3,8 +3,9 @@
 # of orders and then one of delivery is deleted. For each:
 #   - check-stop.sh: the pod is gone in under 15 s, the host logged its shutdown, and its replacement becomes ready;
 #   - Kafka lists no member at the old pod's address within 5 s of the pod being gone. A consumer that closes leaves its
-#     group at once; one that only vanished would stay a member until its session timeout (45 s, librdkafka's default
-#     session.timeout.ms), so a missing SIGTERM shows here even though the pod went in time.
+#     group at once; one that only vanished would stay a member until its session timeout (librdkafka's
+#     session.timeout.ms, 45000 ms by default: https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md),
+#     so a missing SIGTERM shows here even though the pod went in time.
 # For delivery, positions keep arriving on the other copy: positions of a shipment Delivery does not have are produced
 # to delivery.positions after the stop, and the copy that stayed must log that it dropped them (CourierPositionHandler
 # drops and logs such a position), which only a consumer that reads them can do.
@@ -20,7 +21,7 @@ set -euo pipefail
 work="$(mktemp -d)"
 tools=check-kafka-tools
 cleanup() {
-    [[ -n "$load_pid" ]] && kill "$load_pid" 2> /dev/null || true
+    stop_load
     k -n newstore delete pod "$tools" --ignore-not-found --wait=false > /dev/null 2>&1 || true
     rm -rf "$work"
 }
@@ -44,37 +45,46 @@ k apply -f - > /dev/null <<EOF
 EOF
 k -n newstore wait --for=condition=Ready "pod/$tools" --timeout=180s > /dev/null
 bootstrap=kafka-kafka-bootstrap.data:9092
-# The members of every group at one address (the HOST column, written /<address>), one line each.
+# The members of every group at one address (the HOST column, written /<address>), one line each. Fails when the
+# describe fails; its error goes to stderr.
 members_at() { # <address>
     k -n newstore exec "$tools" -- /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server "$bootstrap" \
-        --describe --all-groups --members 2> /dev/null \
+        --describe --all-groups --members \
         | awk -v host="/$1" '{ for (i = 1; i <= NF; i++) if ($i == host) { print; next } }'
 }
 
-# <deployment>: deletes one of its pods and proves its consumers leave their groups at once.
+# <deployment> [<pod>]: deletes one of its pods (the first, unless named) and proves its consumers leave their groups at
+# once.
 stop_one() {
-    local deployment="$1" selector pod address gone_at="" now present exists
+    local deployment="$1" pod="${2:-}" selector address gone_at="" now present exists
     selector="$(k -n newstore get deploy "$deployment" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"
-    pod="$(k -n newstore get pods -l "$selector" -o jsonpath='{.items[0].metadata.name}')"
+    [[ -n "$pod" ]] || pod="$(k -n newstore get pods -l "$selector" -o jsonpath='{.items[0].metadata.name}')"
     address="$(k -n newstore get pod "$pod" -o jsonpath='{.status.podIP}')"
-    present="$(members_at "$address" | tee "$work/$deployment-before.txt" | wc -l | tr -d ' ')"
+    members_at "$address" > "$work/$deployment-before.txt" || fail "the describe of the consumer groups failed before the stop"
+    present="$(wc -l < "$work/$deployment-before.txt" | tr -d ' ')"
     echo "$deployment: $pod ($address) is a member $present time(s) before the stop:"
     cat "$work/$deployment-before.txt"
     [[ "$present" -ge 1 ]] || fail "$pod is in no consumer group before the stop"
 
     "$kind_dir/check-stop.sh" newstore "$deployment" "$pod" > "$work/$deployment-stop.txt" 2>&1 &
     local stopper=$!
-    # Each sample: is the pod there, then how many members at its address (a describe takes a few seconds).
+    # Each sample: is the pod there, then how many members at its address (a describe takes a few seconds). A describe
+    # that fails is a sample of "failed", with its error printed, and the sampling goes on.
     : > "$work/$deployment-samples.txt"
     while true; do
         exists=yes
         k -n newstore get pod "$pod" > /dev/null 2>&1 || exists=no
         [[ "$exists" == no && -z "$gone_at" ]] && gone_at=$SECONDS
-        present="$(members_at "$address" | wc -l | tr -d ' ')"
+        if members_at "$address" > "$work/members.txt" 2> "$work/describe-error.txt"; then
+            present="$(wc -l < "$work/members.txt" | tr -d ' ')"
+        else
+            present=failed
+            echo "a describe failed ($(since_load)): $(tail -n 2 "$work/describe-error.txt")" >&2
+        fi
         now=$SECONDS
         echo "$now $exists $present" >> "$work/$deployment-samples.txt"
-        # Enough: the pod is gone, and a sample that ended over 5 s later has been taken.
-        [[ -n "$gone_at" && $((now - gone_at)) -gt 5 ]] && break
+        # Enough: the pod is gone, and a describe that worked ended over 5 s later.
+        [[ -n "$gone_at" && "$present" != failed && $((now - gone_at)) -gt 5 ]] && break
         [[ $((now - load_started)) -gt 300 ]] && break
     done
     local code=0
@@ -84,8 +94,10 @@ stop_one() {
     echo "$deployment: [seconds since the load started] [pod still there] [members at $address], one line per describe:"
     awk -v start="$load_started" '{ printf "  +%d s %s %s\n", $1 - start, $2, $3 }' "$work/$deployment-samples.txt"
     [[ -n "$gone_at" ]] || fail "$pod was still there after the samples"
+    awk -v gone="$gone_at" '$1 > gone + 5 && $3 ~ /^[0-9]+$/ { found = 1 } END { exit !found }' "$work/$deployment-samples.txt" \
+        || fail "no describe worked more than 5 s after $pod was gone"
     # A sample that ended more than 5 s after the pod was gone must show no member at its address.
-    if awk -v gone="$gone_at" '$1 > gone + 5 && $3 > 0 { found = 1 } END { exit !found }' "$work/$deployment-samples.txt"; then
+    if awk -v gone="$gone_at" '$1 > gone + 5 && $3 ~ /^[0-9]+$/ && $3 > 0 { found = 1 } END { exit !found }' "$work/$deployment-samples.txt"; then
         fail "$pod's consumers were still members more than 5 s after it was gone: they left by timeout, not by closing"
     fi
     echo "$deployment: every consumer of $pod had left its group within 5 s of the pod being gone"
@@ -98,10 +110,17 @@ echo "== orders ($(since_load))"
 stop_one orders
 
 echo "== delivery ($(since_load))"
-stayed="$(k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api \
-    -o jsonpath='{.items[1].metadata.name}')"
+# Two ready copies, one to stop and one that stays; with fewer the "keeps consuming" check would prove nothing.
+k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o json | jq -r '
+    .items[] | select(.metadata.deletionTimestamp == null and any(.status.conditions[]?; .type == "Ready" and .status == "True"))
+    | .metadata.name' > "$work/delivery-pods.txt"
+stopped="$(sed -n 1p "$work/delivery-pods.txt")"
+stayed="$(sed -n 2p "$work/delivery-pods.txt")"
+[[ -n "$stopped" && -n "$stayed" && "$stopped" != "$stayed" ]] \
+    || fail "Delivery needs two ready copies for this check; it has: $(tr '\n' ' ' < "$work/delivery-pods.txt")"
+echo "delivery: $stopped stops, $stayed stays"
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-stop_one delivery
+stop_one delivery "$stopped"
 # Twelve shipment ids, so the positions spread over the topic's six partitions (the key is the shipment id). None is a
 # shipment Delivery has: the handler drops each and logs its id, and stores nothing.
 for _ in $(seq 12); do

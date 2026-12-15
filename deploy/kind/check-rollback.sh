@@ -16,7 +16,7 @@ work="$(mktemp -d)"
 poller=""
 cleanup() {
     [[ -n "$poller" ]] && kill "$poller" 2> /dev/null || true
-    [[ -n "$load_pid" ]] && kill "$load_pid" 2> /dev/null || true
+    stop_load
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -44,6 +44,10 @@ poller=$!
 echo "== helm upgrade catalog with readiness on /health/nope ($(since_load))"
 # --reuse-values keeps everything up.sh installed (the image tag, the load values) and changes one path. The wait gives
 # the new pod 60 s; its readiness probe fails every 5 s (two failures make it not ready), so it never becomes ready.
+# "--rollback-on-failure: if set, Helm will rollback the upgrade to previous success release upon failure. The --wait
+# flag will be defaulted to "watcher" if --rollback-on-failure is set" (helm upgrade --help, Helm v4.3.2;
+# https://helm.sh/docs/helm/helm_upgrade/). --timeout is "time to wait for any individual Kubernetes operation (like
+# Jobs for hooks)", so catalog's migration hook has its own 60 s before the pods' wait starts.
 upgrade=0
 h upgrade catalog "$repo_root/deploy/helm/services/catalog" --namespace newstore --reuse-values \
     --set workloads.catalog.probes.readiness.path=/health/nope --wait --rollback-on-failure --timeout 60s \
