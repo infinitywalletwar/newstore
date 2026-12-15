@@ -16,6 +16,10 @@ using Microsoft.Extensions.Options;
 using NewStore.Messaging.Outbox;
 using NewStore.ServiceDefaults;
 
+using OpenTelemetry;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Trace;
+
 namespace NewStore.Messaging.Tests;
 
 /// <summary>
@@ -51,7 +55,8 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
     {
         var ct = TestContext.Current.CancellationToken;
         // A collector that never answers, as a hung one or a black-holed address does: the kernel completes the connection (the
-        // listener's backlog), nobody reads, so an export waits for its own timeout, 10 s by default (OTEL_EXPORTER_OTLP_TIMEOUT).
+        // listener's backlog), nobody reads, so an export waits for its own timeout: OtlpExporterOptions.TimeoutMilliseconds,
+        // OTEL_EXPORTER_OTLP_TIMEOUT, "?? 10000" when unset (https://github.com/open-telemetry/opentelemetry-dotnet/blob/core-1.21.0/src/OpenTelemetry.Exporter.OpenTelemetryProtocol/OtlpExporterOptions.cs).
         var collector = new TcpListener(IPAddress.Loopback, 0);
         collector.Start();
         try
@@ -88,6 +93,32 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
         {
             collector.Stop();
         }
+    }
+
+    [Fact]
+    public async Task The_last_span_reaches_a_healthy_exporter_when_the_host_stops()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var exported = new List<Activity>();
+        var name = $"last-{Guid.NewGuid():N}";
+        var builder = Host.CreateApplicationBuilder();
+        builder.AddServiceDefaults();
+        // A batch processor whose next scheduled export is a minute away: only the flush when the host stops sends the span in
+        // time.
+        builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddProcessor(
+            new BatchActivityExportProcessor(new InMemoryExporter<Activity>(exported), scheduledDelayMilliseconds: 60_000)));
+        using var host = builder.Build();
+        await host.StartAsync(ct);
+
+        using (var source = new ActivitySource("NewStore.ShutdownTest"))
+        {
+            source.StartActivity(name)?.Dispose();
+        }
+
+        await host.StopAsync(ct);
+
+        // Before the container disposes the provider: the bounded flush at the end of the stop has sent it.
+        Assert.Contains(exported, activity => activity.DisplayName == name);
     }
 
     [Fact]
