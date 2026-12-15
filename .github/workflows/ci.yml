@@ -489,9 +489,14 @@ jobs:
           deploy/kind/check-stop.sh newstore delivery-courier || failed=1
           deploy/kind/check-stop.sh newstore media-worker || failed=1
           exit "$failed"
+      - name: Orders and Delivery stop cleanly under load
+        # Review Focus 3 for consumers (ADR 0034): each deleted pod is gone in under 15 s with the host's shutdown line,
+        # and Kafka lists none of its consumers 5 s later, so they closed rather than timed out; Delivery's other copy
+        # keeps consuming positions. Meanwhile k6 sends 50 searches a second through the front door and loses none.
+        run: deploy/kind/check-consumer-stop.sh
       - name: Every Deployment is Available and no pod of ours has restarted
-        # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the courier's and the
-        # worker's deleted pods), in newstore and stubs.
+        # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
+        # courier, the worker, Orders and Delivery, Catalog's failed release), in newstore and stubs.
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
