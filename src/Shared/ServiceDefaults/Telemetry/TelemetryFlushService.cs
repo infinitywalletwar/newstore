@@ -1,6 +1,5 @@
 using System.Diagnostics;
 
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 using OpenTelemetry.Logs;
@@ -21,18 +20,24 @@ namespace NewStore.ServiceDefaults.Telemetry;
 /// flush. A provider's <c>Shutdown</c> wins once ("Only the first call will win, subsequent calls will be no-op"), so the
 /// dispose that follows returns at once. A record written after this point (the host's own last lines) still reaches the
 /// console, but not the collector.
+/// The providers come in through the constructor, when the host starts, not from the container at stop:
+/// <c>WebApplicationFactory</c> disposes the container before it stops the host, and a lookup then throws
+/// <see cref="ObjectDisposedException"/> (measured in CI). A provider disposed first has flushed already.
 /// </remarks>
-internal sealed class TelemetryFlushService(IServiceProvider services) : IHostedLifecycleService
+/// <param name="tracing">The tracer provider; null where a host has none, as for the other two.</param>
+/// <param name="metrics">The meter provider.</param>
+/// <param name="logs">The logger provider.</param>
+internal sealed class TelemetryFlushService(TracerProvider? tracing = null, MeterProvider? metrics = null, LoggerProvider? logs = null)
+    : IHostedLifecycleService
 {
     public Task StoppedAsync(CancellationToken cancellationToken)
     {
         // One deadline for all three, in turn: with a healthy collector each takes milliseconds; with a silent one the first
         // takes the whole bound and the others give up at once, so the sum never passes it.
         var startedAt = Stopwatch.GetTimestamp();
-        // GetService, not the constructor: a test host may have removed a provider (logging's, with ClearProviders).
-        services.GetService<TracerProvider>()?.Shutdown(RemainingMilliseconds(startedAt));
-        services.GetService<MeterProvider>()?.Shutdown(RemainingMilliseconds(startedAt));
-        services.GetService<LoggerProvider>()?.Shutdown(RemainingMilliseconds(startedAt));
+        tracing?.Shutdown(RemainingMilliseconds(startedAt));
+        metrics?.Shutdown(RemainingMilliseconds(startedAt));
+        logs?.Shutdown(RemainingMilliseconds(startedAt));
         return Task.CompletedTask;
     }
 
