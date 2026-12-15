@@ -494,6 +494,10 @@ jobs:
         # and Kafka lists none of its consumers 5 s later, so they closed rather than timed out; Delivery's other copy
         # keeps consuming positions. Meanwhile k6 sends 50 searches a second through the front door and loses none.
         run: deploy/kind/check-consumer-stop.sh
+      - name: A release whose pod never becomes ready rolls itself back
+        # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
+        # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
+        run: deploy/kind/check-rollback.sh
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
         # courier, the worker, Orders and Delivery, Catalog's failed release), in newstore and stubs.
