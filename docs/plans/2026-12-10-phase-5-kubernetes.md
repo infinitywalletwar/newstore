@@ -747,19 +747,19 @@ Branch `phase-5/keycloak-fakepay`. Uses CI; no turn on the Mac's cluster. Read: 
 
 First the failing check: a step in `build-test` (or a test in `Security.Tests`) that fails when any client in the realm file has a `secret` that is not a `${…}` placeholder. Then move the file, replace the four secrets, set the variables in Compose and in the two test projects. Expected: the new check passes; `dotnet test --project tests/Gateway.Tests` and `--project tests/Security.Tests` pass; `docker compose config --quiet` passes; in CI `compose-smoke` and `e2e` stay green, which proves the Compose import is unchanged. Commit: `refactor(keycloak): one realm file for both stacks, with client secrets from the environment`.
 
-- [ ] **Step 2: Keycloak on the cluster**
+- [x] **Step 2: Keycloak on the cluster**
 
 Write `keycloak.yaml` and its assertions (no literal secret; the probes; the route). In the kind job, after Task 4 has merged: the StatefulSet is ready within 5 minutes; through `kubectl port-forward svc/keycloak -n identity 8180:8080`, `tests/smoke/service-token.sh http://localhost:8180 orders "$(kubectl get secret orders-client -n newstore -o jsonpath='{.data.client-secret}' | base64 -d)"` passes. Commit: `feat(platform): Keycloak in production mode, on the cluster's Postgres`.
 
-- [ ] **Step 3: Through the Gateway**
+- [x] **Step 3: Through the Gateway**
 
 After Task 5 has merged, without the port-forward: `curl -s http://localhost:8180/realms/newstore/.well-known/openid-configuration | jq -r .issuer` prints `http://localhost:8180/realms/newstore`. From a pod in `newstore`, the same document fetched at `http://keycloak.identity:8080` has the same issuer and a token endpoint on the internal host (ADR 0012). The gateway's `/auth/login` answers a redirect to `http://localhost:8180/…`, not a 500.
 
-- [ ] **Step 4: Keycloak restarts**
+- [x] **Step 4: Keycloak restarts**
 
 Create a user through the admin API, delete the Keycloak pod, wait. Expected: the user still exists (the database kept it), and the log says the realm's import was skipped.
 
-- [ ] **Step 5: FakePay, CI, ADR, pull request**
+- [x] **Step 5: FakePay, CI, ADR, pull request**
 
 1. `fakepay.assert.jq` first, then the chart. Expected in the kind job: one ready pod; `curl http://localhost:8105/health/ready` answers 200.
 2. **`kind-smoke`** gains steps 2 to 4 and FakePay's readiness.
@@ -905,15 +905,15 @@ Write the assertion files first (two Deployments per chart; the worker's volume 
 
 `kind-smoke` gains `routing.sh https://localhost:8443 ca.crt` (all four checks now have their service), `seed.sh https://localhost:8443/api http://localhost:4566 ca.crt`, the worker's FFmpeg version through `kubectl exec`, and "every Deployment is Available and no pod has restarted" over all of `newstore` and `stubs`. Expected: green. Commit: `ci(kind): the routing and seed checks run against the cluster`.
 
-- [ ] **Step 3: The browser tests on the cluster**
+- [ ] **Step 3: The browser tests on the cluster** (not built in Task 9's pull request, #242; Task 12 builds `kind-e2e` before its step 1)
 
 Add `kind-e2e`. After Tasks 7 and 8 have merged, merge `main`. Expected: `checkout.spec.ts`, `delivery.spec.ts`, `video.spec.ts` and `trace.spec.ts` pass with no change to a spec. `delivery.spec.ts` is the WebSocket's proof, and `trace.spec.ts` is the proof that one purchase is one trace from `front-door` to Delivery on the cluster. If the map never moves, read the upgrade's status in Envoy's access log, apply the fallback, and run again. If a spec fails for a reason outside this task, stop and report with the trace attached. Commit: `ci: the browser tests run against the cluster`.
 
-- [ ] **Step 4: The courier and the worker stop cleanly**
+- [x] **Step 4: The courier and the worker stop cleanly**
 
 In `kind-smoke`: delete the `delivery-courier` pod and the `media-worker` pod. Expected: each is gone in under 15 s, with the host's shutdown line in its log and no `Killing` at the grace period's end, and its replacement becomes ready. A takeover in the middle of a trip or of an encode stays proven where it already is: name, in the pull request, the tests of `tests/Delivery.Tests` and `tests/Media.Tests` that kill a courier and a worker mid-work. The owner's by-hand check deletes a Delivery pod during a real trip ("Phase 5 is done when").
 
-- [ ] **Step 5: Docs, pull request**
+- [x] **Step 5: Docs, pull request**
 
 1. **AGENTS.md, "Cluster":** "A service with two roles is one chart with two workloads and one migration."
 2. **`paths.txt`** gains Media's and Delivery's lines; `check-policies.sh` stays green.
