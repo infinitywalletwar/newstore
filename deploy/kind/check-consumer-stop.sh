@@ -124,26 +124,50 @@ echo "delivery: $stopped stops, $stayed stays"
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 stop_one delivery "$stopped"
 # Twelve shipment ids, so the positions spread over the topic's six partitions (the key is the shipment id). None is a
-# shipment Delivery has: the handler drops each and logs its id, and stores nothing.
+# shipment Delivery has, so the handler stores nothing. The proof is Kafka's own: the positions group's committed
+# offsets reach the end of each partition that got a position, and at least one of those partitions belongs to the copy
+# that stayed. (Run 49629274075 looked for the ids in that copy's log instead, and found none in 60 s; why is not known.)
+positions_group=NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (AGENTS.md, Streams)
+stayed_address="$(k -n newstore get pod "$stayed" -o jsonpath='{.status.podIP}')"
+# One line per partition of the group: partition, committed offset, end offset, lag, the owner's address.
+positions_table() {
+    k -n newstore exec "$tools" -- /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server "$bootstrap" \
+        --describe --group "$positions_group" \
+        | awk '$1 == "GROUP" { for (i = 1; i <= NF; i++) column[$i] = i; next }
+               ("PARTITION" in column) && NF >= 6 { print $column["PARTITION"], $column["CURRENT-OFFSET"], $column["LOG-END-OFFSET"], $column["LAG"], $column["HOST"] }' \
+        | sort -n
+}
+positions_table > "$work/positions-before.txt" || fail "the describe of $positions_group failed before the positions"
 for _ in $(seq 12); do
     # A random id in the form of a version 4 UUID, from /dev/urandom.
     id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' | sed -E 's/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/\1-\2-4\3-8\4-\5/')"
-    echo "$id" >> "$work/ids.txt"
     printf '%s|{"ShipmentId":"%s","Seq":1,"Status":"InTransit","Latitude":0,"Longitude":0,"RecordedAt":"%s"}\n' \
         "$id" "$id" "$since"
 done > "$work/positions.txt"
 k -n newstore exec -i "$tools" -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server "$bootstrap" \
     --topic delivery.positions --property parse.key=true --property 'key.separator=|' < "$work/positions.txt"
 echo "produced 12 positions of unknown shipments to delivery.positions ($(since_load))"
+caught_up=false
 for _ in $(seq 30); do
-    k -n newstore logs "$stayed" --since-time="$since" > "$work/stayed.txt" 2>&1 || true
-    # grep finds nothing until the copy has logged a position; under pipefail its exit code 1 would end the script.
-    seen="$({ grep -o -F -f "$work/ids.txt" "$work/stayed.txt" || true; } | sort -u | wc -l | tr -d ' ')"
-    [[ "$seen" -ge 1 ]] && break
+    if positions_table > "$work/positions-after.txt" 2> "$work/describe-error.txt"; then
+        # Caught up: every partition whose end moved has its committed offset at the end.
+        if awk 'NR == FNR { end[$1] = $3; next } $3 != end[$1] && $2 != $3 { behind = 1 } END { exit behind }' \
+            "$work/positions-before.txt" "$work/positions-after.txt"; then
+            caught_up=true
+            break
+        fi
+    else
+        echo "a describe failed ($(since_load)): $(tail -n 2 "$work/describe-error.txt")" >&2
+    fi
     sleep 2
 done
-echo "delivery: $stayed, the copy that stayed, dropped and logged $seen of the 12 positions"
-[[ "$seen" -ge 1 ]] || fail "$stayed logged none of the positions produced after the other copy stopped"
+echo "$positions_group, before and after the positions (partition, committed, end, lag, owner):"
+paste -d '|' "$work/positions-before.txt" "$work/positions-after.txt" | sed 's/|/   ->   /'
+[[ "$caught_up" == true ]] || fail "the positions group did not consume the new positions within 60 s"
+taken="$(awk -v host="/$stayed_address" 'NR == FNR { end[$1] = $3; next } $3 != end[$1] && $5 == host' \
+    "$work/positions-before.txt" "$work/positions-after.txt" | wc -l | tr -d ' ')"
+echo "delivery: $stayed ($stayed_address), the copy that stayed, consumed $taken of the partitions that got a position"
+[[ "$taken" -ge 1 ]] || fail "$stayed consumed none of the partitions that got a position after the other copy stopped"
 
 echo "== the load"
 finish_load || fail "k6 failed while the consumers stopped (see its summary above)"
