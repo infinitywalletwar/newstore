@@ -21,6 +21,13 @@ public static class ServiceDefaultsExtensions
     public static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// How long the host spends sending its last traces, metrics and logs after its services have stopped, all three together.
+    /// A collector that does not answer would otherwise add up to 5 s per signal after the host has stopped, outside
+    /// <see cref="ShutdownTimeout"/>. With it a pod's worst case is preStop 5 s + 30 s + 3 s = 38 s, under its grace period of 45 s.
+    /// </summary>
+    public static readonly TimeSpan TelemetryFlushTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
     /// Registers what every service shares: the "self" liveness check, telemetry, RFC 9457 problem details
     /// for error responses and the OpenAPI document.
     /// </summary>

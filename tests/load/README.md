@@ -1,5 +1,21 @@
 # Load tests
 
+## rollout.js: a steady load while pods are replaced (Phase 5, ADR 0034)
+
+50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
+
+- `deploy/kind/rollout-proof.sh`: a rolling restart of `gateway` and `catalog`, then a drain of `newstore-worker2`;
+- `deploy/kind/check-consumer-stop.sh`: one pod of `orders` and one of `delivery` deleted;
+- `deploy/kind/check-rollback.sh`: a release of `catalog` whose new pod never becomes ready, rolled back by Helm.
+
+Each starts k6 in a container on the host's network (`deploy/kind/lib.sh`, `start_load`), with the cluster's CA mounted and `SSL_CERT_FILE` pointing at it, so the certificate is checked. The executor is `constant-arrival-rate`: a request starts every 20 ms whether or not the last one has answered, so a slow moment costs requests in flight instead of slowing the test down. All 100 VUs exist before the first request (the lesson of #102 below).
+
+| Threshold | Meaning |
+|---|---|
+| `http_req_failed: rate==0` | No request had a status outside 200 to 399, k6's "expected" range by default. |
+| `server_errors: count==0` | No 5xx, counted on its own so the summary names the kind of failure. |
+| `dropped_iterations: count==0` | k6 started all 6,000 requests: it never ran out of VUs. |
+
 ## last-copy.js: 1000 buyers, 10 copies, through the gateway
 
 Two jobs, in one run. The **burst** (scenarios `last_copy` and `expiry`) proves requirement C-4: the last copy is sold once, however many buyers press the button at the same time, and that a buyer who wins pays and gets the copy through the whole checkout (gateway, Orders, Inventory, Payments, FakePay). The **steady load** (scenario `steady`) holds the latency rule: reserve p99 under 1 s on the Mac when buyers arrive at a rate the stack serves. The owner split the two on 2026-11-13, after a diagnosis showed that the p99 of 1,010 requests arriving within 0.3 s is the time the stack needs to drain them, and that it moved between 1.3 and 3.0 s with the Mac's load (see "The rule" below).

@@ -3,12 +3,14 @@
 # line in its log. The grace period is 45 s, so a pod that is gone in 15 s was not killed when the period ended. Then
 # the workload's replacement must become ready.
 #
-# Usage: deploy/kind/check-stop.sh <namespace> <deployment>   (CI's kind-smoke runs it for the courier and the worker)
+# Usage: deploy/kind/check-stop.sh <namespace> <deployment> [<pod>]   (CI's kind-smoke runs it for the courier and the
+# worker; check-consumer-stop.sh names the pod, because it watches that pod's consumer group while it stops)
 # A takeover in the middle of work (a trip, an encode) is proved by the two-hosts tests, not here (AGENTS.md, "Cluster").
 set -euo pipefail
 
-namespace="${1:?usage: check-stop.sh <namespace> <deployment>}"
-deployment="${2:?usage: check-stop.sh <namespace> <deployment>}"
+namespace="${1:?usage: check-stop.sh <namespace> <deployment> [<pod>]}"
+deployment="${2:?usage: check-stop.sh <namespace> <deployment> [<pod>]}"
+pod="${3:-}"
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -23,7 +25,7 @@ cleanup() {
 trap cleanup EXIT
 
 selector="$(k -n "$namespace" get deploy "$deployment" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"
-pod="$(k -n "$namespace" get pods -l "$selector" -o jsonpath='{.items[0].metadata.name}')"
+[[ -n "$pod" ]] || pod="$(k -n "$namespace" get pods -l "$selector" -o jsonpath='{.items[0].metadata.name}')"
 old_uid="$(k -n "$namespace" get pod "$pod" -o jsonpath='{.metadata.uid}')"
 
 # The log is read while the pod stops: once the pod is gone, so is its log.

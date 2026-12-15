@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Proves that a rolling restart and a node drain drop no request (ADR 0034). While tests/load/rollout.js sends 50 searches
+# a second through the front door for 120 s, it:
+#   1. refuses to start unless every workload with a disruption budget has a ready pod on newstore-worker (so draining
+#      newstore-worker2 leaves a copy serving) and the gateway's rate limiter is off (the load values);
+#   2. starts the load: k6 in a container on the host's network (lib.sh, start_load);
+#   3. restarts gateway and catalog with kubectl rollout restart, and waits for both;
+#   4. drains newstore-worker2, lists the pods left Pending, then uncordons it;
+#   5. waits for every Deployment to be Available;
+#   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
+#   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes;
+#   8. fails if a container of ours (newstore, stubs, the Gateway's proxies) has restarted.
+#
+# Usage: deploy/kind/rollout-proof.sh   (the cluster up with --values load; CI's kind-smoke runs it as its last check)
+set -euo pipefail
+
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+drained=newstore-worker2
+kept=newstore-worker
+work="$(mktemp -d)"
+cordoned=false
+cleanup() {
+    # Whatever fails, the node takes pods again and k6 does not outlive the script.
+    [[ "$cordoned" == true ]] && k uncordon "$drained" > /dev/null 2>&1 || true
+    [[ -n "$load_pid" ]] && kill "$load_pid" 2> /dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+echo "== 1. Before the load: a copy of each budgeted workload on $kept, and the rate limiter off"
+# One line per PodDisruptionBudget: its namespace/name, how many pods it selects, and how many of them are ready on $kept.
+k get pods -A -o json > "$work/pods.json"
+k get pdb -A -o json | jq -r --arg node "$kept" --slurpfile pods "$work/pods.json" '
+    .items[] | . as $pdb | (.spec.selector.matchLabels // {}) as $selector
+    | [$pods[0].items[] | select(.metadata.namespace == $pdb.metadata.namespace and .metadata.deletionTimestamp == null)
+        | select(.metadata.labels as $labels | $selector | to_entries | all(.value == $labels[.key]))] as $selected
+    | [$selected[] | select(.spec.nodeName == $node and any(.status.conditions[]?; .type == "Ready" and .status == "True"))] as $ready
+    | "\($pdb.metadata.namespace)/\($pdb.metadata.name) \($selected | length) \($ready | length)"' > "$work/budgets.txt"
+printf '%-50s %5s %s\n' "budget" "pods" "ready on $kept"
+missing=0
+while read -r budget pods ready; do
+    printf '%-50s %5s %s\n' "$budget" "$pods" "$ready"
+    [[ "$ready" -ge 1 ]] || missing=1
+done < "$work/budgets.txt"
+# The soft spread (ScheduleAnyway) may put both copies on one node; a drain of that node would then take both.
+[[ "$missing" == 0 ]] || fail "a workload with a budget has no ready pod on $kept; see the table (kubectl get pods -A -o wide)"
+limiter="$(k -n newstore get configmap gateway-config -o jsonpath='{.data.Gateway__RateLimiting__Enabled}')"
+[[ "$limiter" == false ]] || fail "the gateway's rate limiter is on ('$limiter'): install with deploy/kind/up.sh --values load"
+echo "every budget has a ready pod on $kept; the gateway's rate limiter is off"
+
+echo "== 2. The load starts"
+start_load "$work"
+# A few seconds of a still cluster first, so a failure at the very start is the load's own, not the rollout's.
+sleep 10
+
+echo "== 3. A rolling restart of gateway and catalog ($(since_load))"
+k -n newstore rollout restart deploy/gateway deploy/catalog
+k -n newstore rollout status deploy/gateway --timeout=300s
+k -n newstore rollout status deploy/catalog --timeout=300s
+echo "both rollouts finished ($(since_load))"
+
+echo "== 4. A drain of $drained ($(since_load))"
+cordoned=true
+# The eviction API respects each budget: a pod whose budget allows no disruption now is retried until it does.
+k drain "$drained" --ignore-daemonsets --delete-emptydir-data --timeout=300s
+left="$(k get pods -A --field-selector "spec.nodeName=$drained" -o json \
+    | jq -r '[.items[] | select(.metadata.ownerReferences[0].kind != "DaemonSet")] | length')"
+[[ "$left" == 0 ]] || fail "$left pod(s) other than DaemonSets' are still on $drained after the drain"
+drain_ended=$((SECONDS - load_started))
+echo "the drain finished (+$drain_ended s); the pods Pending now, which wait for room on $kept or for the uncordon:"
+k get pods -A --field-selector=status.phase=Pending \
+    -o custom-columns='NAMESPACE:.metadata.namespace,POD:.metadata.name,OWNER:.metadata.ownerReferences[0].name' || true
+echo "the budgets now:"
+k get pdb -A
+k uncordon "$drained"
+cordoned=false
+
+echo "== 5. Every Deployment Available again ($(since_load))"
+k wait --for=condition=Available deployment --all -A --timeout=300s > /dev/null
+echo "every Deployment is Available ($(since_load))"
+
+echo "== 6. k6's result"
+k6_code=0
+finish_load || k6_code=$?
+[[ "$k6_code" == 0 ]] || fail "k6 exited with $k6_code: a threshold failed (see its summary above)"
+# The load lasts 120 s; a drain that ended after it proved nothing about requests.
+[[ "$drain_ended" -lt 120 ]] || fail "the drain ended $drain_ended s after the load started, after the load's 120 s"
+
+echo "== 7. Every consumer group caught up: max(kafka_consumer_group_lag) is 0 within 2 minutes"
+lag=""
+for _ in $(seq 24); do
+    lag="$(curl -fsS --get http://localhost:9090/api/v1/query --data-urlencode 'query=max(kafka_consumer_group_lag)' \
+        | jq -r '.data.result[0].value[1] // "none"')" || lag="unreachable"
+    [[ "$lag" == 0 ]] && break
+    sleep 5
+done
+echo "max(kafka_consumer_group_lag): $lag"
+[[ "$lag" == 0 ]] || fail "the consumer lag is $lag after 2 minutes, not 0"
+
+echo "== 8. No container of ours restarted"
+for namespace in newstore stubs envoy-gateway-system; do
+    k -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
+        .items[] | select(.status.phase == "Running") | .metadata.name as $pod | .status.containerStatuses[]
+        | select(.restartCount > 0)
+        | "\($ns)/\($pod) \(.name): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
+done | tee "$work/restarts.txt"
+[[ ! -s "$work/restarts.txt" ]] || fail "a container restarted (above)"
+echo "no container restarted"
+echo "PASS: a rolling restart and a drain of $drained under 50 requests a second; no request failed"

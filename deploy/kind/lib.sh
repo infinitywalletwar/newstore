@@ -137,6 +137,42 @@ check_the_api_server_memory() {
     fi
 }
 
+# The steady load of tests/load/rollout.js (50 searches a second for 120 s), from k6 in a container on the host's network,
+# through the front door at https://localhost:8443, as a browser comes in. Runs in the background:
+#   start_load <directory>   writes k6's output to <directory>/k6.txt and sets load_pid and load_started ($SECONDS)
+#   finish_load              waits for k6, prints its summary and returns its exit code (99: a threshold failed)
+# k6 checks the front door's certificate against the cluster's CA: Go, which k6 is written in, takes its trusted roots
+# from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool).
+load_pid=""
+load_started=0
+load_dir=""
+start_load() {
+    load_dir="$1"
+    k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$load_dir/ca.crt"
+    # The image's user (k6, uid 12345) reads the mounted CA; mktemp -d makes a directory only its owner can open.
+    chmod 755 "$load_dir"
+    chmod 644 "$load_dir/ca.crt"
+    # Pulled first, so the load starts when load_started says, not after a download.
+    docker pull --quiet "$K6_IMAGE" > /dev/null
+    docker run --rm --network host \
+        -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -e SSL_CERT_FILE=/ca/ca.crt \
+        "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' /scripts/rollout.js \
+        > "$load_dir/k6.txt" 2>&1 &
+    load_pid=$!
+    load_started=$SECONDS
+    echo "k6 runs rollout.js ($K6_IMAGE): 50 requests a second for 120 s to https://localhost:8443/api/videos"
+}
+finish_load() {
+    local code=0
+    wait "$load_pid" || code=$?
+    load_pid=""
+    echo "--- k6's summary (exit code $code, $((SECONDS - load_started)) s after the load started):"
+    cat "$load_dir/k6.txt"
+    return "$code"
+}
+# How long since the load started, for the log: "+37 s".
+since_load() { echo "+$((SECONDS - load_started)) s"; }
+
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so
