@@ -1,0 +1,49 @@
+// A steady load through the front door while pods are replaced (tests/load/README.md, "rollout.js"). Nothing here is fast or
+// hard for the stack: 50 searches a second is a load any copy serves. The test is that none of them fails while a rollout, a
+// node drain, a consumer's stop or a failed release goes on beside it.
+//
+// The front door's certificate is signed by the cluster's CA newstore-ca. k6 is a Go program, and Go reads the trusted roots
+// from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool), so the scripts that start this one mount the
+// CA's certificate and set that variable (deploy/kind/lib.sh, start_load): the certificate is checked, not skipped.
+import http from 'k6/http';
+import { Counter } from 'k6/metrics';
+
+const ORIGIN = __ENV.ORIGIN || 'https://localhost:8443';
+const RATE = 50;
+const DURATION = '120s';
+
+const serverErrors = new Counter('server_errors');
+
+export const options = {
+  scenarios: {
+    steady: {
+      // A constant arrival rate: a request starts every 20 ms whether or not the last one has answered, as users arrive. A
+      // closed loop of VUs would instead slow down while a pod is slow, and hide what a slow moment costs.
+      executor: 'constant-arrival-rate',
+      rate: RATE,
+      timeUnit: '1s',
+      duration: DURATION,
+      // Every VU exists before the first request: k6 never has to make one in the middle of the run (tests/load/README.md, #102).
+      // 100 VUs carry 50 requests a second up to a mean latency of 2 s.
+      preAllocatedVUs: 100,
+      maxVUs: 100,
+    },
+  },
+  thresholds: {
+    // No failed request: "By default requests with status codes between 200 and 399 are considered "expected""
+    // (https://grafana.com/docs/k6/latest/javascript-api/k6-http/set-response-callback/), and http_req_failed is "The rate of
+    // failed requests according to setResponseCallback" (https://grafana.com/docs/k6/latest/using-k6/metrics/reference/).
+    http_req_failed: ['rate==0'],
+    // A 5xx is counted on its own as well, so the summary says which kind of failure it was.
+    server_errors: ['count==0'],
+    // k6 started every arrival the scenario asked for: 50 × 120 = 6,000 requests.
+    dropped_iterations: ['count==0'],
+  },
+};
+
+export default function () {
+  const response = http.get(`${ORIGIN}/api/videos`, { tags: { name: 'search' } });
+  if (response.status >= 500) {
+    serverErrors.add(1);
+  }
+}
