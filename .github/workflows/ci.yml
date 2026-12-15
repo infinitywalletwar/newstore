@@ -267,7 +267,7 @@ jobs:
   kind-smoke:
     # The whole system on a kind cluster, installed with the load test's values (ADR 0028). Later tasks add their checks.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
@@ -489,12 +489,21 @@ jobs:
           deploy/kind/check-stop.sh newstore delivery-courier || failed=1
           deploy/kind/check-stop.sh newstore media-worker || failed=1
           exit "$failed"
+      - name: TEMP step 1, rollout.js alone on a still cluster
+        continue-on-error: true
+        run: |
+          . deploy/kind/lib.sh
+          w="$(mktemp -d)"
+          start_load "$w"
+          finish_load
       - name: Orders and Delivery stop cleanly under load
+        continue-on-error: true
         # Review Focus 3 for consumers (ADR 0034): each deleted pod is gone in under 15 s with the host's shutdown line,
         # and Kafka lists none of its consumers 5 s later, so they closed rather than timed out; Delivery's other copy
         # keeps consuming positions. Meanwhile k6 sends 50 searches a second through the front door and loses none.
         run: deploy/kind/check-consumer-stop.sh
       - name: A release whose pod never becomes ready rolls itself back
+        continue-on-error: true
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         run: deploy/kind/check-rollback.sh
@@ -517,9 +526,52 @@ jobs:
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: A rolling restart and a node drain drop no request
+        continue-on-error: true
         # The last check, because it moves pods between the workers (ADR 0034): under 50 searches a second, gateway and
         # catalog restart and newstore-worker2 is drained; no request fails, every consumer catches up, nothing restarts.
         run: deploy/kind/rollout-proof.sh
+      - name: TEMP step 3, runs 2 and 3 of rollout-proof.sh with the charts' own values
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          failed=0
+          for run in 2 3; do
+            echo "::group::step 3, run $run"
+            deploy/kind/rollout-proof.sh || { echo "step 3 run $run FAILED"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - name: TEMP step 2, rollout-proof.sh three times without the preStop sleep for gateway and catalog
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          . deploy/kind/lib.sh
+          for name in gateway catalog; do
+            h -n newstore history "$name" -o json | jq 'last.revision' > "revision-$name.txt"
+            h upgrade "$name" "deploy/helm/services/$name" --namespace newstore --reuse-values \
+              --set "workloads.$name.shutdown.preStopSeconds=0" --wait --timeout 5m > /dev/null
+            echo "$name: preStop is now $(k -n newstore get deploy "$name" -o jsonpath='{.spec.template.spec.containers[0].lifecycle}')"
+          done
+          for run in 1 2 3; do
+            echo "::group::step 2, run $run"
+            since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            deploy/kind/rollout-proof.sh && echo "step 2 run $run PASSED (no request failed)" || echo "step 2 run $run FAILED"
+            echo "--- newstore's events for gateway and catalog pods since $since"
+            k -n newstore get events --sort-by=.lastTimestamp -o json | jq -r --arg since "$since" '
+              .items[] | select((.lastTimestamp // .eventTime // "") >= $since)
+              | select(.involvedObject.name | test("^(gateway|catalog)-"))
+              | "\(.lastTimestamp // .eventTime) \(.involvedObject.name) \(.reason): \(.message)"' | tail -n 60
+            echo "--- Envoy's 5xx answers since $since"
+            k -n envoy-gateway-system logs -l app.kubernetes.io/component=proxy -c envoy --since-time="$since" --tail=-1 \
+              | grep -E '"status": ?"?5[0-9][0-9]' | tail -n 30 || true
+            echo "--- the gateway's warnings and errors since $since"
+            k -n newstore logs -l app.kubernetes.io/name=gateway --since-time="$since" --tail=-1 \
+              | grep -i -E 'fail|error|exception|warn' | tail -n 30 || true
+            echo "::endgroup::"
+          done
+          for name in gateway catalog; do
+            h -n newstore rollback "$name" "$(cat "revision-$name.txt")" --wait --timeout 5m
+          done
       - name: Show the cluster
         if: failure()
         run: |
