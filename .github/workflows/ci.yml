@@ -530,20 +530,42 @@ jobs:
         # The last check, because it moves pods between the workers (ADR 0034): under 50 searches a second, gateway and
         # catalog restart and newstore-worker2 is drained; no request fails, every consumer catches up, nothing restarts.
         run: |
-          # TEMP diagnosis (run 49629274075 lost 26 requests with "unexpected EOF" during the drain): follow the Envoy
-          # proxies' logs and the cluster's events while the proof runs, and print what is not a 200.
+          # TEMP diagnosis (run 49629274075 lost 26 requests with "unexpected EOF" during the drain).
+          # 1. Envoy's access log gets the fields that say why a request ended (patched on the EnvoyProxy, temporarily).
+          json=/spec/telemetry/accessLog/settings/0/format/json
+          kubectl -n edge patch envoyproxy newstore --type json -p "[
+            {\"op\":\"add\",\"path\":\"$json/response_flags\",\"value\":\"%RESPONSE_FLAGS%\"},
+            {\"op\":\"add\",\"path\":\"$json/protocol\",\"value\":\"%PROTOCOL%\"},
+            {\"op\":\"add\",\"path\":\"$json/client\",\"value\":\"%DOWNSTREAM_REMOTE_ADDRESS%\"},
+            {\"op\":\"add\",\"path\":\"$json/termination\",\"value\":\"%CONNECTION_TERMINATION_DETAILS%\"},
+            {\"op\":\"add\",\"path\":\"$json/upstream_failure\",\"value\":\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"}]" \
+            || echo "TEMP: the access log patch failed; the proof runs without the extra fields"
+          sleep 15
+          # 2. Every proxy container's log (access log and shutdown-manager), the proxies' placement and the Envoy
+          #    Service's endpoints once a second, and the events, while the proof runs.
           kubectl -n envoy-gateway-system logs -f -l app.kubernetes.io/component=proxy --all-containers --prefix \
             --timestamps --max-log-requests 10 > envoy.log 2>&1 &
           follower=$!
-          kubectl get events -A --watch-only > events.log 2>&1 &
-          watcher=$!
+          service="$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=newstore -o jsonpath='{.items[0].metadata.name}')"
+          {
+            while true; do
+              echo "$(date -u +%T.%N | cut -c1-12) pods: $(kubectl -n envoy-gateway-system get pods -l app.kubernetes.io/component=proxy -o json | jq -c '[.items[] | {n: .metadata.name[-5:], node: .spec.nodeName, del: (.metadata.deletionTimestamp != null), ready: ([.status.containerStatuses[]? | .ready] | all)}]') endpoints: $(kubectl -n envoy-gateway-system get endpointslices -l "kubernetes.io/service-name=$service" -o json | jq -c '[.items[].endpoints[]? | {ip: .addresses[0], node: .nodeName, c: .conditions}]')"
+              sleep 1
+            done
+          } > placement.log 2>&1 &
+          poller=$!
           status=0
           deploy/kind/rollout-proof.sh || status=$?
-          kill "$follower" "$watcher" 2> /dev/null || true
-          echo "--- Envoy: every line that is not an access log line with status 200"
-          grep -v -E '"status": ?"?200"?[,}]' envoy.log | tail -n 120 || true
-          echo "--- events of the proxies, the gateway and catalog"
-          grep -E 'envoy|gateway-|catalog-' events.log | tail -n 80 || true
+          kill "$follower" "$poller" 2> /dev/null || true
+          echo "--- Envoy: every line that is not an access log line with status 200 (shutdown-manager, errors, other codes)"
+          grep -v -E '"status": ?"?200"?[,}]' envoy.log | tail -n 150 || true
+          echo "--- Envoy: access log lines with a response flag"
+          grep -E '"response_flags": ?"[^-"]' envoy.log | tail -n 60 || true
+          echo "--- the proxies' placement and the Service's endpoints, once a second"
+          cat placement.log
+          echo "--- events since the proof started, with their times (envoy-gateway-system and newstore)"
+          kubectl get events -A -o json | jq -r '.items[] | select(.metadata.namespace == "envoy-gateway-system" or .metadata.namespace == "newstore")
+            | "\(.lastTimestamp // .eventTime) \(.metadata.namespace) \(.involvedObject.name) \(.reason): \(.message)"' | sort | tail -n 150
           exit "$status"
       - name: TEMP step 3, runs 2 and 3 of rollout-proof.sh with the charts' own values
         if: ${{ !cancelled() }}
