@@ -152,6 +152,8 @@ start_load() {
     # The image's user (k6, uid 12345) reads the mounted CA; mktemp -d makes a directory only its owner can open.
     chmod 755 "$load_dir"
     chmod 644 "$load_dir/ca.crt"
+    # Pulled first, so the load starts when load_started says, not after a download.
+    docker pull --quiet "$K6_IMAGE" > /dev/null
     docker run --rm --network host \
         -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -e SSL_CERT_FILE=/ca/ca.crt \
         "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' /scripts/rollout.js \
