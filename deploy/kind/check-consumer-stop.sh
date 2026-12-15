@@ -13,7 +13,9 @@
 # still lose nothing.
 #
 # Usage: deploy/kind/check-consumer-stop.sh   (the cluster up with --values load; CI's kind-smoke runs it)
-set -euo pipefail
+set -eEuo pipefail
+# A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
+trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -135,7 +137,8 @@ k -n newstore exec -i "$tools" -- /opt/kafka/bin/kafka-console-producer.sh --boo
 echo "produced 12 positions of unknown shipments to delivery.positions ($(since_load))"
 for _ in $(seq 30); do
     k -n newstore logs "$stayed" --since-time="$since" > "$work/stayed.txt" 2>&1 || true
-    seen="$(grep -o -F -f "$work/ids.txt" "$work/stayed.txt" | sort -u | wc -l | tr -d ' ')"
+    # grep finds nothing until the copy has logged a position; under pipefail its exit code 1 would end the script.
+    seen="$({ grep -o -F -f "$work/ids.txt" "$work/stayed.txt" || true; } | sort -u | wc -l | tr -d ' ')"
     [[ "$seen" -ge 1 ]] && break
     sleep 2
 done

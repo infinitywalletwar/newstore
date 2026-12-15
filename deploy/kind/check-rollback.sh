@@ -7,7 +7,9 @@
 #   - k6 loses nothing.
 #
 # Usage: deploy/kind/check-rollback.sh   (the cluster up with --values load; CI's kind-smoke runs it)
-set -euo pipefail
+set -eEuo pipefail
+# A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
+trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"

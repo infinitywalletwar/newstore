@@ -13,7 +13,9 @@
 #   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted).
 #
 # Usage: deploy/kind/rollout-proof.sh   (the cluster up with --values load; CI's kind-smoke runs it as its last check)
-set -euo pipefail
+set -eEuo pipefail
+# A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
+trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
