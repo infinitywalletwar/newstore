@@ -20,10 +20,20 @@ shareProcessNamespace: true
 {{- if .serving }}
 # preStop (5 s) plus the host's ShutdownTimeout (30 s) stays under the grace period.
 terminationGracePeriodSeconds: {{ $shutdown.graceSeconds | default 45 }}
+# Two copies or more: a required spread, so a drain of one worker always leaves a copy on the other (ADR 0034).
+# Honor leaves out the nodes the pod does not tolerate (the control plane's taint, a cordoned node's), which would
+# otherwise count as empty domains and refuse every pod. pod-template-hash counts only the pod's own ReplicaSet, so a
+# rollout's new pods spread whatever the old ones do. One copy: a soft spread, which never keeps it Pending.
 topologySpreadConstraints:
   - maxSkew: 1
     topologyKey: kubernetes.io/hostname
+    {{- if ge (int (include "newstore-service.leastCopies" .)) 2 }}
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+    matchLabelKeys: [pod-template-hash]
+    {{- else }}
     whenUnsatisfiable: ScheduleAnyway
+    {{- end }}
     labelSelector:
       matchLabels:
         {{- include "newstore-service.selectorLabels" . | nindent 8 }}
