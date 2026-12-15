@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 
 using Confluent.Kafka;
@@ -6,6 +10,7 @@ using Confluent.Kafka.Admin;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using NewStore.Messaging.Outbox;
@@ -14,12 +19,16 @@ using NewStore.ServiceDefaults;
 namespace NewStore.Messaging.Tests;
 
 /// <summary>
-/// What a pod does on SIGTERM, as far as messaging goes (Phase 5, topic "probes and graceful shutdown"). <c>StopAsync</c> is what
-/// the host runs when <c>ConsoleLifetime</c> gets the signal, so these tests stop a host the same way.
+/// What a pod does on SIGTERM, as far as the host's numbers, telemetry and messaging go (Phase 5, topic "probes and graceful
+/// shutdown"). <c>StopAsync</c> is what the host runs when <c>ConsoleLifetime</c> gets the signal, so these tests stop a host the
+/// same way.
 /// </summary>
 public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
 {
     private static readonly TimeSpan s_wait = TimeSpan.FromSeconds(30);
+
+    private static readonly Action<ILogger, Exception?> s_logOneLine =
+        LoggerMessage.Define(LogLevel.Information, new EventId(1), "One line for the collector.");
 
     [Fact]
     public void Service_defaults_write_the_shutdown_timeout_down()
@@ -35,6 +44,50 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
 
         Assert.Equal(ServiceDefaultsExtensions.ShutdownTimeout, hostOptions.ShutdownTimeout);
         Assert.Equal(TimeSpan.FromSeconds(30), ServiceDefaultsExtensions.ShutdownTimeout);
+    }
+
+    [Fact]
+    public async Task A_host_stops_within_the_flush_bound_when_the_collector_does_not_answer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // A collector that never answers, as a hung one or a black-holed address does: the kernel completes the connection (the
+        // listener's backlog), nobody reads, so an export waits for its own timeout, 10 s by default (OTEL_EXPORTER_OTLP_TIMEOUT).
+        var collector = new TcpListener(IPAddress.Loopback, 0);
+        collector.Start();
+        try
+        {
+            var builder = Host.CreateApplicationBuilder();
+            builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = $"http://127.0.0.1:{((IPEndPoint)collector.LocalEndpoint).Port}";
+            builder.AddServiceDefaults();
+            using var host = builder.Build();
+            await host.StartAsync(ct);
+
+            // One record of each signal, so each of the three providers has something to send when the host stops.
+            using (var source = new ActivitySource("NewStore.ShutdownTest"))
+            {
+                source.StartActivity("work")?.Dispose();
+            }
+
+            using var meter = new Meter("NewStore.ShutdownTest");
+            meter.CreateCounter<long>("shutdown_test.things").Add(1);
+            s_logOneLine(host.Services.GetRequiredService<ILogger<ShutdownTests>>(), null);
+
+            // What a pod does after SIGTERM: the host stops, then Program's end disposes it, and the process exits.
+            var stopwatch = Stopwatch.StartNew();
+            await host.StopAsync(ct);
+            host.Dispose();
+            stopwatch.Stop();
+
+            TestContext.Current.TestOutputHelper?.WriteLine($"The host stopped and was disposed in {stopwatch.Elapsed.TotalSeconds:F1} s.");
+            // Before the bound the three providers flushed on dispose, each waiting up to its own 5 s: 13.9 s on the Mac.
+            Assert.True(
+                stopwatch.Elapsed < ServiceDefaultsExtensions.TelemetryFlushTimeout + TimeSpan.FromSeconds(2),
+                $"The host took {stopwatch.Elapsed.TotalSeconds:F1} s to stop with a silent collector.");
+        }
+        finally
+        {
+            collector.Stop();
+        }
     }
 
     [Fact]

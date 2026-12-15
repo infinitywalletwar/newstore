@@ -60,6 +60,9 @@ internal static class TelemetryExtensions
             telemetry.UseOtlpExporter();
         }
 
+        // The last flush is bounded, so a collector that does not answer cannot hold a stopping pod.
+        builder.Services.AddHostedService<TelemetryFlushService>();
+
         return builder;
     }
 
