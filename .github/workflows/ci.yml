@@ -541,6 +541,39 @@ jobs:
             {\"op\":\"add\",\"path\":\"$json/upstream_failure\",\"value\":\"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"}]" \
             || echo "TEMP: the access log patch failed; the proof runs without the extra fields"
           sleep 15
+          # 1b. The proxies' pod specs (grace period, each container's lifecycle hooks and readiness), and per-pod log
+          #     followers for each container, started before the drain; Envoy's admin /server_info state and /ready of
+          #     the proxy on newstore-worker2, every half second through a port-forward.
+          kubectl -n envoy-gateway-system get deploy -l app.kubernetes.io/component=proxy -o json | jq '.items[] | {name: .metadata.name, grace: .spec.template.spec.terminationGracePeriodSeconds, containers: [.spec.template.spec.containers[] | {name, lifecycle, readinessProbe, ports}]}' > proxy-spec.json
+          for pod in $(kubectl -n envoy-gateway-system get pods -l app.kubernetes.io/component=proxy -o jsonpath='{.items[*].metadata.name}'); do
+            for c in envoy shutdown-manager; do
+              kubectl -n envoy-gateway-system logs -f "$pod" -c "$c" --timestamps > "proxy-$pod-$c.log" 2>&1 &
+            done
+          done
+          drained_proxy="$(kubectl -n envoy-gateway-system get pods -l app.kubernetes.io/component=proxy --field-selector spec.nodeName=newstore-worker2 -o jsonpath='{.items[0].metadata.name}')"
+          echo "TEMP: the proxy on newstore-worker2 is $drained_proxy"
+          kubectl -n envoy-gateway-system port-forward "pod/$drained_proxy" 19000:19000 > portforward.log 2>&1 &
+          sleep 2
+          { while true; do echo "$(date -u +%T.%N | cut -c1-12) state=$(curl -s -m 1 localhost:19000/server_info | jq -r '.state // "?"' 2> /dev/null) ready=$(curl -s -m 1 -o /dev/null -w '%{http_code}' localhost:19000/ready)"; sleep 0.5; done; } > admin.log 2>&1 &
+          # 1c. Pods still there 30 s after their deletionTimestamp (the end of their grace period): their YAML,
+          #     describe, finalizers and their node's kubelet lines, once per pod, for the rest of the job.
+          cat > stuck.sh <<'STUCK'
+          while true; do
+            kubectl get pods -A -o json | jq -r --argjson now "$(date +%s)" '.items[] | select(.metadata.deletionTimestamp != null)
+              | select($now - (.metadata.deletionTimestamp | fromdateiso8601) > 30) | "\(.metadata.namespace) \(.metadata.name) \(.spec.nodeName // "-")"' |
+            while read -r ns pod node; do
+              f="stuck-$ns-$pod.txt"; [ -e "$f" ] && continue
+              { echo "== $ns/$pod on $node, 30 s past its deletionTimestamp at $(date -u +%T)"
+                kubectl -n "$ns" get pod "$pod" -o yaml
+                kubectl -n "$ns" describe pod "$pod"
+                uid="$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.metadata.uid}')"
+                [ "$node" != - ] && docker exec "$node" journalctl -u kubelet --since "20 min ago" --no-pager | grep -E "$pod|$uid" | tail -n 150
+              } > "$f" 2>&1
+            done
+            sleep 5
+          done
+          STUCK
+          nohup bash stuck.sh > stuck-watch.log 2>&1 &
           # 2. Every proxy container's log (access log and shutdown-manager), the proxies' placement and the Envoy
           #    Service's endpoints once a second, and the events, while the proof runs.
           kubectl -n envoy-gateway-system logs -f -l app.kubernetes.io/component=proxy --all-containers --prefix \
@@ -557,6 +590,9 @@ jobs:
           status=0
           deploy/kind/rollout-proof.sh || status=$?
           kill "$follower" "$poller" 2> /dev/null || true
+          echo "--- the proxies' spec"; cat proxy-spec.json
+          echo "--- the drained proxy's admin state, every half second"; cat admin.log | uniq -c -f 1 | head -n 80
+          for f in proxy-*.log; do echo "--- $f (without 200 access lines)"; grep -v -E '"status": ?"?200"?[,}]' "$f" | tail -n 60; done
           echo "--- Envoy: every line that is not an access log line with status 200 (shutdown-manager, errors, other codes)"
           grep -v -E '"status": ?"?200"?[,}]' envoy.log | tail -n 150 || true
           echo "--- Envoy: access log lines with a response flag"
@@ -609,6 +645,11 @@ jobs:
           for name in gateway catalog; do
             h -n newstore rollback "$name" "$(cat "revision-$name.txt")" --wait --timeout 5m
           done
+      - name: TEMP the pods that outlived their grace period
+        if: always()
+        run: |
+          for f in stuck-*.txt; do [ -e "$f" ] && { echo "::group::$f"; cat "$f"; echo "::endgroup::"; }; done
+          echo "stuck watcher:"; cat stuck-watch.log 2> /dev/null | tail -n 20 || true
       - name: Show the cluster
         if: failure()
         run: |
