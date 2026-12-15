@@ -10,7 +10,8 @@
 #   5. waits for every Deployment to be Available;
 #   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
 #   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes, and names the groups that lag;
-#   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted).
+#   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted),
+#      after printing why: its last termination, its previous log and its events (lib.sh, explain_restarts).
 #
 # Usage: deploy/kind/rollout-proof.sh   (the cluster up with --values load; CI's kind-smoke runs it as its last check)
 set -eEuo pipefail
@@ -132,6 +133,9 @@ echo "== 8. No container restarted while the proof ran, in any namespace"
 restart_counts > "$work/restarts-after.txt"
 awk 'NR == FNR { before[$1] = $2; next } $2 > (($1 in before) ? before[$1] : 0)' \
     "$work/restarts-before.txt" "$work/restarts-after.txt" | tee "$work/restarts.txt"
-[[ ! -s "$work/restarts.txt" ]] || fail "a container restarted during the proof (above: container, restarts, last reason)"
+if [[ -s "$work/restarts.txt" ]]; then
+    explain_restarts "$work/restarts.txt"
+    fail "a container restarted during the proof (above: container, restarts, last reason, then why)"
+fi
 echo "no container restarted"
 echo "PASS: a rolling restart and a drain of $drained under 50 requests a second; no request failed"

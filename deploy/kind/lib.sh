@@ -179,6 +179,22 @@ stop_load() {
     load_pid=""
     docker rm -f "$load_container" > /dev/null 2>&1 || true
 }
+# Why containers restarted: for each line "<namespace>/<pod>/<container> …" of a file, the container's last
+# termination (reason, exit code, start and end), the last 80 lines of its previous run's log, and the pod's events.
+explain_restarts() { # <file>
+    local key namespace pod container
+    while read -r key _; do
+        namespace="${key%%/*}" pod="${key#*/}" container="${pod#*/}" pod="${pod%%/*}"
+        echo "--- $namespace/$pod, container $container: its last termination"
+        k -n "$namespace" get pod "$pod" -o json 2> /dev/null | jq -c --arg c "$container" \
+            '.status.containerStatuses[]? | select(.name == $c) | .lastState.terminated // "none"' || echo "the pod is gone"
+        echo "--- its previous run's log, the last 80 lines"
+        k -n "$namespace" logs "$pod" -c "$container" --previous --timestamps --tail=80 2>&1 || true
+        echo "--- its events"
+        k -n "$namespace" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp \
+            -o custom-columns='TIME:.lastTimestamp,TYPE:.type,REASON:.reason,MESSAGE:.message' 2>&1 || true
+    done < "$1"
+}
 # How long since the load started, for the log: "+37 s".
 since_load() { echo "+$((SECONDS - load_started)) s"; }
 
