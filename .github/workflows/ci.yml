@@ -683,3 +683,23 @@ jobs:
           kubectl -n envoy-gateway-system logs -l app.kubernetes.io/component=proxy -c envoy --tail=20 || true
           kubectl -n observability get pods -o wide
           kubectl -n observability logs deploy/collector --tail=40 || true
+
+  kind-proof-matrix:
+    # TEMP (Task 10's measurements, reverted before review): one rollout-proof.sh per fresh cluster, three with the
+    # charts' values (step 3) and three with preStopSeconds 0 for gateway and catalog (step 2), because a drain leaves
+    # the kept worker too full for a second proof on the same cluster.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [values-1, values-2, values-3, prestop0-1, prestop0-2, prestop0-3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/kind-up
+        with:
+          values: load
+      - name: The proof, once, with the drain's front door recorded
+        env:
+          RUN: ${{ matrix.run }}
+        run: deploy/kind/TEMP-drain-diagnosis.sh "${RUN%-*}"
