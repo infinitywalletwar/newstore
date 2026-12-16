@@ -4,10 +4,18 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
+    cooldown:
+      default-days: 14
   - package-ecosystem: "nuget"
     directory: "/"
     schedule:
       interval: "weekly"
+    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
+    cooldown:
+      default-days: 14
     groups:
       nuget-minor-patch:
         patterns: ["*"]
@@ -29,9 +37,13 @@ updates:
       - dependency-name: "dotnet-ef"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
-    directories: ["/src/Services/*", "/web"]
+    directories: ["/src/Services/*", "/src/Gateway", "/src/Fakes/*", "/web"]
     schedule:
       interval: "weekly"
+    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
+    cooldown:
+      default-days: 14
     # Same rule for the .NET images: the move to .NET 11 is #92.
     ignore:
       # Dependabot drops the registry: PRs #81 and #82 were "Bump dotnet/aspnet" and "Bump dotnet/sdk".
@@ -44,6 +56,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
+    cooldown:
+      default-days: 14
     # SDK 11 is the move in #92; this ecosystem tracks a single dependency, so "*" matches it.
     ignore:
       - dependency-name: "*"
@@ -52,6 +68,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
+    cooldown:
+      default-days: 14
     # A PostgreSQL major can't open the previous major's data directory (it needs pg_upgrade or a dump),
     # so it is a deliberate move with its own issue, not a weekly PR. 18 -> 19 landed in #174.
     ignore:
