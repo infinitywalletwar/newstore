@@ -55,8 +55,11 @@ jobs:
           values: load
       - name: A rolling restart and a node drain drop no request
         run: |
-          status=0
-          deploy/kind/rollout-proof.sh --drain 2>&1 | tee proof.txt || status=${PIPESTATUS[0]}
+          # The step's shell is bash -e without pipefail, so the pipeline's status is tee's: read the script's own.
+          set +e
+          deploy/kind/rollout-proof.sh --drain 2>&1 | tee proof.txt
+          status=${PIPESTATUS[0]}
+          set -e
           case "$status" in
             0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed" ;;
             3) verdict="no room: placement. The kept worker had no room for the drain's largest budgeted pod; the drain was not tried and no request was judged" ;;
