@@ -71,7 +71,7 @@ All on GitHub's `ubuntu-24.04` runner's kind cluster, never on the Mac (Docker i
 
 - **Without the sleep, requests fail:** 14 × 5xx in the one drain that ran with `preStopSeconds: 0`, against 0 in the two that ran with the sleep.
 - **The nightly job's first run** (on Task 10's pull request, CI run 49923580836): `newstore-worker` had 366 MiB free, the drain finished at +40 s with no eviction refused, 0 of 5,695 requests failed and none was a 5xx, but 306 arrivals were dropped (p99 6.76 s, max 8.84 s). The job failed and named "a check failed", as it should.
-- **The drains with the sleep lost no request but dropped arrivals:** requests stalled up to about 5.8 s, k6's 100 VUs were all busy, and `dropped_iterations` failed. The cause is not known; it is a follow-up issue, and the threshold did not change.
+- **The drains with the sleep lost no request but dropped arrivals:** requests stalled up to about 5.8 s, k6's 100 VUs were all busy, and `dropped_iterations` failed. The cause is not known; it is #258, and the threshold did not change.
 - **The front door's two causes of lost requests, found on the way:**
   - The Envoy Gateway controller as one copy: a drain that evicted it froze the proxies' list of pods for 24 s, and 207 requests got 503 `UF` (run 49641855815). It now runs two copies with a budget and a required spread (ADR 0032's note of 2026-12-16).
   - The proxy's shutdown manager at 32 MiB: its preStop command (`envoy-gateway envoy shutdown`) was OOM-killed (`exited with 137`, run 49687810287), and Envoy stopped without draining, which cost 56 requests their connections. At 64 MiB its peak during a drain was 40.4 to 43.3 MiB (cgroup `memory.peak`, four drains), and the drains with the sleep lost no request (ADR 0032's note).

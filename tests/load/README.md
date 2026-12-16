@@ -29,7 +29,7 @@ Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 | Drain with the sleep (CI run 49693624331, values-2 and values-3) | restart, then a drain of newstore-worker2 | 5,963 and 5,857 | 0 and 0 | 37 and 144 | 2.40 s / 5.79 s and 3.58 s / 5.75 s |
 | Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
 
-The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain, whose cause is not known yet (a follow-up issue). The drain runs nightly, not on pull requests (ADR 0034).
+The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain, whose cause is not known yet (#258). The drain runs nightly, not on pull requests (ADR 0034).
 
 ## last-copy.js: 1000 buyers, 10 copies, through the gateway
 

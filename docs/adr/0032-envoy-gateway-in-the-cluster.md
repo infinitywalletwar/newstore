@@ -85,10 +85,10 @@ So the controller now runs two copies (`deploy/helm/addons/envoy-gateway.yaml`):
 
 - `deployment.replicas: 2`. Leader election is already on: "Disable provides the option to turn off leader election, which is enabled by default" (`LeaderElection` in [envoygateway_types.go at v1.10.0](https://github.com/envoyproxy/gateway/blob/v1.10.0/api/v1alpha1/envoygateway_types.go)), and "If it's not set up, leader election will be active by default, using Kubernetes' standard settings".
 - The chart's own PodDisruptionBudget with `maxUnavailable: 1`. The chart renders it only when `minAvailable` or `maxUnavailable` is 1 or more (`templates/envoy-gateway-poddisruptionbudget.yaml`); its default is `minAvailable: 0`, which renders none.
-- A required spread over the workers (`DoNotSchedule`, `nodeTaintsPolicy: Honor`), as the services have (ADR 0034), so a drain always leaves a copy on the other worker.
+- A required spread over the workers (`DoNotSchedule`, `nodeTaintsPolicy: Honor`), so a drain always leaves a copy on the other worker. The services keep the soft spread: a required one deadlocked their rollouts on a nearly full worker (ADR 0034); the controller's and the proxies' pods are small enough to fit.
 - 128 / 256 MiB more. The owner raised the limits ceiling by exactly that 256 MiB, from 14,541 to 14,797 MiB (ADR 0028's rule, the plan's Global Constraints, `check-budget.sh`); the requests ceiling and the fence stay. `check-budget.sh` also checks the three shapes above.
 
-Not verified: whether a proxy connected to the copy that is not the leader keeps getting endpoint updates. No Envoy Gateway page I found says which copies serve xDS. Task 10's drain under load in CI is the test.
+Not verified: whether a proxy connected to the copy that is not the leader keeps getting endpoint updates. No Envoy Gateway page I found says which copies serve xDS. Measured once: a drain that evicted one controller copy and one proxy gave 0 × 5xx and no `UF` line (CI run 49679814363), so the remaining copy kept Envoy's endpoints current; which copy serves xDS is still not documented.
 
 ## Note, 2026-12-16 (Phase 5 Task 10): the shutdown manager's memory holds its drain command
 
@@ -106,4 +106,4 @@ Peaks measured with the containers' cgroup v2 `memory.peak`, "The max memory usa
 | Shutdown manager at rest | 19.5 to 21.0 MiB |
 | Envoy | 23.9 to 35.0 MiB |
 
-After the change, the shutdown manager's command was no longer killed. The envoy container's hook still ends with `Get …/shutdown/ready: EOF`, but only 12 to 16 s after "Killing", which is longer than the drain's 10 s minimum. The two drains under the charts' values lost no request (0 of 5,963 and 0 of 5,857).
+After the change, the shutdown manager's command was no longer killed. The envoy container's hook still ends with `Get …/shutdown/ready: EOF`, but only 12 to 16 s after "Killing", which is longer than the drain's 10 s minimum (`MinDrainDuration`, default 10 s, in [envoyproxy_types.go at v1.10.0](https://github.com/envoyproxy/gateway/blob/v1.10.0/api/v1alpha1/envoyproxy_types.go)). The two drains under the charts' values lost no request (0 of 5,963 and 0 of 5,857).

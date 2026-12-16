@@ -232,7 +232,7 @@ jq -r --argjson planned "$planned_pods" --argjson reserved "$reserved_connection
 # and a required spread, so a drain never takes the only copy that tells Envoy where the pods are. Its memory is in the
 # sums above; these are the shapes that keep it serving.
 jq -r '
-  first(.[] | select(.kind == "Deployment" and .metadata.name == "envoy-gateway")) as $controller
+  (first(.[] | select(.kind == "Deployment" and .metadata.name == "envoy-gateway")) // null) as $controller
   | (first(.[] | select(.kind == "PodDisruptionBudget" and .metadata.name == "envoy-gateway")) // {}) as $budget
   | ($controller.spec.template.spec.topologySpreadConstraints // []) as $spread
   | [

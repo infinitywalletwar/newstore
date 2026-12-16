@@ -951,7 +951,7 @@ Branch `phase-5/rollouts`. Owns the Mac's cluster in wave D. A hard part: it get
 
 Install `gateway` and `catalog` with `--set workloads.<name>.shutdown.preStopSeconds=0`, and run `rollout-proof.sh`. Expected: failed requests, counted in k6's summary. Keep the number and the pod events for the walkthrough: it is the lesson. If nothing fails in three runs, write that down with what kube-proxy and Envoy did, and do not claim the sleep is needed for a reason that was not seen.
 
-- [ ] **Step 3: The proof passes** (the drain moved to nightly by the owner, 2026-12-16: `nightly.yml`, job `kind-drain`; the rolling restart stays in `kind-smoke`. With the sleep, the drains lost no request but dropped arrivals during a ~5 s stall, a follow-up issue; ADR 0034)
+- [ ] **Step 3: The proof passes** (the drain moved to nightly by the owner, 2026-12-16: `nightly.yml`, job `kind-drain`; the rolling restart stays in `kind-smoke`. With the sleep, the drains lost no request but dropped arrivals during a ~5 s stall, #258; ADR 0034)
 
 With the charts' own values. Expected: `rollout-proof.sh` exits 0 three times in a row; each run prints the Pending pods during the drain, which are single-copy pods and replacements only. Commit: `test(kind): a rolling restart and a node drain drop no request`.
 
@@ -963,7 +963,7 @@ Delete one `orders` pod and one `delivery` pod while the load runs. Expected for
 
 `helm upgrade catalog --set workloads.catalog.probes.readiness.path=/health/nope --wait --rollback-on-failure`. Expected: the new pod never becomes ready, the old two keep serving, the release returns to the previous revision by itself, and `rollout.js` running beside it loses nothing.
 
-- [ ] **Step 6: CI, ADR, pull request**
+- [x] **Step 6: CI, ADR, pull request**
 
 1. **`kind-smoke`** runs `rollout-proof.sh` as its last check (call 7).
 2. **ADR 0034:** the numbers of Global Constraints and why each (surge 1 and unavailable 0; the sleep and what it waits for; 30 s inside 45 s); a budget only for two or more copies; what a drain does on a cluster with one spare worker; Argo Rollouts and a canary by route weights as what was not built. Steps 2 and 3's numbers.

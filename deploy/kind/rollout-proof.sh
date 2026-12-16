@@ -20,10 +20,11 @@
 #   with --drain. The drain is not a gate: on two 5 GiB workers, whether the kept worker has room for what the drain
 #   moves depends on where the scheduler put the pods (ADR 0034, "The drain is not a gate").
 # Exit codes: 0 every check passed; 1 a check failed (a lost request among them); 3 no room: placement, the drain was
-# not tried; 4 the drain did not finish within its timeout (its pods Pending), so the proof says nothing about requests.
+# not tried; 4 the drain did not finish (its timeout with pods Pending, or an error of kubectl drain), so the proof says
+# nothing about requests. Any other failure exits 1 (the ERR trap), so 3 and 4 mean only these.
 set -eEuo pipefail
 # A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
-trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
+trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2; exit 1' ERR
 
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -175,7 +176,7 @@ if [[ "$with_drain" == true ]]; then
         echo "the drain did not finish ($drain_status); the pods Pending now:"
         k get pods -A --field-selector=status.phase=Pending -o wide || true
         node_memory
-        echo "FAIL: the drain of $drained did not finish within its timeout" >&2
+        echo "FAIL: the drain of $drained did not finish (kubectl drain exited with $drain_status: its timeout, or an error above)" >&2
         exit 4
     fi
     left="$(k get pods -A --field-selector "spec.nodeName=$drained" -o json \

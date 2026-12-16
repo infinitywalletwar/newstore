@@ -10,7 +10,8 @@ deployment:
   replicas: 2
   pod:
     # A required spread: the two copies never share a worker. Honor leaves out the tainted control plane node and a
-    # cordoned node, as for the services (ADR 0034). The labels are the Deployment's selector.
+    # cordoned node, which carries the taint node.kubernetes.io/unschedulable (https://kubernetes.io/docs/reference/labels-annotations-taints/#node-kubernetes-io-unschedulable).
+    # The services keep the soft spread (ADR 0034). The labels are the Deployment's selector.
     topologySpreadConstraints:
       - maxSkew: 1
         topologyKey: kubernetes.io/hostname

@@ -52,7 +52,8 @@ jobs:
           values: load
       - name: A rolling restart and a node drain drop no request
         run: |
-          # The step's shell is bash -e without pipefail, so the pipeline's status is tee's: read the script's own.
+          # The step's shell is bash -e without pipefail (GitHub's default "bash -e {0}", https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell),
+          # so the pipeline's status is tee's: read the script's own.
           set +e
           deploy/kind/rollout-proof.sh --drain 2>&1 | tee proof.txt
           status=${PIPESTATUS[0]}
@@ -60,7 +61,7 @@ jobs:
           case "$status" in
             0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed" ;;
             3) verdict="no room: placement. The kept worker had no room for the drain's largest budgeted pod; the drain was not tried and no request was judged" ;;
-            4) verdict="the drain timed out with pods Pending (placement); the proof says nothing about requests" ;;
+            4) verdict="the drain did not finish (its timeout with pods Pending, or a kubectl drain error; see the log); the proof says nothing about requests" ;;
             *) verdict="FAIL: a check failed (a lost or dropped request, a lagging consumer or a restart); see the log" ;;
           esac
           {
