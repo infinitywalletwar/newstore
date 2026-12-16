@@ -89,3 +89,21 @@ So the controller now runs two copies (`deploy/helm/addons/envoy-gateway.yaml`):
 - 128 / 256 MiB more. The owner raised the limits ceiling by exactly that 256 MiB, from 14,541 to 14,797 MiB (ADR 0028's rule, the plan's Global Constraints, `check-budget.sh`); the requests ceiling and the fence stay. `check-budget.sh` also checks the three shapes above.
 
 Not verified: whether a proxy connected to the copy that is not the leader keeps getting endpoint updates. No Envoy Gateway page I found says which copies serve xDS. Task 10's drain under load in CI is the test.
+
+## Note, 2026-12-16 (Phase 5 Task 10): the shutdown manager's memory holds its drain command
+
+Envoy Gateway drains a proxy pod through two preStop hooks. The envoy container's is an HTTP GET to the shutdown manager's `/shutdown/ready`, and the shutdown-manager container's runs `envoy-gateway envoy shutdown` ([proxy/resource.go at v1.10.0](https://github.com/envoyproxy/gateway/blob/v1.10.0/internal/infrastructure/kubernetes/proxy/resource.go)). That command runs inside the shutdown-manager container, so it counts against that container's memory limit.
+
+Task 5 gave the container 32 / 32 MiB, after measuring 19–21 MiB at rest. That measurement could not see the drain command, which runs only when the pod stops. In Task 10's drain under load (run 49687810287), the kubelet logged `"PreStop hook failed" err="command 'envoy-gateway envoy shutdown' exited with 137"`, which is a SIGKILL. Then the envoy container's hook got `EOF`, Envoy caught SIGTERM without having drained, and 56 requests in flight ended with `unexpected EOF`.
+
+The proxy pod keeps its 96 / 192 MiB, split differently: Envoy 64 / 128 (was 64 / 160) and the shutdown manager 32 / 64 (was 32 / 32). No Global Constraints number changes.
+
+Peaks measured with the containers' cgroup v2 `memory.peak`, "The max memory usage recorded for the cgroup and its descendants since either the creation of the cgroup or the most recent reset for that FD" ([cgroup v2, memory interface files](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files)), read on the node every second (run 49693624331, six fresh clusters):
+
+| Container | Its peak |
+|---|---|
+| Shutdown manager of a proxy that drained | 40.4, 41.3, 42.4 and 43.3 MiB (four drains) |
+| Shutdown manager at rest | 19.5 to 21.0 MiB |
+| Envoy | 23.9 to 35.0 MiB |
+
+After the change, the shutdown manager's command was no longer killed. The envoy container's hook still ends with `Get …/shutdown/ready: EOF`, but only 12 to 16 s after "Killing", which is longer than the drain's 10 s minimum. The two drains under the charts' values lost no request (0 of 5,963 and 0 of 5,857).
