@@ -5,16 +5,17 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# A manual run started during the scheduled one waits instead of running a second 1 GB test beside it.
-concurrency:
-  group: nightly-large-upload
-  cancel-in-progress: false
 jobs:
   # The 1 GB upload takes minutes, so it does not run on every pull request: it is Explicit in Media.Tests and this job runs it
   # with `--explicit only`, every night and on demand.
   large-upload:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # A manual run started during the scheduled one waits instead of running a second 1 GB test beside it. Each job has
+    # its own group, so the drain below neither waits for this one nor holds it up.
+    concurrency:
+      group: nightly-large-upload
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -32,3 +33,48 @@ jobs:
           name: test-results
           path: TestResults/
           if-no-files-found: ignore
+
+  # The node drain under load (ADR 0034): rollout-proof.sh --drain on a fresh kind cluster, every night and on demand.
+  # Not a pull request gate: on two workers of 5,120 MiB, whether the kept worker has room for what the drain moves
+  # depends on where the scheduler put the pods, so a run can fail without any request being lost. The script's exit
+  # code says which: 3 is "no room: placement" (the drain was not tried), 4 a drain that timed out with pods Pending,
+  # 1 a failed check such as a lost request. The job fails on all three, and its summary names which it was.
+  kind-drain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: nightly-kind-drain
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/kind-up
+        with:
+          values: load
+      - name: A rolling restart and a node drain drop no request
+        run: |
+          status=0
+          deploy/kind/rollout-proof.sh --drain 2>&1 | tee proof.txt || status=${PIPESTATUS[0]}
+          case "$status" in
+            0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed" ;;
+            3) verdict="no room: placement. The kept worker had no room for the drain's largest budgeted pod; the drain was not tried and no request was judged" ;;
+            4) verdict="the drain timed out with pods Pending (placement); the proof says nothing about requests" ;;
+            *) verdict="FAIL: a check failed (a lost or dropped request, a lagging consumer or a restart); see the log" ;;
+          esac
+          {
+            echo "## Rolling restart and node drain"
+            echo
+            echo "$verdict"
+            echo
+            echo '```'
+            grep -E "^FAIL|^PASS|MiB of requests free|evictions a budget refused|drain finished|http_req_failed\.\.|dropped_iterations\.\.|server_errors\.\." proof.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$verdict"
+          exit "$status"
+      - name: Show the cluster
+        if: failure()
+        run: |
+          kubectl get nodes
+          kubectl get pods -A -o wide
+          kubectl get pdb -A
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
