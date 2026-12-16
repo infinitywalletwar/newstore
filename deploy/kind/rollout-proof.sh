@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# Proves that a rolling restart and a node drain drop no request (ADR 0034). While tests/load/rollout.js sends 50 searches
-# a second through the front door for 120 s, it:
-#   1. refuses to start unless every workload whose budget allows one copy down (maxUnavailable) has two ready copies,
-#      no budget that allows no disruption has a pod on newstore-worker2 (a drain could never finish), and the
-#      gateway's rate limiter is off (the load values); it checks the budgets again right before the drain;
+# Proves that a rolling restart, and with --drain a node drain, drop no request (ADR 0034). While tests/load/rollout.js
+# sends 50 searches a second through the front door for 120 s, it:
+#   1. refuses to start unless every workload whose budget allows one copy down (maxUnavailable) has two ready copies
+#      and the gateway's rate limiter is off (the load values); with --drain, also unless no budget that allows no
+#      disruption has a pod on newstore-worker2 (a drain could never finish), and it checks the budgets again before it;
 #   2. starts the load: k6 in a container on the host's network (lib.sh, start_load);
 #   3. restarts gateway and catalog with kubectl rollout restart, and waits for both;
-#   4. checks that newstore-worker has room for the largest budgeted pod on newstore-worker2 (its allocatable minus its
-#      pods' requests), drains newstore-worker2, prints each eviction the budgets refused (the drain waited for a
-#      replacement rather than take both copies), lists the pods left Pending, then uncordons it;
+#   4. only with --drain: checks that newstore-worker has room for the largest budgeted pod on newstore-worker2 (its
+#      allocatable minus its pods' requests), drains newstore-worker2, prints each eviction the budgets refused (the
+#      drain waited for a replacement rather than take both copies), lists the pods left Pending, then uncordons it;
 #   5. waits for every Deployment to be Available;
 #   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
 #   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes, and names the groups that lag;
 #   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted),
 #      after printing why: its last termination, its previous log and its events (lib.sh, explain_restarts).
 #
-# Usage: deploy/kind/rollout-proof.sh   (the cluster up with --values load; CI's kind-smoke runs it as its last check)
+# Usage: deploy/kind/rollout-proof.sh [--drain]   (the cluster up with --values load)
+#   CI's kind-smoke runs it without --drain on every pull request, as its last check; nightly.yml's kind-drain runs it
+#   with --drain. The drain is not a gate: on two 5 GiB workers, whether the kept worker has room for what the drain
+#   moves depends on where the scheduler put the pods (ADR 0034, "The drain is not a gate").
+# Exit codes: 0 every check passed; 1 a check failed (a lost request among them); 3 no room: placement, the drain was
+# not tried; 4 the drain did not finish within its timeout (its pods Pending), so the proof says nothing about requests.
 set -eEuo pipefail
 # A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
 trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
@@ -23,6 +28,12 @@ trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
+with_drain=false
+case "${1:-}" in
+    --drain) with_drain=true ;;
+    "") ;;
+    *) echo "usage: $0 [--drain]" >&2; exit 2 ;;
+esac
 drained=newstore-worker2
 kept=newstore-worker
 work="$(mktemp -d)"
@@ -35,6 +46,8 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Not a lost request: the cluster could not hold the drain. Its own exit code, so a summary can tell the two apart.
+fail_placement() { echo "FAIL: no room: placement: $*" >&2; exit 3; }
 
 # A memory quantity as MiB (Ki, Mi, Gi, k, M, G or bytes), and a pod's memory request as the scheduler counts it: the
 # sum of its containers' requests, or its largest init container's if that is more.
@@ -71,12 +84,12 @@ check_budgets() {
         if [[ "$kind" == maxUnavailable && "$ready" -lt 2 ]]; then
             echo "  $budget: $ready ready copies, so a drain could take the last one" >&2; bad=1
         fi
-        if [[ "$allowed" == 0 && "$there" -gt 0 && "$kind" == minAvailable ]]; then
+        if [[ "$with_drain" == true && "$allowed" == 0 && "$there" -gt 0 && "$kind" == minAvailable ]]; then
             echo "  $budget: allows no disruption and has a pod on $drained, so the drain would never finish" >&2; bad=1
         fi
     done < "$work/budgets.txt"
     [[ "$bad" == 0 ]] || fail "a budget is not ready for the drain (above)"
-    echo "every budgeted workload has two ready copies, and no blocking budget has a pod on $drained"
+    echo "every budgeted workload has two ready copies$([[ "$with_drain" == true ]] && echo ", and no blocking budget has a pod on $drained")"
 }
 # $kept must have room for the largest budgeted pod that the drain moves from $drained: its allocatable memory minus
 # the requests of the pods on it, against that pod's request. Otherwise the replacement waits Pending and the drain
@@ -95,7 +108,7 @@ check_room() {
         | "\(.mib) \(.name)"')"
     echo "$kept has ${free} MiB of requests free; the largest budgeted pod on $drained is ${largest#* } at ${largest%% *} MiB"
     [[ "$free" -ge "${largest%% *}" ]] \
-        || fail "$kept has ${free} MiB free, less than ${largest%% *} MiB for ${largest#* }: its replacement could not start"
+        || fail_placement "$kept has ${free} MiB free, less than ${largest%% *} MiB for ${largest#* }: its replacement could not start"
 }
 
 # Every container's restart count, one line each: namespace/pod/container count last-reason.
@@ -144,36 +157,43 @@ wait_rollout gateway
 wait_rollout catalog
 echo "both rollouts finished ($(since_load))"
 
-echo "== 4. A drain of $drained ($(since_load))"
-check_budgets
-check_room
-cordoned=true
-# kubectl drain evicts through the eviction API, so each budget holds: "Any drains that would cause the number of
-# healthy replicas to fall below the specified budget are blocked" (ADR 0034, which links the page). A refused
-# eviction is retried; each retry is the evidence that the drain waited rather than take a second copy.
-drain=0
-k drain "$drained" --ignore-daemonsets --delete-emptydir-data --timeout=300s > "$work/drain.txt" 2>&1 || drain=$?
-grep -v -e '^evicting pod' -e 'evicted$' "$work/drain.txt" || true
-refused="$({ grep -i "disruption budget" "$work/drain.txt" || true; } | sed -E 's/^.*(pods\/"?[^ ]+).*$/\1/' | sort | uniq -c)"
-echo "the evictions a budget refused (count, pod), each retried until the budget allowed it: ${refused:-none}"
-if [[ "$drain" != 0 ]]; then
-    echo "the drain did not finish ($drain); the pods Pending now:"
-    k get pods -A --field-selector=status.phase=Pending -o wide || true
-    fail "the drain of $drained did not finish within its timeout"
+drain_ended=0
+if [[ "$with_drain" == true ]]; then
+    echo "== 4. A drain of $drained ($(since_load))"
+    check_budgets
+    check_room
+    cordoned=true
+    # kubectl drain evicts through the eviction API, so each budget holds: "Any drains that would cause the number of
+    # healthy replicas to fall below the specified budget are blocked" (ADR 0034, which links the page). A refused
+    # eviction is retried; each retry is the evidence that the drain waited rather than take a second copy.
+    drain_status=0
+    k drain "$drained" --ignore-daemonsets --delete-emptydir-data --timeout=300s > "$work/drain.txt" 2>&1 || drain_status=$?
+    grep -v -e '^evicting pod' -e 'evicted$' "$work/drain.txt" || true
+    refused="$({ grep -i "disruption budget" "$work/drain.txt" || true; } | sed -E 's/^.*(pods\/"?[^ ]+).*$/\1/' | sort | uniq -c)"
+    echo "the evictions a budget refused (count, pod), each retried until the budget allowed it: ${refused:-none}"
+    if [[ "$drain_status" != 0 ]]; then
+        echo "the drain did not finish ($drain_status); the pods Pending now:"
+        k get pods -A --field-selector=status.phase=Pending -o wide || true
+        node_memory
+        echo "FAIL: the drain of $drained did not finish within its timeout" >&2
+        exit 4
+    fi
+    left="$(k get pods -A --field-selector "spec.nodeName=$drained" -o json \
+        | jq -r '[.items[] | select(.metadata.ownerReferences[0].kind != "DaemonSet")] | length')"
+    [[ "$left" == 0 ]] || fail "$left pod(s) other than DaemonSets' are still on $drained after the drain"
+    drain_ended=$((SECONDS - load_started))
+    echo "the drain finished (+$drain_ended s); the pods Pending now, which wait for room on $kept or for the uncordon:"
+    k get pods -A --field-selector=status.phase=Pending \
+        -o custom-columns='NAMESPACE:.metadata.namespace,POD:.metadata.name,OWNER:.metadata.ownerReferences[0].name' || true
+    echo "the budgets now:"
+    k get pdb -A
+    k uncordon "$drained"
+    cordoned=false
+    echo "the workers' memory after the uncordon:"
+    node_memory
+else
+    echo "== 4. No drain (run with --drain for it)"
 fi
-left="$(k get pods -A --field-selector "spec.nodeName=$drained" -o json \
-    | jq -r '[.items[] | select(.metadata.ownerReferences[0].kind != "DaemonSet")] | length')"
-[[ "$left" == 0 ]] || fail "$left pod(s) other than DaemonSets' are still on $drained after the drain"
-drain_ended=$((SECONDS - load_started))
-echo "the drain finished (+$drain_ended s); the pods Pending now, which wait for room on $kept or for the uncordon:"
-k get pods -A --field-selector=status.phase=Pending \
-    -o custom-columns='NAMESPACE:.metadata.namespace,POD:.metadata.name,OWNER:.metadata.ownerReferences[0].name' || true
-echo "the budgets now:"
-k get pdb -A
-k uncordon "$drained"
-cordoned=false
-echo "the workers' memory after the uncordon:"
-node_memory
 
 echo "== 5. Every Deployment Available again ($(since_load))"
 k wait --for=condition=Available deployment --all -A --timeout=300s > /dev/null
@@ -184,7 +204,8 @@ k6_code=0
 finish_load || k6_code=$?
 [[ "$k6_code" == 0 ]] || fail "k6 exited with $k6_code: a threshold failed (see its summary above)"
 # The load lasts 120 s; a drain that ended after it proved nothing about requests.
-[[ "$drain_ended" -lt 120 ]] || fail "the drain ended $drain_ended s after the load started, after the load's 120 s"
+[[ "$with_drain" == false || "$drain_ended" -lt 120 ]] \
+    || fail "the drain ended $drain_ended s after the load started, after the load's 120 s"
 
 echo "== 7. Every consumer group caught up: max(kafka_consumer_group_lag) is 0 within 2 minutes"
 prometheus() { # <PromQL>: the query's JSON answer
@@ -215,4 +236,8 @@ if [[ -s "$work/restarts.txt" ]]; then
     fail "a container restarted during the proof (above: container, restarts, last reason, then why)"
 fi
 echo "no container restarted"
-echo "PASS: a rolling restart and a drain of $drained under 50 requests a second; no request failed"
+if [[ "$with_drain" == true ]]; then
+    echo "PASS: a rolling restart and a drain of $drained under 50 requests a second; no request failed"
+else
+    echo "PASS: a rolling restart of gateway and catalog under 50 requests a second; no request failed"
+fi
