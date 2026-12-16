@@ -62,6 +62,26 @@ restart_counts() {
         | sort
 }
 
+# Each worker's memory as the scheduler counts it: allocatable, and the requests of the pods on it (kubectl describe).
+node_memory() {
+    local node
+    for node in "$kept" "$drained"; do
+        echo "$node: $(k describe node "$node" | awk '/^Allocatable:/ { a = 1 } a && $1 == "memory:" { print "allocatable " $2; a = 0 }') $(k describe node "$node" | awk '/^Allocated resources:/ { r = 1 } r && $1 == "memory" { print "requested " $2 " " $3 ", limits " $4 " " $5; exit }')"
+    done
+}
+# Waits for a rollout; when it does not finish, prints why its new pods are not running (a Pending pod's last
+# scheduling event) and the workers' memory, then fails.
+wait_rollout() { # <deployment>
+    if ! k -n newstore rollout status "deploy/$1" --timeout=300s; then
+        echo "--- $1's pods that are not ready, and their last scheduling event:"
+        k -n newstore get pods -l "app.kubernetes.io/name=$1" -o wide
+        k -n newstore get events --field-selector reason=FailedScheduling --sort-by=.lastTimestamp \
+            -o custom-columns='TIME:.lastTimestamp,POD:.involvedObject.name,MESSAGE:.message' | grep -E "TIME|$1-" | tail -n 5
+        node_memory
+        fail "the rollout of $1 did not finish in 300 s"
+    fi
+}
+
 echo "== 1. Before the load: a copy of each budgeted workload on $kept, and the rate limiter off"
 check_budgets
 limiter="$(k -n newstore get configmap gateway-config -o jsonpath='{.data.Gateway__RateLimiting__Enabled}')"
@@ -75,9 +95,10 @@ start_load "$work"
 sleep 10
 
 echo "== 3. A rolling restart of gateway and catalog ($(since_load))"
+node_memory
 k -n newstore rollout restart deploy/gateway deploy/catalog
-k -n newstore rollout status deploy/gateway --timeout=300s
-k -n newstore rollout status deploy/catalog --timeout=300s
+wait_rollout gateway
+wait_rollout catalog
 echo "both rollouts finished ($(since_load))"
 
 echo "== 4. A drain of $drained ($(since_load))"
@@ -97,6 +118,8 @@ echo "the budgets now:"
 k get pdb -A
 k uncordon "$drained"
 cordoned=false
+echo "the workers' memory after the uncordon:"
+node_memory
 
 echo "== 5. Every Deployment Available again ($(since_load))"
 k wait --for=condition=Available deployment --all -A --timeout=300s > /dev/null
