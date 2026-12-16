@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Proves that a rolling restart and a node drain drop no request (ADR 0034). While tests/load/rollout.js sends 50 searches
 # a second through the front door for 120 s, it:
-#   1. refuses to start unless every workload with a disruption budget has a ready pod on newstore-worker (so draining
-#      newstore-worker2 leaves a copy serving) and the gateway's rate limiter is off (the load values); it checks the
-#      budgets again right before the drain, because the restart in 3 places gateway's and catalog's pods anew;
+#   1. refuses to start unless every workload whose budget allows one copy down (maxUnavailable) has two ready copies,
+#      no budget that allows no disruption has a pod on newstore-worker2 (a drain could never finish), and the
+#      gateway's rate limiter is off (the load values); it checks the budgets again right before the drain;
 #   2. starts the load: k6 in a container on the host's network (lib.sh, start_load);
 #   3. restarts gateway and catalog with kubectl rollout restart, and waits for both;
-#   4. drains newstore-worker2 (after the second check of 1), lists the pods left Pending, then uncordons it;
+#   4. checks that newstore-worker has room for the largest budgeted pod on newstore-worker2 (its allocatable minus its
+#      pods' requests), drains newstore-worker2, prints each eviction the budgets refused (the drain waited for a
+#      replacement rather than take both copies), lists the pods left Pending, then uncordons it;
 #   5. waits for every Deployment to be Available;
 #   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
 #   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes, and names the groups that lag;
@@ -34,25 +36,66 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# Every PodDisruptionBudget must have a ready pod on $kept; prints one line per budget: namespace/name, how many pods
-# it selects, and how many of them are ready on $kept. The soft spread (ScheduleAnyway) may put both copies of a
-# workload on one node, and a drain of that node would then take both, one after the other.
-check_budgets() {
-    local budget pods ready missing=0
+# A memory quantity as MiB (Ki, Mi, Gi, k, M, G or bytes), and a pod's memory request as the scheduler counts it: the
+# sum of its containers' requests, or its largest init container's if that is more.
+jq_memory='
+    def mib: if . == null then 0
+        elif test("Ki$") then (.[:-2] | tonumber) / 1024 elif test("Mi$") then .[:-2] | tonumber
+        elif test("Gi$") then (.[:-2] | tonumber) * 1024 elif test("k$") then (.[:-1] | tonumber) * 1000 / 1048576
+        elif test("M$") then (.[:-1] | tonumber) * 1000000 / 1048576 elif test("G$") then (.[:-1] | tonumber) * 1000000000 / 1048576
+        else tonumber / 1048576 end;
+    def request: [([.spec.containers[] | .resources.requests.memory | mib] | add // 0),
+                  ([.spec.initContainers[]? | .resources.requests.memory | mib] | max // 0)] | max;
+'
+# The PodDisruptionBudgets, one line each: namespace/name, its kind (maxUnavailable or minAvailable), the pods it
+# selects, how many are ready, how many run on $drained, and the disruptions it allows now.
+budget_table() {
     k get pods -A -o json > "$work/pods.json"
-    k get pdb -A -o json | jq -r --arg node "$kept" --slurpfile pods "$work/pods.json" '
+    k get pdb -A -o json | jq -r --arg node "$drained" --slurpfile pods "$work/pods.json" '
         .items[] | . as $pdb | (.spec.selector.matchLabels // {}) as $selector
         | [$pods[0].items[] | select(.metadata.namespace == $pdb.metadata.namespace and .metadata.deletionTimestamp == null)
             | select(.metadata.labels as $labels | $selector | to_entries | all(.value == $labels[.key]))] as $selected
-        | [$selected[] | select(.spec.nodeName == $node and any(.status.conditions[]?; .type == "Ready" and .status == "True"))] as $ready
-        | "\($pdb.metadata.namespace)/\($pdb.metadata.name) \($selected | length) \($ready | length)"' > "$work/budgets.txt"
-    printf '%-50s %5s %s\n' "budget" "pods" "ready on $kept"
-    while read -r budget pods ready; do
-        printf '%-50s %5s %s\n' "$budget" "$pods" "$ready"
-        [[ "$ready" -ge 1 ]] || missing=1
+        | [$selected[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] as $ready
+        | "\($pdb.metadata.namespace)/\($pdb.metadata.name) \(if $pdb.spec | has("maxUnavailable") then "maxUnavailable" else "minAvailable" end) \($selected | length) \($ready | length) \([$selected[] | select(.spec.nodeName == $node)] | length) \($pdb.status.disruptionsAllowed // 0)"'
+}
+# Every workload whose budget lets one copy go (maxUnavailable) has two ready copies, so a drain takes one at a time
+# while the other serves; and no budget that allows no disruption has a pod on $drained, where the drain would wait
+# for ever. The soft spread (ScheduleAnyway) may put both copies on $drained: the budget still lets only one go, and
+# the drain waits until its replacement is ready elsewhere (ADR 0034).
+check_budgets() {
+    local budget kind pods ready there allowed bad=0
+    budget_table > "$work/budgets.txt"
+    printf '%-50s %-15s %5s %5s %8s %8s\n' "budget" "kind" "pods" "ready" "on $drained" "allowed"
+    while read -r budget kind pods ready there allowed; do
+        printf '%-50s %-15s %5s %5s %8s %8s\n' "$budget" "$kind" "$pods" "$ready" "$there" "$allowed"
+        if [[ "$kind" == maxUnavailable && "$ready" -lt 2 ]]; then
+            echo "  $budget: $ready ready copies, so a drain could take the last one" >&2; bad=1
+        fi
+        if [[ "$allowed" == 0 && "$there" -gt 0 && "$kind" == minAvailable ]]; then
+            echo "  $budget: allows no disruption and has a pod on $drained, so the drain would never finish" >&2; bad=1
+        fi
     done < "$work/budgets.txt"
-    [[ "$missing" == 0 ]] || fail "a workload with a budget has no ready pod on $kept; see the table (kubectl get pods -A -o wide)"
-    echo "every budget has a ready pod on $kept"
+    [[ "$bad" == 0 ]] || fail "a budget is not ready for the drain (above)"
+    echo "every budgeted workload has two ready copies, and no blocking budget has a pod on $drained"
+}
+# $kept must have room for the largest budgeted pod that the drain moves from $drained: its allocatable memory minus
+# the requests of the pods on it, against that pod's request. Otherwise the replacement waits Pending and the drain
+# waits with it until its timeout.
+check_room() {
+    local free largest
+    k get pods -A -o json > "$work/pods.json"
+    free="$(k get node "$kept" -o json | jq -r --slurpfile pods "$work/pods.json" --arg node "$kept" "$jq_memory"'
+        (.status.allocatable.memory | mib) - ([$pods[0].items[] | select(.spec.nodeName == $node
+            and .status.phase != "Succeeded" and .status.phase != "Failed") | request] | add // 0) | floor')"
+    largest="$(k get pdb -A -o json | jq -r --slurpfile pods "$work/pods.json" --arg node "$drained" "$jq_memory"'
+        [.items[] | . as $pdb | (.spec.selector.matchLabels // {}) as $selector
+         | $pods[0].items[] | select(.metadata.namespace == $pdb.metadata.namespace and .spec.nodeName == $node)
+         | select(.metadata.labels as $labels | $selector | to_entries | all(.value == $labels[.key]))
+         | {name: "\(.metadata.namespace)/\(.metadata.name)", mib: (request | ceil)}] | max_by(.mib) // {name: "none", mib: 0}
+        | "\(.mib) \(.name)"')"
+    echo "$kept has ${free} MiB of requests free; the largest budgeted pod on $drained is ${largest#* } at ${largest%% *} MiB"
+    [[ "$free" -ge "${largest%% *}" ]] \
+        || fail "$kept has ${free} MiB free, less than ${largest%% *} MiB for ${largest#* }: its replacement could not start"
 }
 
 # Every container's restart count, one line each: namespace/pod/container count last-reason.
@@ -82,7 +125,7 @@ wait_rollout() { # <deployment>
     fi
 }
 
-echo "== 1. Before the load: a copy of each budgeted workload on $kept, and the rate limiter off"
+echo "== 1. Before the load: two ready copies of each budgeted workload, and the rate limiter off"
 check_budgets
 limiter="$(k -n newstore get configmap gateway-config -o jsonpath='{.data.Gateway__RateLimiting__Enabled}')"
 [[ "$limiter" == false ]] || fail "the gateway's rate limiter is on ('$limiter'): install with deploy/kind/up.sh --values load"
@@ -103,10 +146,21 @@ echo "both rollouts finished ($(since_load))"
 
 echo "== 4. A drain of $drained ($(since_load))"
 check_budgets
+check_room
 cordoned=true
 # kubectl drain evicts through the eviction API, so each budget holds: "Any drains that would cause the number of
-# healthy replicas to fall below the specified budget are blocked" (ADR 0034, which links the page).
-k drain "$drained" --ignore-daemonsets --delete-emptydir-data --timeout=300s
+# healthy replicas to fall below the specified budget are blocked" (ADR 0034, which links the page). A refused
+# eviction is retried; each retry is the evidence that the drain waited rather than take a second copy.
+drain=0
+k drain "$drained" --ignore-daemonsets --delete-emptydir-data --timeout=300s > "$work/drain.txt" 2>&1 || drain=$?
+grep -v -e '^evicting pod' -e 'evicted$' "$work/drain.txt" || true
+refused="$({ grep -i "disruption budget" "$work/drain.txt" || true; } | sed -E 's/^.*(pods\/"?[^ ]+).*$/\1/' | sort | uniq -c)"
+echo "the evictions a budget refused (count, pod), each retried until the budget allowed it: ${refused:-none}"
+if [[ "$drain" != 0 ]]; then
+    echo "the drain did not finish ($drain); the pods Pending now:"
+    k get pods -A --field-selector=status.phase=Pending -o wide || true
+    fail "the drain of $drained did not finish within its timeout"
+fi
 left="$(k get pods -A --field-selector "spec.nodeName=$drained" -o json \
     | jq -r '[.items[] | select(.metadata.ownerReferences[0].kind != "DaemonSet")] | length')"
 [[ "$left" == 0 ]] || fail "$left pod(s) other than DaemonSets' are still on $drained after the drain"
