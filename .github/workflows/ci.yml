@@ -529,22 +529,7 @@ jobs:
         continue-on-error: true
         # The last check, because it moves pods between the workers (ADR 0034): under 50 searches a second, gateway and
         # catalog restart and newstore-worker2 is drained; no request fails, every consumer catches up, nothing restarts.
-        run: |
-          # TEMP diagnosis (run 49629274075 lost 26 requests with "unexpected EOF" during the drain): follow the Envoy
-          # proxies' logs and the cluster's events while the proof runs, and print what is not a 200.
-          kubectl -n envoy-gateway-system logs -f -l app.kubernetes.io/component=proxy --all-containers --prefix \
-            --timestamps --max-log-requests 10 > envoy.log 2>&1 &
-          follower=$!
-          kubectl get events -A --watch-only > events.log 2>&1 &
-          watcher=$!
-          status=0
-          deploy/kind/rollout-proof.sh || status=$?
-          kill "$follower" "$watcher" 2> /dev/null || true
-          echo "--- Envoy: every line that is not an access log line with status 200"
-          grep -v -E '"status": ?"?200"?[,}]' envoy.log | tail -n 120 || true
-          echo "--- events of the proxies, the gateway and catalog"
-          grep -E 'envoy|gateway-|catalog-' events.log | tail -n 80 || true
-          exit "$status"
+        run: deploy/kind/rollout-proof.sh
       - name: TEMP step 3, runs 2 and 3 of rollout-proof.sh with the charts' own values
         if: ${{ !cancelled() }}
         continue-on-error: true
