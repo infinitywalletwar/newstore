@@ -4,9 +4,11 @@
 
 50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
 
-- `deploy/kind/rollout-proof.sh`: a rolling restart of `gateway` and `catalog`, then a drain of `newstore-worker2`;
+- `deploy/kind/rollout-proof.sh`: a rolling restart of `gateway` and `catalog`;
 - `deploy/kind/check-consumer-stop.sh`: one pod of `orders` and one of `delivery` deleted;
 - `deploy/kind/check-rollback.sh`: a release of `catalog` whose new pod never becomes ready, rolled back by Helm.
+
+- `deploy/kind/rollout-proof.sh --drain`: the same with a drain of `newstore-worker2` after the restart. Not a pull-request gate: `nightly.yml`'s job `kind-drain` runs it (ADR 0034).
 
 Each starts k6 in a container on the host's network (`deploy/kind/lib.sh`, `start_load`), with the cluster's CA mounted and `SSL_CERT_FILE` pointing at it, so the certificate is checked. The executor is `constant-arrival-rate`: a request starts every 20 ms whether or not the last one has answered, so a slow moment costs requests in flight instead of slowing the test down. All 100 VUs exist before the first request (the lesson of #102 below).
 
@@ -15,6 +17,19 @@ Each starts k6 in a container on the host's network (`deploy/kind/lib.sh`, `star
 | `http_req_failed: rate==0` | No request had a status outside 200 to 399, k6's "expected" range by default. |
 | `server_errors: count==0` | No 5xx, counted on its own so the summary names the kind of failure. |
 | `dropped_iterations: count==0` | k6 started all 6,000 requests: it never ran out of VUs. |
+
+Measured on GitHub's runner (kind, `--values load`; never on the Mac):
+
+| Run | What ran beside the load | Requests | Failed | Dropped | p99 / max |
+|---|---|---|---|---|---|
+| Still cluster (CI run 49618886275) | nothing | 6,001 | 0 | 0 | 33.99 ms / 182.76 ms |
+| Consumer stops (CI run 49635473263) | a pod of orders and of delivery deleted | 6,000 | 0 | 0 | 14.06 ms / 145.33 ms |
+| Failed release (CI run 49635473263) | catalog's helm upgrade fails and rolls back | 6,000 | 0 | 0 | 8.38 ms / 21.78 ms |
+| Rolling restart, every pull request (CI run 49923580902) | gateway and catalog restarted | 6,000 | 0 | 0 | 82.21 ms / 1.28 s |
+| Drain with the sleep (CI run 49693624331, values-2 and values-3) | restart, then a drain of newstore-worker2 | 5,963 and 5,857 | 0 and 0 | 37 and 144 | 2.40 s / 5.79 s and 3.58 s / 5.75 s |
+| Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
+
+The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain, whose cause is not known yet (a follow-up issue). The drain runs nightly, not on pull requests (ADR 0034).
 
 ## last-copy.js: 1000 buyers, 10 copies, through the gateway
 

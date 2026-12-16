@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (until the measurements below are in)
+Accepted
 
 ## Date
 
@@ -40,19 +40,47 @@ The cluster has two workers with 5,120 MiB of pods each (ADR 0028), and the work
 
 ### The proofs
 
-Each runs `tests/load/rollout.js` (50 searches a second for 120 s through `https://localhost:8443`) and fails on one failed request; CI's `kind-smoke` runs all three, `rollout-proof.sh` last because it moves pods between the workers.
+Each runs `tests/load/rollout.js` (50 searches a second for 120 s through `https://localhost:8443`) and holds its three thresholds: no failed request, no 5xx, no dropped iteration.
 
-- **`deploy/kind/rollout-proof.sh`:** a rolling restart of gateway and catalog, then a drain of `newstore-worker2`, the Pending pods listed, and an uncordon. It also fails when a consumer group still lags 2 minutes after the load (and names the groups that lag), and when a container restarted while it ran. Restarts are counted in every namespace, from the proof's start: a count that went up, or a new pod that has restarted. A restart from before the proof (an add-on that restarted once while it installed) is not this proof's to judge; `kind-smoke`'s step "no pod of ours has restarted" checks newstore and stubs from the cluster's start.
-- **`deploy/kind/check-consumer-stop.sh`:** a pod of orders and one of delivery deleted; each is gone in under 15 s with the host's shutdown line, Kafka lists no member at its address 5 s after it is gone, and Delivery's other copy consumes positions produced afterwards.
+- **`deploy/kind/rollout-proof.sh`:** a rolling restart of gateway and catalog; with `--drain`, also a drain of `newstore-worker2`, the Pending pods listed, and an uncordon. It fails when a consumer group still lags 2 minutes after the load (and names the groups that lag), and when a container restarted while it ran (counted in every namespace from the proof's start, with its last termination, previous log and events printed). Before a drain it checks that every budgeted workload has two ready copies and that `newstore-worker` has room for the largest budgeted pod it must take; it prints each eviction a budget refused.
+- **`deploy/kind/check-consumer-stop.sh`:** a pod of orders and one of delivery deleted; each is gone in under 15 s with the host's shutdown line, Kafka lists no member at its address 5 s after it is gone, and Delivery's other copy consumes positions produced afterwards (its group's committed offsets reach the partitions' ends).
 - **`deploy/kind/check-rollback.sh`:** catalog upgraded with a readiness path that answers 404, with `--wait --rollback-on-failure --timeout 60s`; the new pod never becomes ready, two old pods stay ready, and Helm puts the previous revision back.
+
+### The drain is not a gate
+
+`kind-smoke` runs the rolling restart, the consumer stops and the rollback on every pull request. The drain runs in `nightly.yml`'s job `kind-drain` (`rollout-proof.sh --drain`), every night and on demand. The owner decided this on 2026-12-16, because on this cluster whether a drain can run depends on where the scheduler put the pods. Total pod requests are about 8.8 GiB on two workers of 5,120 MiB, and the drain must fit what `newstore-worker2` holds onto `newstore-worker`. Of six fresh clusters (below), two had too little room on `newstore-worker` for the largest budgeted pod (182 and 278 MiB free against orders' 320), and one drain timed out with replacements Pending.
+
+The script tells those cases apart, so the nightly job can report them honestly: exit 3 and "no room: placement" when the room check refuses, exit 4 when the drain times out, exit 1 when a request is lost or another check fails.
 
 ### Measured on the GitHub runner
 
-DRAFT: numbers from CI.
+All on GitHub's `ubuntu-24.04` runner's kind cluster, never on the Mac (Docker is off there).
+
+**The rolling restart alone, on every pull request** (CI run 49923580902): 6,000 requests, 0 failed, 0 5xx, 0 dropped iterations, p99 82 ms, max 1.28 s; consumer lag 0 and no container restarted afterwards. Both rollouts finished 24 s after the load started.
+
+**Six fresh clusters, one drain proof each** (CI run 49693624331; the charts' values, and `preStopSeconds: 0` for gateway and catalog):
+
+| Job | Free on `newstore-worker` before the drain | Drain | Failed requests | 5xx | Dropped iterations | p99 / max |
+|---|---|---|---|---|---|---|
+| values-1 | 182 MiB | refused: no room | | | | |
+| values-2 | 486 MiB | +39 s, no eviction refused | 0 of 5,963 | 0 | 37 | 2.40 s / 5.79 s |
+| values-3 | 594 MiB | +58 s, no eviction refused | 0 of 5,857 | 0 | 144 | 3.58 s / 5.75 s |
+| prestop0-1 | 278 MiB | refused: no room | | | | |
+| prestop0-2 | 946 MiB | timed out at 300 s, 59 refused evictions of one gateway pod | | | | |
+| prestop0-3 | 486 MiB | +42 s | **14 of 5,823** | **14** | 177 | 3.77 s / 7.35 s |
+
+- **Without the sleep, requests fail:** 14 × 5xx in the one drain that ran with `preStopSeconds: 0`, against 0 in the two that ran with the sleep.
+- **The nightly job's first run** (on Task 10's pull request, CI run 49923580836): `newstore-worker` had 366 MiB free, the drain finished at +40 s with no eviction refused, 0 of 5,695 requests failed and none was a 5xx, but 306 arrivals were dropped (p99 6.76 s, max 8.84 s). The job failed and named "a check failed", as it should.
+- **The drains with the sleep lost no request but dropped arrivals:** requests stalled up to about 5.8 s, k6's 100 VUs were all busy, and `dropped_iterations` failed. The cause is not known; it is a follow-up issue, and the threshold did not change.
+- **The front door's two causes of lost requests, found on the way:**
+  - The Envoy Gateway controller as one copy: a drain that evicted it froze the proxies' list of pods for 24 s, and 207 requests got 503 `UF` (run 49641855815). It now runs two copies with a budget and a required spread (ADR 0032's note of 2026-12-16).
+  - The proxy's shutdown manager at 32 MiB: its preStop command (`envoy-gateway envoy shutdown`) was OOM-killed (`exited with 137`, run 49687810287), and Envoy stopped without draining, which cost 56 requests their connections. At 64 MiB its peak during a drain was 40.4 to 43.3 MiB (cgroup `memory.peak`, four drains), and the drains with the sleep lost no request (ADR 0032's note).
+- **The consumer stops** (every run since 49629274075): each pod was gone after 6 to 7 s, and its consumers had left their groups while the pod was still terminating (run 49618886275, orders: a member at +14 s, none at +19 s while the pod was still there, the pod gone at +22 s).
+- **The rollback** (every run since 49629274075): `helm upgrade` failed after 74 to 78 s, history "failed", then "Rollback to 1", and two old pods were ready in each of about 30 samples. k6 lost nothing.
 
 ## Alternatives considered
 
-- **No `preStop` sleep: the host stops on TERM at once.** DRAFT: step 2's result.
+- **No `preStop` sleep: the host stops on TERM at once.** Every stop would be 5 s shorter. Measured, a drain under load with gateway and catalog at `preStopSeconds: 0` lost 14 of 5,823 requests to 5xx, against none with the sleep (run 49693624331, table above). Endpoint removal and SIGTERM start together, so a router that has not yet updated sends requests to a host that has closed its listener.
 - **`maxUnavailable: 1` and `maxSurge: 0`.** A rollout needs no room for an extra pod, which matters on a full cluster, but for a two-copy service it runs on one copy while the replacement starts, and a replacement that never becomes ready leaves it on one copy until someone notices. We pay for one surge pod instead.
 - **A required spread for the services.** Tried and measured above: it keeps a copy on each worker, at the price of a rollout that can deadlock on a worker with less room than one pod. Required pod anti-affinity would be stricter still: it takes the form "this Pod should (or, in the case of anti-affinity, should not) run in an X if that X is already running one or more Pods that meet rule Y" ([inter-pod affinity and anti-affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity)), so a third copy or a surge pod could never schedule on two workers.
 - **Argo Rollouts with a canary by route weights.** Argo Rollouts replaces a Deployment with a `Rollout` whose canary steps shift traffic gradually: "The `setWeight` field dictates the percentage of traffic that should be sent to the canary" ([Argo Rollouts, canary](https://argoproj.github.io/argo-rollouts/features/canary/)). Envoy Gateway could carry the weights: in the Gateway API "`weight` indicates a proportional split of traffic (rather than percentage)" between an HTTPRoute's backends ([traffic splitting](https://gateway-api.sigs.k8s.io/guides/traffic-splitting/)). That is a release strategy (expose a new version to a few percent of users, watch the metrics, promote or abort), and it needs a controller, metrics to decide on and a second Service per workload. Not built: Phase 5's question is whether a replacement drops requests, which a rolling update answers, and the design keeps canary and blue-green out of this phase (README, Phase 5).
@@ -61,5 +89,6 @@ DRAFT: numbers from CI.
 
 - Every .NET workload stops in the same order with the same numbers; a change is one place in the library chart, and the proofs in `kind-smoke` show what it costs.
 - A stop takes at least 5 s more than it needs to (the sleep), and a rollout of two copies takes two pod starts. Both are cheap next to a lost request.
-- `rollout-proof.sh` moves pods between the workers, so it runs last in `kind-smoke`; a later check that needs pods in place must run before it.
+- `rollout-proof.sh` replaces pods, so it runs last in `kind-smoke`; with `--drain` it moves pods between the workers and leaves `newstore-worker` nearly full (5,110 of 5,120 MiB after the drains measured), so a second drain on the same cluster finds no room. The nightly job runs it once, on a fresh cluster.
+- The drain proves less than a gate would: a pull request that breaks the drain is noticed the next night, not before the merge. And when the nightly run fails with "no room: placement", nothing about requests was proved that night.
 - The proofs run in CI on the GitHub runner's cluster. They are scripts, so the Mac's cluster can run them the same way (`deploy/kind/up.sh --values load`, then the script); nobody has done that yet.
