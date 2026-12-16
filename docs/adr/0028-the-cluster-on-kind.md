@@ -21,7 +21,7 @@ The Mac's Docker is OrbStack: `docker info` reports 16,818,991,104 bytes (16,039
 **The memory rule, in three parts** (MiB):
 
 1. Requests fit: the sum of memory requests plus Kubernetes itself stays under 12,288.
-2. Limits may overcommit, up to a ceiling of 14,541.
+2. Limits may overcommit, up to a ceiling of 14,797 (14,541 until 2026-12-16, when the owner raised it by 256 MiB for the Envoy Gateway controller's second copy; ADR 0032).
 3. The fence: pods on the control plane node can use at most 1,536, pods on each worker at most 5,120, whatever their limits say.
 
 **How the fence is built.** A kind node is a container, and its kubelet reports the whole VM as the node's capacity (16,424,796 Ki on every node, `kubectl get node -o jsonpath='{.status.capacity.memory}'`). The kubelet "calculates 'Allocatable' by subtracting `kubeReserved`, `systemReserved`, and the eviction thresholds from the node's `Capacity`" ([Reserve Compute Resources](https://kubernetes.io/docs/tasks/administer-cluster/reserve-compute-resources/)). So `up.sh` reserves, on each node, all of the VM but its share: `system-reserved=memory=14503Mi` on the control plane node and `10919Mi` on each worker, computed from `docker info` when the cluster is made.
