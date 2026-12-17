@@ -101,7 +101,7 @@ services:
   # Tempo and Loki images have no shell to run one in (Prometheus and Grafana ship wget, but are kept like the other two), so
   # each counts as ready once it runs. CI asks Grafana for each data source's health and polls the stores for data instead.
   tempo:
-    image: grafana/tempo:3.1.1
+    image: grafana/tempo:3.1.2
     command: ["-target=all", "-config.file=/etc/tempo.yaml"]
     volumes:
       - ./deploy/compose/tempo/tempo.yaml:/etc/tempo.yaml:ro
