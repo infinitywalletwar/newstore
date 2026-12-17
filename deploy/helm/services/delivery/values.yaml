@@ -34,8 +34,10 @@ workloads:
       kafka:
         consumerGroup: NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (AGENTS.md, Streams)
         topic: delivery.positions
-        # Lag, summed over the topic's partitions, that one copy is asked to carry.
-        lagThreshold: 1000
+        # Lag, summed over the topic's partitions, that one copy is asked to carry (ADR 0035). Measured on GitHub's runner
+        # (run 50039001678): idle, the lag read 0.5 a copy; under a backlog of about 190,000 positions a second, two
+        # copies kept the lag near 550 a copy. 100 is far above idle and well below that, so a backlog asks for 3.
+        lagThreshold: 100
         # The ceiling: the API also consumes orders.orders, which has 3 partitions (OrderEvents.Partitions), fewer than
         # delivery.positions' 6, so a fourth copy would get no partition of orders.orders. The chart refuses a max above it.
         smallestTopic: orders.orders
