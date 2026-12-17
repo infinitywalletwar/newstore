@@ -94,7 +94,7 @@ Found while writing this plan, and checked:
 - **One task at a time owns the Mac's cluster** ("Running tasks at once"). **Compose and kind never run together:** they use the same ports and the same memory.
 - **The memory rule** (the owner's answer 1), in MiB:
   1. Requests fit: the sum of memory requests plus Kubernetes itself (1,650, an estimate Task 1 replaces with a measurement) stays under 12,288 (12 GiB). The design's table comes to 10,294 with Kubernetes included.
-  2. Limits may overcommit: the table's limits come to 14,490, and the ceiling is 14,541 (14.2 GiB).
+  2. Limits may overcommit: the table's limits come to 14,746, and the ceiling is 14,797 (≈14.45 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032).
   3. The fence: pods on the control plane node get at most 1,536, pods on each worker at most 5,120. With 450 for the three kubelets that is 12,226 (11.94 GiB) at most.
 - **Requests and limits per pod** (memory in MiB as request / limit; these are the charts' values):
 
@@ -102,7 +102,7 @@ Found while writing this plan, and checked:
   |---|---|
   | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 192 / 192; inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 64 / 128; Keycloak 640 / 1,024; Floci 256 / 512 |
-  | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 128 / 256; Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
+  | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 2 × 128 / 256 (two copies from Task 10); Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
   | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
   | Comes and goes | k6 Job 512 / 1,024; one surge pod per rollout; autoscalers' extra copies; migration Jobs |
 
@@ -943,27 +943,27 @@ Branch `phase-5/rollouts`. Owns the Mac's cluster in wave D. A hard part: it get
 | k6 on the host's network reaches port 8443 on the Mac's Docker and on the runner | 1 | A Job pinned to `newstore-worker` that calls the Envoy Service, with the certificate check off, and the walkthrough says the port mapping is then not on the path |
 | The soft spread puts one copy on each worker | 3 | Stop and report; a required spread is the main session's call, because it changes what a drain can do |
 
-- [ ] **Step 1: The script, against a still cluster**
+- [x] **Step 1: The script, against a still cluster**
 
 `deploy/kind/up.sh --values load`. Run `rollout.js` alone. Expected: 6,000 requests, none failed. Commit: `test(load): a steady load for the rollout proof`.
 
-- [ ] **Step 2: The proof fails first**
+- [x] **Step 2: The proof fails first** (seen once: 14 of 5,823 requests failed with 5xx without the sleep, CI run 49693624331; the other two runs had no room for the drain or timed out, ADR 0034)
 
 Install `gateway` and `catalog` with `--set workloads.<name>.shutdown.preStopSeconds=0`, and run `rollout-proof.sh`. Expected: failed requests, counted in k6's summary. Keep the number and the pod events for the walkthrough: it is the lesson. If nothing fails in three runs, write that down with what kube-proxy and Envoy did, and do not claim the sleep is needed for a reason that was not seen.
 
-- [ ] **Step 3: The proof passes**
+- [ ] **Step 3: The proof passes** (the drain moved to nightly by the owner, 2026-12-16: `nightly.yml`, job `kind-drain`; the rolling restart stays in `kind-smoke`. With the sleep, the drains lost no request but dropped arrivals during a ~5 s stall, #258; ADR 0034)
 
 With the charts' own values. Expected: `rollout-proof.sh` exits 0 three times in a row; each run prints the Pending pods during the drain, which are single-copy pods and replacements only. Commit: `test(kind): a rolling restart and a node drain drop no request`.
 
-- [ ] **Step 4: A consumer stops cleanly (Review Focus 3)**
+- [x] **Step 4: A consumer stops cleanly (Review Focus 3)**
 
 Delete one `orders` pod and one `delivery` pod while the load runs. Expected for each: gone in under 15 s, the host's shutdown line in its log, and its consumer group has one member less within 5 s (`kafka-consumer-groups.sh --describe` in the Kafka pod), not after the session timeout. Positions keep arriving on the other Delivery pod.
 
-- [ ] **Step 5: `helm rollback`**
+- [x] **Step 5: `helm rollback`**
 
 `helm upgrade catalog --set workloads.catalog.probes.readiness.path=/health/nope --wait --rollback-on-failure`. Expected: the new pod never becomes ready, the old two keep serving, the release returns to the previous revision by itself, and `rollout.js` running beside it loses nothing.
 
-- [ ] **Step 6: CI, ADR, pull request**
+- [x] **Step 6: CI, ADR, pull request**
 
 1. **`kind-smoke`** runs `rollout-proof.sh` as its last check (call 7).
 2. **ADR 0034:** the numbers of Global Constraints and why each (surge 1 and unavailable 0; the sleep and what it waits for; 30 s inside 45 s); a budget only for two or more copies; what a drain does on a cluster with one spare worker; Argo Rollouts and a canary by route weights as what was not built. Steps 2 and 3's numbers.

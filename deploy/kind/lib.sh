@@ -141,11 +141,14 @@ check_the_api_server_memory() {
 # through the front door at https://localhost:8443, as a browser comes in. Runs in the background:
 #   start_load <directory>   writes k6's output to <directory>/k6.txt and sets load_pid and load_started ($SECONDS)
 #   finish_load              waits for k6, prints its summary and returns its exit code (99: a threshold failed)
+#   stop_load                stops k6 if it still runs; each script's EXIT trap calls it
+# The container has a name of its own, so a run whose script was killed (and could not stop it) is removed by the next.
 # k6 checks the front door's certificate against the cluster's CA: Go, which k6 is written in, takes its trusted roots
 # from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool).
 load_pid=""
 load_started=0
 load_dir=""
+load_container=newstore-rollout-k6
 start_load() {
     load_dir="$1"
     k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$load_dir/ca.crt"
@@ -154,7 +157,8 @@ start_load() {
     chmod 644 "$load_dir/ca.crt"
     # Pulled first, so the load starts when load_started says, not after a download.
     docker pull --quiet "$K6_IMAGE" > /dev/null
-    docker run --rm --network host \
+    docker rm -f "$load_container" > /dev/null 2>&1 || true
+    docker run --rm --name "$load_container" --network host \
         -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -e SSL_CERT_FILE=/ca/ca.crt \
         "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' /scripts/rollout.js \
         > "$load_dir/k6.txt" 2>&1 &
@@ -169,6 +173,27 @@ finish_load() {
     echo "--- k6's summary (exit code $code, $((SECONDS - load_started)) s after the load started):"
     cat "$load_dir/k6.txt"
     return "$code"
+}
+stop_load() {
+    [[ -n "$load_pid" ]] && kill "$load_pid" 2> /dev/null || true
+    load_pid=""
+    docker rm -f "$load_container" > /dev/null 2>&1 || true
+}
+# Why containers restarted: for each line "<namespace>/<pod>/<container> …" of a file, the container's last
+# termination (reason, exit code, start and end), the last 80 lines of its previous run's log, and the pod's events.
+explain_restarts() { # <file>
+    local key namespace pod container
+    while read -r key _; do
+        namespace="${key%%/*}" pod="${key#*/}" container="${pod#*/}" pod="${pod%%/*}"
+        echo "--- $namespace/$pod, container $container: its last termination"
+        k -n "$namespace" get pod "$pod" -o json 2> /dev/null | jq -c --arg c "$container" \
+            '.status.containerStatuses[]? | select(.name == $c) | .lastState.terminated // "none"' || echo "the pod is gone"
+        echo "--- its previous run's log, the last 80 lines"
+        k -n "$namespace" logs "$pod" -c "$container" --previous --timestamps --tail=80 2>&1 || true
+        echo "--- its events"
+        k -n "$namespace" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp \
+            -o custom-columns='TIME:.lastTimestamp,TYPE:.type,REASON:.reason,MESSAGE:.message' 2>&1 || true
+    done < "$1"
 }
 # How long since the load started, for the log: "+37 s".
 since_load() { echo "+$((SECONDS - load_started)) s"; }

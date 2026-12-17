@@ -27,12 +27,14 @@ spec:
       envoyDeployment:
         # Two proxies, one per worker, so a drain or a crash leaves one serving.
         replicas: 2
-        # Each pod is 96 / 192 MiB (the Phase 5 budget): Envoy 64 / 160 here, and its shutdown-manager sidecar 32 / 32
-        # in the patch below, which Envoy Gateway otherwise starts with a 32 MiB request and no limit.
+        # Each pod is 96 / 192 MiB (the Phase 5 budget): Envoy 64 / 128 here, and its shutdown-manager sidecar 32 / 64
+        # in the patch below, which Envoy Gateway otherwise starts with a 32 MiB request and no limit. The sidecar's
+        # limit also holds its preStop command, `envoy-gateway envoy shutdown`, which runs in its container: at 32 MiB
+        # it was killed (exit 137) and Envoy stopped without draining (ADR 0032, note of 2026-12-16).
         container:
           resources:
             requests: { cpu: 50m, memory: 64Mi }
-            limits: { memory: 160Mi }
+            limits: { memory: 128Mi }
         patch:
           type: StrategicMerge
           value:
@@ -43,7 +45,7 @@ spec:
                     - name: shutdown-manager
                       resources:
                         requests: { cpu: 10m, memory: 32Mi }
-                        limits: { memory: 32Mi }
+                        limits: { memory: 64Mi }
         pod:
           # A hard spread with a skew of 1: two pods land on different workers, and a third during a rollout still
           # fits. Honor leaves out the control plane node, whose taint the proxies do not tolerate; with the default

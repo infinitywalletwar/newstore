@@ -3,6 +3,25 @@ crds:
   # The CRDs are already in from gateway-crds-helm (gateway-crds.yaml), so this chart must not apply them again.
   enabled: false
 deployment:
+  # Two copies, one per worker. The chart's default is one, with leader election on ("Disable provides the option to
+  # turn off leader election, which is enabled by default", api/v1alpha1/envoygateway_types.go at v1.10.0). With one
+  # copy, a drain that evicted it froze Envoy's list of pods for 24 s and 207 requests got a 503 (ADR 0032, note of
+  # 2026-12-16).
+  replicas: 2
+  pod:
+    # A required spread: the two copies never share a worker. Honor leaves out the tainted control plane node and a
+    # cordoned node, which carries the taint node.kubernetes.io/unschedulable (https://kubernetes.io/docs/reference/labels-annotations-taints/#node-kubernetes-io-unschedulable).
+    # The services keep the soft spread (ADR 0034). The labels are the Deployment's selector.
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        nodeTaintsPolicy: Honor
+        labelSelector:
+          matchLabels:
+            control-plane: envoy-gateway
+            app.kubernetes.io/name: gateway-helm
+            app.kubernetes.io/instance: envoy-gateway
   envoyGateway:
     # The Phase 5 memory budget: 128 / 256 MiB for the controller (the chart's default is 256 / 1,024).
     # The Envoy proxies it starts get theirs from the EnvoyProxy resource (Task 5).
@@ -17,3 +36,7 @@ certgen:
     resources:
       requests: { memory: 32Mi }
       limits: { memory: 64Mi }
+# A drain evicts one controller at a time. The chart renders its PodDisruptionBudget only when minAvailable or
+# maxUnavailable is 1 or more (templates/envoy-gateway-poddisruptionbudget.yaml); its default is minAvailable 0.
+podDisruptionBudget:
+  maxUnavailable: 1

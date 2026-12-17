@@ -13,7 +13,7 @@
 # Cluster, Strimzi's KafkaNodePool and Envoy Gateway's EnvoyProxy (Envoy plus the sidecars its Deployment patch bounds).
 # It fails when:
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
-#   2. limits at rest plus Kubernetes itself are above 14,541 MiB (limits may overcommit, up to the ceiling);
+#   2. limits at rest plus Kubernetes itself are above 14,797 MiB (limits may overcommit, up to the ceiling);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      that can surge there: a Job, or a Deployment that rolls; a Recreate Deployment and an operator's pods are
 #      replaced, not surged) and, in newstore, the k6 Job;
@@ -44,7 +44,8 @@ trap 'rm -rf "$work"' EXIT
 # Phase 5 plan.
 kubernetes=1668
 requests_ceiling=12288
-limits_ceiling=14541
+# 14,541 until 2026-12-16, when the owner raised it by 256 for the Envoy Gateway controller's second copy (ADR 0032).
+limits_ceiling=14797
 k6_job_requests=512
 k6_job_limits=1024
 # A DaemonSet runs a pod on each of the three nodes.
@@ -225,6 +226,26 @@ jq -r --argjson planned "$planned_pods" --argjson reserved "$reserved_connection
        "FAIL connections: \($total) at the most pods, above max_connections \($max); the largest is role \($largest.role) with \($largest.connections) (\($largest.workloads | map(arithmetic) | join("; ")))"
      else empty end)
   ] | .[]
+' "$work/objects.json" | tee -a "$work/report.txt"
+
+# The front door's controller (ADR 0032, note of 2026-12-16): two copies, a budget that lets a drain take one at a time,
+# and a required spread, so a drain never takes the only copy that tells Envoy where the pods are. Its memory is in the
+# sums above; these are the shapes that keep it serving.
+jq -r '
+  (first(.[] | select(.kind == "Deployment" and .metadata.name == "envoy-gateway")) // null) as $controller
+  | (first(.[] | select(.kind == "PodDisruptionBudget" and .metadata.name == "envoy-gateway")) // {}) as $budget
+  | ($controller.spec.template.spec.topologySpreadConstraints // []) as $spread
+  | [
+      (if $controller.spec.replicas == 2 then "the Envoy Gateway controller runs 2 copies"
+       else "FAIL the Envoy Gateway controller runs \($controller.spec.replicas) copies, not 2" end),
+      (if $budget.spec.maxUnavailable == 1 and ($budget.spec | has("minAvailable") | not)
+       then "the Envoy Gateway controller has a budget of maxUnavailable 1"
+       else "FAIL the Envoy Gateway controller has no budget of maxUnavailable 1" end),
+      (if any($spread[]; .topologyKey == "kubernetes.io/hostname" and .maxSkew == 1 and .whenUnsatisfiable == "DoNotSchedule"
+             and .nodeTaintsPolicy == "Honor" and .labelSelector.matchLabels["control-plane"] == "envoy-gateway")
+       then "the Envoy Gateway controller has a required spread over the schedulable nodes"
+       else "FAIL the Envoy Gateway controller has no required spread over the schedulable nodes" end)
+    ] | .[]
 ' "$work/objects.json" | tee -a "$work/report.txt"
 
 if grep -q '^FAIL' "$work/report.txt"; then

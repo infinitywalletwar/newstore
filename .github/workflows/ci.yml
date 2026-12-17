@@ -516,9 +516,11 @@ jobs:
         # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
-      - name: A rolling restart and a node drain drop no request
-        # The last check, because it moves pods between the workers (ADR 0034): under 50 searches a second, gateway and
-        # catalog restart and newstore-worker2 is drained; no request fails, every consumer catches up, nothing restarts.
+      - name: A rolling restart drops no request
+        # The last check, because it replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
+        # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
+        # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
+        # depends on where the scheduler put the pods.
         run: deploy/kind/rollout-proof.sh
       - name: Show the cluster
         if: failure()
