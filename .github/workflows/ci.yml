@@ -498,9 +498,40 @@ jobs:
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         run: deploy/kind/check-rollback.sh
+      - name: The last copy sells once with two copies of Orders and Inventory
+        # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): 1,000 buyers for 10 copies, the expiry scenario
+        # and the steady load, with the Job's P99_MS=3500 and BURST_P99_MS=8000, the bounds CI uses on Compose. The
+        # correctness thresholds are the same as on Compose. The CPU model shows whether a slow run had a slower runner (#102).
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          deploy/kind/k6.sh last-copy.js
+      - name: Two pods of Orders and two of Inventory served the buyers
+        # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
+        # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
+        # counted them. A process exports every 60 s, so the last numbers can take a minute.
+        run: |
+          prometheus=http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query
+          query() { curl -fsS --get "$prometheus" --data-urlencode "query=$1"; }
+          table='sum by (job, instance, http_route) (http_server_request_duration_seconds_count{job=~"orders|inventory", http_request_method="POST"})'
+          pods() { # <job> <route regex>: how many processes of the job counted a POST to the route
+            query "count(sum by (instance) (http_server_request_duration_seconds_count{job=\"$1\", http_request_method=\"POST\", http_route=~\"$2\"}) > 0)" \
+              | jq -r '.data.result[0].value[1] // "0"'
+          }
+          for _ in $(seq 30); do
+            [ "$(pods orders '/orders')" -ge 2 ] && [ "$(pods inventory '.*/reservations')" -ge 2 ] && break
+            sleep 5
+          done
+          query "$table" | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.metric.http_route) \(.value[1])"' | sort
+          [ "$(pods orders '/orders')" -ge 2 ]
+          [ "$(pods inventory '.*/reservations')" -ge 2 ]
+      - name: Telemetry reached its stores after the load test, through Grafana
+        # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
+        # sources, and consumer lag for NewStore.Orders, which the winners' payments made.
+        run: tests/smoke/telemetry.sh http://localhost:3000
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
-        # courier, the worker, Orders and Delivery, Catalog's failed release), in newstore and stubs.
+        # courier, the worker, Orders and Delivery, Catalog's failed release, the load test), in newstore and stubs. An
+        # OOM kill shows here as a restart whose last state is OOMKilled.
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
