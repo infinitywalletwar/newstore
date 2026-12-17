@@ -547,6 +547,11 @@ jobs:
         # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
+      - name: The autoscalers act
+        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
+        # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
+        # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
+        run: deploy/kind/autoscaling-proof.sh
       - name: A rolling restart drops no request
         # The last check, because it replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:

@@ -137,9 +137,11 @@ check_the_api_server_memory() {
     fi
 }
 
-# The steady load of tests/load/rollout.js (50 searches a second for 120 s), from k6 in a container on the host's network,
-# through the front door at https://localhost:8443, as a browser comes in. Runs in the background:
-#   start_load <directory>   writes k6's output to <directory>/k6.txt and sets load_pid and load_started ($SECONDS)
+# The steady load of tests/load/rollout.js (50 searches a second for 120 s, unless a rate and a duration are given), from
+# k6 in a container on the host's network, through the front door at https://localhost:8443, as a browser comes in.
+# Runs in the background:
+#   start_load <directory> [<rate> <duration>]   writes k6's output to <directory>/k6.txt and sets load_pid and
+#                                                load_started ($SECONDS); e.g. start_load "$work" 200 330s
 #   finish_load              waits for k6, prints its summary and returns its exit code (99: a threshold failed)
 #   stop_load                stops k6 if it still runs; each script's EXIT trap calls it
 # The container has a name of its own, so a run whose script was killed (and could not stop it) is removed by the next.
@@ -151,6 +153,7 @@ load_dir=""
 load_container=newstore-rollout-k6
 start_load() {
     load_dir="$1"
+    local rate="${2:-50}" duration="${3:-120s}"
     k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$load_dir/ca.crt"
     # The image's user (k6, uid 12345) reads the mounted CA; mktemp -d makes a directory only its owner can open.
     chmod 755 "$load_dir"
@@ -160,11 +163,12 @@ start_load() {
     docker rm -f "$load_container" > /dev/null 2>&1 || true
     docker run --rm --name "$load_container" --network host \
         -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -e SSL_CERT_FILE=/ca/ca.crt \
-        "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' /scripts/rollout.js \
+        "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' \
+        -e "RATE=$rate" -e "DURATION=$duration" /scripts/rollout.js \
         > "$load_dir/k6.txt" 2>&1 &
     load_pid=$!
     load_started=$SECONDS
-    echo "k6 runs rollout.js ($K6_IMAGE): 50 requests a second for 120 s to https://localhost:8443/api/videos"
+    echo "k6 runs rollout.js ($K6_IMAGE): $rate requests a second for $duration to https://localhost:8443/api/videos"
 }
 finish_load() {
     local code=0
