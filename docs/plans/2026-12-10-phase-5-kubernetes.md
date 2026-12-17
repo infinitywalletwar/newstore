@@ -997,7 +997,7 @@ Branch `phase-5/autoscaling`. Uses the Mac's cluster after Task 10 has merged. A
 | The limits hold with two copies under the burst | 2 | Raise the limit from the headroom; the table changes here |
 | kind in CI meets `P99_MS=3500` and `BURST_P99_MS=8000` | 3 | Answer 2: three runs, kind's own bounds, an ADR |
 
-- [ ] **Step 1: Failing assertions, then the autoscalers**
+- [x] **Step 1: Failing assertions, then the autoscalers**
 
 Assert: four HPAs with the numbers above and no fixed `replicas` in those Deployments; one `ScaledObject` for Delivery and no HPA of ours for it; `max: 4` for Delivery fails `helm template` with a sentence that names `orders.orders` and its 3 partitions. Expected: the checks fail, then pass. On the cluster: `kubectl get hpa -n newstore` lists five (KEDA makes Delivery's), each with a current CPU reading and not `<unknown>`. Commit: `feat(helm): HPAs on CPU and a ScaledObject on consumer lag`.
 

@@ -1,8 +1,8 @@
 {{/*
 Everything a service's chart renders: templates/all.yaml in the service's chart is this one include.
 For each workload: ServiceAccount, ConfigMap <name>-config, Deployment, Service (unless service: false),
-PodDisruptionBudget (two copies or more), HorizontalPodAutoscaler (autoscaling.mode hpa), NetworkPolicy and an
-HTTPRoute per entry of routes.
+PodDisruptionBudget (two copies or more), HorizontalPodAutoscaler (autoscaling.mode hpa) or KEDA ScaledObject
+(autoscaling.mode keda), NetworkPolicy and an HTTPRoute per entry of routes.
 Then the migration hook, when migration.enabled.
 */}}
 {{- define "newstore-service.all" -}}
@@ -26,6 +26,9 @@ Then the migration hook, when migration.enabled.
 {{- if eq $w.autoscaling.mode "hpa" }}
 ---
 {{ include "newstore-service.horizontalPodAutoscaler" $ctx }}
+{{- else if eq $w.autoscaling.mode "keda" }}
+---
+{{ include "newstore-service.scaledObject" $ctx }}
 {{- end }}
 ---
 {{ include "newstore-service.networkPolicy" $ctx }}

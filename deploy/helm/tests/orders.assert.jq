@@ -3,7 +3,10 @@
 # top. The library's shape is catalog.assert.jq's; these lines check what Orders decides.
 
 # Copies and memory (Global Constraints).
-first(.[] | select(.kind == "Deployment" and .metadata.name == "orders")) | .metadata.namespace == "newstore" and .spec.replicas == 2 # a Deployment orders in newstore with 2 replicas
+first(.[] | select(.kind == "Deployment" and .metadata.name == "orders")) | .metadata.namespace == "newstore" # a Deployment orders in newstore
+first(.[] | select(.kind == "Deployment" and .metadata.name == "orders")) | .spec | has("replicas") | not # the Deployment orders names no replicas: its HorizontalPodAutoscaler owns the number of copies
+first(.[] | select(.kind == "HorizontalPodAutoscaler" and .metadata.name == "orders")) | .spec == {scaleTargetRef: {apiVersion: "apps/v1", kind: "Deployment", name: "orders"}, minReplicas: 2, maxReplicas: 3, metrics: [{type: "Resource", resource: {name: "cpu", target: {type: "Utilization", averageUtilization: 70}}}]} # an HPA keeps orders at 2 to 3 copies, by CPU at 70 % of the request
+[.[] | select(.kind == "ScaledObject")] == [] # no ScaledObject: a workload has an HPA or a ScaledObject, never both
 first(.[] | select(.kind == "Deployment" and .metadata.name == "orders")) | .spec.template.spec.containers[0].resources | .requests.memory == "320Mi" and .limits.memory == "320Mi" and (.requests | has("cpu")) and (.limits | has("cpu") | not) # 320Mi requested and limited, a CPU request, no CPU limit
 first(.[] | select(.kind == "PodDisruptionBudget" and .metadata.name == "orders")) | .spec.maxUnavailable == 1 # a PodDisruptionBudget with maxUnavailable 1, for two copies
 first(.[] | select(.kind == "Deployment" and .metadata.name == "orders")) | .spec.template.spec.containers[0].image == "localhost:5001/newstore/orders:check" # the image comes from the local registry with the given tag

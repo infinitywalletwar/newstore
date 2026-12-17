@@ -284,13 +284,14 @@ jobs:
         # Floci's, Postgres's, Kafka's or Redis's port. Each check runs from a pod, through the policies.
         run: deploy/kind/check-data.sh
       - name: Catalog runs on the cluster
-        # Two Ready pods, none restarted, and the search through a port-forward, as an operator reaches one service
-        # (ADR 0028). Against the real data layer: CloudNativePG's Postgres and Strimzi's Kafka.
+        # At least two Ready pods (its HPA's minimum; the HPA may already have added a third for the start's CPU), none
+        # restarted, and the search through a port-forward, as an operator reaches one service (ADR 0028). Against the
+        # real data layer: CloudNativePG's Postgres and Strimzi's Kafka.
         run: |
           selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
           kubectl -n newstore get pods -l "$selector" -o wide
           kubectl -n newstore get pods -l "$selector" -o json | jq -e '
-            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 2' > /dev/null
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length >= 2' > /dev/null
           kubectl -n newstore get pods -l "$selector" -o json | jq -e '
             [.items[].status.containerStatuses[].restartCount] | add == 0' > /dev/null
           kubectl -n newstore port-forward svc/catalog 8101:8080 > /dev/null &
@@ -459,7 +460,8 @@ jobs:
           # set -e ignores a command whose status ! inverts.)
           if grep -v -E '^(checkout|kafka)\.json, panel ' dashboards.txt; then exit 1; fi
       - name: Inventory, Orders and Payments run on the cluster
-        # Their three migration hooks completed, and five pods are ready: two of Inventory and Orders, one of Payments.
+        # Their three migration hooks completed, and at least two pods of Inventory and of Orders (their HPAs' minimum) and
+        # one of Payments are ready.
         run: |
           kubectl -n newstore wait --for=condition=Complete job/inventory-migrate job/orders-migrate job/payments-migrate --timeout=60s
           for deployment in inventory orders payments; do
@@ -467,7 +469,9 @@ jobs:
           done
           kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o wide
           kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o json | jq -e '
-            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 5' > /dev/null
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.labels["app.kubernetes.io/name"]]
+            | (map(select(. == "inventory")) | length >= 2) and (map(select(. == "orders")) | length >= 2)
+              and (map(select(. == "payments")) | length == 1)' > /dev/null
       - name: The routing checks have their services
         # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
         # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
@@ -498,9 +502,40 @@ jobs:
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         run: deploy/kind/check-rollback.sh
+      - name: The last copy sells once with two copies of Orders and Inventory
+        # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): 1,000 buyers for 10 copies, the expiry scenario
+        # and the steady load, with the Job's P99_MS=3500 and BURST_P99_MS=8000, the bounds CI uses on Compose. The
+        # correctness thresholds are the same as on Compose. The CPU model shows whether a slow run had a slower runner (#102).
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          deploy/kind/k6.sh last-copy.js
+      - name: Two pods of Orders and two of Inventory served the buyers
+        # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
+        # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
+        # counted them. A process exports every 60 s, so the last numbers can take a minute.
+        run: |
+          prometheus=http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query
+          query() { curl -fsS --get "$prometheus" --data-urlencode "query=$1"; }
+          table='sum by (job, instance, http_route) (http_server_request_duration_seconds_count{job=~"orders|inventory", http_request_method="POST"})'
+          pods() { # <job> <route regex>: how many processes of the job counted a POST to the route
+            query "count(sum by (instance) (http_server_request_duration_seconds_count{job=\"$1\", http_request_method=\"POST\", http_route=~\"$2\"}) > 0)" \
+              | jq -r '.data.result[0].value[1] // "0"'
+          }
+          for _ in $(seq 30); do
+            [ "$(pods orders '/orders')" -ge 2 ] && [ "$(pods inventory '.*/reservations')" -ge 2 ] && break
+            sleep 5
+          done
+          query "$table" | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.metric.http_route) \(.value[1])"' | sort
+          [ "$(pods orders '/orders')" -ge 2 ]
+          [ "$(pods inventory '.*/reservations')" -ge 2 ]
+      - name: Telemetry reached its stores after the load test, through Grafana
+        # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
+        # sources, and consumer lag for NewStore.Orders, which the winners' payments made.
+        run: tests/smoke/telemetry.sh http://localhost:3000
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
-        # courier, the worker, Orders and Delivery, Catalog's failed release), in newstore and stubs.
+        # courier, the worker, Orders and Delivery, Catalog's failed release, the load test), in newstore and stubs. An
+        # OOM kill shows here as a restart whose last state is OOMKilled.
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
@@ -516,6 +551,11 @@ jobs:
         # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
+      - name: The autoscalers act
+        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
+        # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
+        # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
+        run: deploy/kind/autoscaling-proof.sh
       - name: A rolling restart drops no request
         # The last check, because it replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:

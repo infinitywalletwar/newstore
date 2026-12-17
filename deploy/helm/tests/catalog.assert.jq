@@ -3,7 +3,9 @@
 # with one more config value.
 
 # The Deployment: copies, probes, shutdown and rollout (Global Constraints).
-first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.replicas == 2 # a Deployment catalog with 2 replicas
+first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec | has("replicas") | not # the Deployment catalog names no replicas: its HorizontalPodAutoscaler owns the number of copies
+first(.[] | select(.kind == "HorizontalPodAutoscaler" and .metadata.name == "catalog")) | .spec == {scaleTargetRef: {apiVersion: "apps/v1", kind: "Deployment", name: "catalog"}, minReplicas: 2, maxReplicas: 3, metrics: [{type: "Resource", resource: {name: "cpu", target: {type: "Utilization", averageUtilization: 70}}}]} # an HPA keeps catalog at 2 to 3 copies, by CPU at 70 % of the request
+[.[] | select(.kind == "ScaledObject")] == [] # no ScaledObject: a workload has an HPA or a ScaledObject, never both
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].startupProbe | .httpGet.path == "/health/live" and .httpGet.port == "http" and .periodSeconds == 2 and .failureThreshold == 30 # startup probe: /health/live every 2 s, 30 failures
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].livenessProbe | .httpGet.path == "/health/live" and .periodSeconds == 10 and .failureThreshold == 3 # liveness probe: /health/live every 10 s, 3 failures
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].readinessProbe | .httpGet.path == "/health/ready" and .periodSeconds == 5 and .timeoutSeconds == 4 and .failureThreshold == 2 # readiness probe: /health/ready every 5 s, timeout 4 s, 2 failures

@@ -30,7 +30,9 @@ metadata:
   labels:
     {{- include "newstore-service.labels" . | nindent 4 }}
 spec:
-  {{- if ne .w.autoscaling.mode "hpa" }}
+  {{- /* With an autoscaler the Deployment names no replicas: a value here would reset the copies the autoscaler set
+  on every upgrade (https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#migrating-deployments-and-statefulsets-to-horizontal-autoscaling). */}}
+  {{- if eq .w.autoscaling.mode "none" }}
   replicas: {{ .w.replicas }}
   {{- end }}
   selector:
