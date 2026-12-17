@@ -258,6 +258,25 @@ step_services() {
             --rollback-on-failure --wait --timeout 6m > /dev/null
         echo "$release: $tag"
     done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$kind_dir/services.txt")
+    wait_for_autoscaled_copies
+}
+
+# An autoscaled Deployment names no replicas (ADR 0035), so a first install starts it with one copy, and helm's --wait
+# waits for that one. Its autoscaler raises it to its minimum on a later pass, so this waits until every autoscaled
+# Deployment of newstore has its minimum ready: the steps after up.sh find two copies, as before the autoscalers.
+wait_for_autoscaled_copies() {
+    local short=""
+    for _ in $(seq 1 90); do
+        short="$({ k -n newstore get hpa -o json; k -n newstore get scaledobject -o json; k -n newstore get deploy -o json; } \
+            | jq -rs '(.[2].items | map({(.metadata.name): (.status.readyReplicas // 0)}) | add // {}) as $ready
+                | [.[0].items[] | {name: .spec.scaleTargetRef.name, min: .spec.minReplicas}]
+                  + [.[1].items[] | {name: .spec.scaleTargetRef.name, min: .spec.minReplicaCount}]
+                | unique_by(.name)[] | select(($ready[.name] // 0) < .min) | "\(.name) \($ready[.name] // 0)/\(.min)"')"
+        [ -z "$short" ] && { echo "every autoscaled Deployment has its minimum of ready copies"; return 0; }
+        sleep 2
+    done
+    echo "not at their autoscaler's minimum after 180 s (ready/min): $short" >&2
+    return 1
 }
 
 started=false

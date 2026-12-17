@@ -24,8 +24,22 @@ workloads:
       - { env: ConnectionStrings__Redis, secret: redis-connection, key: connection-string }
     clients: { postgres: true, kafka: true, redis: true }
     callers: { workloads: [gateway], envoy: false, k6: false, anyone: false }
-    # Fixed at two until Task 11 gives it a ScaledObject.
-    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    # 2 to 3 copies by KEDA (ADR 0035): by the lag of the positions group, and by CPU at 70 % of the request. CPU alone
+    # would miss a backlog, which waits in Kafka and costs the pods nothing until they read it.
+    autoscaling:
+      mode: keda
+      min: 2
+      max: 3
+      cpuPercent: 70
+      kafka:
+        consumerGroup: NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (AGENTS.md, Streams)
+        topic: delivery.positions
+        # Lag, summed over the topic's partitions, that one copy is asked to carry.
+        lagThreshold: 1000
+        # The ceiling: the API also consumes orders.orders, which has 3 partitions (OrderEvents.Partitions), fewer than
+        # delivery.positions' 6, so a fourth copy would get no partition of orders.orders. The chart refuses a max above it.
+        smallestTopic: orders.orders
+        smallestTopicPartitions: 3
     routes: []
     probes: {}
     shutdown: {}

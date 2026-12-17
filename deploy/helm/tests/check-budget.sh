@@ -13,13 +13,18 @@
 # Cluster, Strimzi's KafkaNodePool and Envoy Gateway's EnvoyProxy (Envoy plus the sidecars its Deployment patch bounds).
 # It fails when:
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
-#   2. limits at rest plus Kubernetes itself are above 14,797 MiB (limits may overcommit, up to the ceiling);
+#   2. limits at rest plus Kubernetes itself are above 14,797 MiB (limits may overcommit, up to the ceiling; the limits
+#      with every autoscaler at its maximum are printed, not checked);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      that can surge there: a Job, or a Deployment that rolls; a Recreate Deployment and an operator's pods are
 #      replaced, not surged) and, in newstore, the k6 Job;
 #   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
 #      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for;
-#   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none.
+#   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none;
+#   6. a Deployment names no replicas and no autoscaler (an HPA, or a KEDA ScaledObject) owns its copies: its copies
+#      would be a guess.
+# An autoscaler is an HPA or a KEDA ScaledObject (KEDA makes the HPA from it, at run time, so the charts render only the
+# ScaledObject). Its minimum is the workload's copies at rest, its maximum the most.
 # A hook Job (a chart's helm.sh/hook) runs during an install or upgrade and is gone at rest; each is listed with its
 # numbers, and counts as the surge pod of its namespace's quota.
 #
@@ -90,10 +95,14 @@ jq -r \
   | ([$all[] | select(.kind == "ResourceQuota")
       | {(.metadata.namespace): {requests: (.spec.hard["requests.memory"] | mib), limits: (.spec.hard["limits.memory"] | mib)}}]
      | add // {}) as $quotas
-  # The autoscalers: copies at rest are the minimum, and the most are the maximum.
+  # The autoscalers: copies at rest are the minimum, and the most are the maximum. A ScaledObject targets a Deployment
+  # unless it names another kind; without a count it takes the defaults of KEDA: minReplicaCount 0, maxReplicaCount 100.
   | ([$all[] | select(.kind == "HorizontalPodAutoscaler")
       | {("\(.metadata.namespace)/\(.spec.scaleTargetRef.kind)/\(.spec.scaleTargetRef.name)"):
-          {min: (.spec.minReplicas // 1), max: .spec.maxReplicas}}] | add // {}) as $scalers
+          {min: (.spec.minReplicas // 1), max: .spec.maxReplicas}}]
+     + [$all[] | select((.apiVersion | startswith("keda.sh/")) and .kind == "ScaledObject")
+      | {("\(.metadata.namespace)/\(.spec.scaleTargetRef.kind // "Deployment")/\(.spec.scaleTargetRef.name)"):
+          {min: (.spec.minReplicaCount // 0), max: (.spec.maxReplicaCount // 100)}}] | add // {}) as $scalers
   | ([$all[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job")
       | .metadata.namespace as $ns
       | $scalers["\($ns)/\(.kind)/\(.metadata.name)"] as $scaler
@@ -106,6 +115,7 @@ jq -r \
           | if $sum == null then null else [$sum, $init] | max end;
       {
         namespace: $ns, name: "\(.kind)/\(.metadata.name)", hook: hook,
+        unowned: (.kind == "Deployment" and .spec.replicas == null and $scaler == null),
         # A rollout adds a pod before it removes one, except with Recreate; a Job is one more pod while it runs.
         surges: (.kind == "Job" or (.kind == "Deployment" and .spec.strategy.type != "Recreate")),
         rest: (if .kind == "Job" then 1 elif .kind == "DaemonSet" then $nodes else ($scaler.min // .spec.replicas // 1) end),
@@ -141,7 +151,7 @@ jq -r \
            {copies: (.replicas // 1), resources: {requests: {memory: part_sum("requests")}, limits: {memory: part_sum("limits")}}}
          else empty end) as $custom
       | {
-          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false, surges: false,
+          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false, surges: false, unowned: false,
           rest: $custom.copies, most: $custom.copies,
           requests: ($custom.resources.requests.memory | mib), limits: ($custom.resources.limits.memory | mib)
         }]) as $all_pods
@@ -152,15 +162,19 @@ jq -r \
   (total(.rest * .requests) + $kubernetes) as $requests
   | (total(.rest * .limits) + $kubernetes) as $limits
   | (total(.most * .requests) + $kubernetes) as $requests_most
+  | (total(.most * .limits) + $kubernetes) as $limits_most
   | ($resident | map(.namespace) | unique) as $namespaces
   | [
       ($unbounded[] | "FAIL \(.namespace) \(.name): a container or custom resource has no memory request or limit, and no LimitRange gives one"),
+      ($pods[] | select(.unowned) | "FAIL \(.namespace) \(.name): names no replicas and no autoscaler owns its copies"),
       "requests at rest: \($requests) MiB of \($requests_ceiling) (Kubernetes itself \($kubernetes))",
       (if $requests > $requests_ceiling then "FAIL requests at rest are above \($requests_ceiling) MiB" else empty end),
       "limits at rest: \($limits) MiB of \($limits_ceiling)",
       (if $limits > $limits_ceiling then "FAIL limits at rest are above \($limits_ceiling) MiB" else empty end),
       "requests with every autoscaler at its maximum: \($requests_most) MiB of \($requests_ceiling)",
       (if $requests_most > $requests_ceiling then "FAIL requests at the autoscalers'"'"' maximum are above \($requests_ceiling) MiB" else empty end),
+      # Information only: limits may overcommit, and the ceiling binds at rest (ruling P5 of the Phase 5 plan).
+      "limits with every autoscaler at its maximum: \($limits_most) MiB (the ceiling \($limits_ceiling) binds at rest only)",
       ($pods[] | select(.hook) | "transient, a hook Job: \(.namespace) \(.name), \(.requests) / \(.limits) MiB"),
       ($namespaces[] as $ns
         | ($pods | map(select(.namespace == $ns))) as $here
@@ -193,7 +207,9 @@ jq -r --argjson planned "$planned_pods" --argjson reserved "$reserved_connection
   | (first($all[] | select((.apiVersion | startswith("postgresql.cnpg.io/")) and .kind == "Cluster"))
      | .spec.postgresql.parameters.max_connections | tonumber) as $max
   | ([$all[] | select(.kind == "HorizontalPodAutoscaler" and .metadata.namespace == "newstore")
-      | {(.spec.scaleTargetRef.name): .spec.maxReplicas}] | add // {}) as $scalers
+      | {(.spec.scaleTargetRef.name): .spec.maxReplicas}]
+     + [$all[] | select((.apiVersion | startswith("keda.sh/")) and .kind == "ScaledObject" and .metadata.namespace == "newstore")
+      | {(.spec.scaleTargetRef.name): (.spec.maxReplicaCount // 100)}] | add // {}) as $scalers
   | ([$all[] | select(.kind == "Deployment" and .metadata.namespace == "newstore")
       | {(.metadata.name): .spec.replicas}] | add // {}) as $replicas
   # Every workload with a connection string: the platform chart writes one ExternalSecret <workload>-db per workload of
