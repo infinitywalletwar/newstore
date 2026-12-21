@@ -48,7 +48,7 @@ internal sealed class KafkaStreamConsumer<TMessage>(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Wait until TopicCreator has made the topics (see KafkaConsumerService). A stop ends the wait.
+        // Wait until TopicCreator has made the topics (see KafkaConsumerService for why). A stop ends the wait.
         try
         {
             await topics.Ready.WaitAsync(stoppingToken);

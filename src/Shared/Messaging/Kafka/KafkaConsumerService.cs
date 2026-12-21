@@ -53,8 +53,9 @@ internal sealed class KafkaConsumerService<TContext>(
             return;
         }
 
-        // Subscribing to a topic that does not exist yet would only make the client wait for its next metadata refresh,
-        // so wait until TopicCreator has made them. A stop ends the wait.
+        // A consumer does not auto-create a missing topic (librdkafka's allow.auto.create.topics is false for a consumer,
+        // https://github.com/confluentinc/librdkafka/blob/v2.16.0/CONFIGURATION.md), so subscribing early would only report
+        // an unknown topic until it exists. Wait until TopicCreator has made them. A stop ends the wait.
         try
         {
             await topics.Ready.WaitAsync(stoppingToken);

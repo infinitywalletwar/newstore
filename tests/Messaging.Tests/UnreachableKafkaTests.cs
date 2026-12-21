@@ -27,6 +27,9 @@ public class UnreachableKafkaTests
     // The startup probe allows 60 s (deploy/helm/newstore-service). A live answer must come far inside it.
     private static readonly TimeSpan s_liveBudget = TimeSpan.FromSeconds(10);
 
+    // 3 x RelayInterval (1 s) + ProduceTimeout (5 s): the outbox-relay live check's window.
+    private static readonly TimeSpan s_heartbeatWindow = TimeSpan.FromSeconds(8);
+
     // Where nothing listens, so connecting fails at once ("connection refused") and no test waits for a DNS or TCP timeout.
     private const string ClosedPort = "127.0.0.1:1";
 
@@ -60,6 +63,18 @@ public class UnreachableKafkaTests
             Assert.Equal(HttpStatusCode.OK, live.StatusCode);
             Assert.True(elapsed < s_liveBudget, $"The host took {elapsed.TotalSeconds:F1} s to answer /health/live.");
             Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+
+            // The outbox relay's live check turns Unhealthy 8 s after its last stamp (3 x RelayInterval + ProduceTimeout). While
+            // the topics are missing the relay only waits, so liveness stays 200 only if the waiting loop stamps. Probe for
+            // longer than that window, as the kubelet's liveness probe would.
+            var until = DateTime.UtcNow + s_heartbeatWindow + TimeSpan.FromSeconds(3);
+            while (DateTime.UtcNow < until)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                var again = await client.GetAsync("/health/live", ct);
+                Assert.True(again.StatusCode == HttpStatusCode.OK, $"/health/live was {(int)again.StatusCode} {started.Elapsed.TotalSeconds:F0} s after the start.");
+            }
+
 
             // The readiness endpoint says only "Unhealthy", so ask the health check service which check is the reason.
             var report = await app.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(cancellationToken: ct);

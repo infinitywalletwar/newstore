@@ -65,8 +65,8 @@ public static class MessagingExtensions
         services.AddSingleton<IdempotentDispatcher<TContext>>();
         services.AddHostedService<KafkaConsumerService<TContext>>();
 
-        // One consumer per stream, registered after the topic creator. Each needs its topic, which the container
-        // cannot supply, so it is built by a factory.
+        // One consumer per stream. Each needs its topic, which the container cannot supply, so it is built by a
+        // factory; like the other consumers it waits for TopicsState before it subscribes.
         foreach (var stream in registry.Streams)
         {
             var consumerType = typeof(KafkaStreamConsumer<>).MakeGenericType(stream.MessageType);
