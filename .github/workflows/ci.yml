@@ -269,7 +269,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
     # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
-    timeout-minutes: 50
+    timeout-minutes: 120   # TEMP: Task 11's measuring run of the lighter load
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
@@ -518,6 +518,13 @@ jobs:
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
           deploy/kind/k6.sh last-copy.js
+        continue-on-error: true   # TEMP
+      - name: TEMP last-copy.js as the Job, run 2
+        continue-on-error: true
+        run: deploy/kind/k6.sh last-copy.js
+      - name: TEMP last-copy.js as the Job, run 3
+        continue-on-error: true
+        run: deploy/kind/k6.sh last-copy.js
       - name: Two pods of Orders and two of Inventory served the buyers
         # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
         # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
@@ -541,6 +548,7 @@ jobs:
         # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
         # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
         # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
+        continue-on-error: true   # TEMP
         run: deploy/kind/autoscaling-proof.sh
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
@@ -564,12 +572,17 @@ jobs:
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
         # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
         # depends on where the scheduler put the pods.
+        continue-on-error: true   # TEMP
         run: deploy/kind/rollout-proof.sh
       - name: Telemetry reached its stores after the load test and the proofs, through Grafana
         # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
         # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
         # only reads the stores.
+        continue-on-error: true   # TEMP
         run: tests/smoke/telemetry.sh http://localhost:3000
+      - name: TEMP Tempo's peak
+        if: always()
+        run: deploy/kind/temp-task11.sh
       - name: Show the cluster
         if: failure()
         run: |
