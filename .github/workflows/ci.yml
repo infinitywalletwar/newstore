@@ -517,14 +517,14 @@ jobs:
         # headroom as the autoscalers' extra copies (ADR 0035).
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
-          deploy/kind/k6.sh last-copy.js
+          deploy/kind/temp-task11.sh run job-1 job 250
         continue-on-error: true   # TEMP
-      - name: TEMP last-copy.js as the Job, run 2
+      - name: TEMP last-copy.js as the Job, run 2 (250 buyers)
         continue-on-error: true
-        run: deploy/kind/k6.sh last-copy.js
-      - name: TEMP last-copy.js as the Job, run 3
+        run: deploy/kind/temp-task11.sh run job-2 job 250
+      - name: TEMP last-copy.js as the Job, run 3 (500 buyers)
         continue-on-error: true
-        run: deploy/kind/k6.sh last-copy.js
+        run: deploy/kind/temp-task11.sh run job-3 job 500
       - name: Two pods of Orders and two of Inventory served the buyers
         # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
         # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
@@ -582,7 +582,7 @@ jobs:
         run: tests/smoke/telemetry.sh http://localhost:3000
       - name: TEMP Tempo's peak
         if: always()
-        run: deploy/kind/temp-task11.sh
+        run: deploy/kind/temp-task11.sh tempo
       - name: Show the cluster
         if: failure()
         run: |
