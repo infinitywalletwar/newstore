@@ -41,7 +41,7 @@ spec:
             # The sample creator orbital-kitchen signs in to create the test editions; a sample user's password is its
             # username (test data, ADR 0031).
             - { name: CREATOR_PASSWORD, value: orbital-kitchen }
-            # kind's own bounds, proposed by Task 11 from five runs on GitHub's runner and waiting for the owner's word
+            # kind's own bounds, proposed by Task 11 from six runs on GitHub's runner and waiting for the owner's word
             # (ADR 0036): the plan started kind at Compose's CI bounds, 3500 and 8000 ms, and dropped_iterations 0. The
             # correctness thresholds do not change.
             - { name: P99_MS, value: "8000" }

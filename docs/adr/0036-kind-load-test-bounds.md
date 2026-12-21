@@ -25,6 +25,7 @@ Runs on the AMD EPYC 9V74 runners, every correctness threshold passed (10 copies
 | 50707314995 job-1 | the Job | 6.28 s | 6.09 s | 1,725 |
 | 50707314995 job-2 | the Job | 5.51 s | 5.22 s | 1,367 |
 | 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
+| 50714592234 | the Job (the gate's own step) | 5.90 s | 5.85 s | 1,738 |
 
 **Why it is slow: the runner's CPU, then Postgres's WAL, then the pools.** During the burst `vmstat` read 0 % idle with 58 to 98 runnable threads on 4 CPUs. In Postgres the busiest second had 19 sessions of orders and 16 to 20 of inventory waiting on `LWLock:WALWrite` (a commit waiting for the WAL to reach the disk), while waits on the edition's row lock reached 4, the longest 0.2 s. Every Orders and Inventory pod held all 10 of its pooled connections, and one Orders pod had up to 84 requests waiting for one. No Polly retry fired, Kestrel queued no connection, and the thread pool's queue stayed at 0 to 2. Server-side durations stayed under 7.5 s.
 
@@ -32,7 +33,7 @@ Runs on the AMD EPYC 9V74 runners, every correctness threshold passed (10 copies
 
 ## Decision (proposed)
 
-kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of the five runs plus about a third:
+kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of the six runs plus about a third:
 
 | Bound | Compose (Mac / CI) | kind, proposed | Worst measured |
 |---|---|---|---|

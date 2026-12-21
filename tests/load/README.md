@@ -44,6 +44,7 @@ The correctness thresholds are Compose's. The latency bounds are kind's own, **p
 | 50707314995 job-1 | the Job | 6.28 s | 6.09 s | 1,725 |
 | 50707314995 job-2 | the Job | 5.51 s | 5.22 s | 1,367 |
 | 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
+| 50714592234 | the Job (the gate's own step) | 5.90 s | 5.85 s | 1,738 |
 
 The runner's 4 CPUs are the limit: during the burst `vmstat` read 0 % idle, and Postgres's sessions waited on the WAL flush (`LWLock:WALWrite`). On the Intel Xeon 6975P-C runners the Job's burst collapsed in 6 of 6 runs (reserves waited until k6's 60 s timeout and correctness failed), which these bounds do not hide; its cause is still open (Task 11's report).
 
