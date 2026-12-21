@@ -202,6 +202,35 @@ explain_restarts() { # <file>
 # How long since the load started, for the log: "+37 s".
 since_load() { echo "+$((SECONDS - load_started)) s"; }
 
+# The autoscalers of newstore that are not at their minimum (ADR 0035): an HPA (KEDA's among them) that wants more
+# copies than its minimum, or whose Deployment has a different number ready. One line each,
+# "<hpa> wants=<n> ready=<n> min=<n>"; nothing when every autoscaler is at its minimum.
+autoscalers_off_minimum() {
+    { k -n newstore get hpa -o json; k -n newstore get deploy -o json; } | jq -rs '
+        (.[1].items | map({(.metadata.name): (.status.readyReplicas // 0)}) | add // {}) as $ready
+        | .[0].items[] | .spec.minReplicas as $min | .spec.scaleTargetRef.name as $target
+        | select(.status.desiredReplicas != $min or ($ready[$target] // 0) != $min)
+        | "\(.metadata.name) wants=\(.status.desiredReplicas) ready=\($ready[$target] // 0) min=\($min)"'
+}
+# Waits up to <seconds> for every autoscaler of newstore to be at its minimum; returns 1, with the ones that are not,
+# when the time runs out. An HPA removes a copy only after its highest wish of the last 300 s has fallen (the default
+# stabilization window, https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior),
+# so a wait after a load takes about 5 minutes.
+wait_for_autoscalers_at_minimum() { # <seconds>
+    local started=$SECONDS off
+    while :; do
+        off="$(autoscalers_off_minimum)" || off="the HPAs of newstore could not be read"
+        [ -z "$off" ] && break
+        if (( SECONDS - started >= $1 )); then
+            echo "not every autoscaler of newstore is at its minimum after $1 s:" >&2
+            echo "$off" >&2
+            return 1
+        fi
+        sleep 10
+    done
+    echo "every autoscaler of newstore is at its minimum ($((SECONDS - started)) s waited)"
+}
+
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so

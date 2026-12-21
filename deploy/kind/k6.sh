@@ -5,6 +5,9 @@
 #        (needs the cluster up with --values load: the gateway admits the Job, Inventory's TTL is 30 s, FakePay's test
 #        endpoint is on, and the Secret k6-keycloak-admin exists; needs kubectl, jq and ruby)
 #
+# The Job starts only when every autoscaler of newstore is at its minimum (up to 420 s of waiting): its 512 MiB comes
+# from the quota headroom that the autoscalers' extra copies also use (ADR 0035).
+#
 # The scripts reach the Job as the ConfigMap k6-scripts, made from tests/load/*.js on every run. The Job is
 # deploy/kind/k6-job.yaml with the image K6_IMAGE and the args run, the script and the options given here; k6 passes a
 # -e option to the script as __ENV, over the Job's own environment. A previous Job k6 is deleted first.
@@ -33,6 +36,11 @@ done
 k -n newstore create configmap k6-scripts "${from_files[@]}" --dry-run=client -o yaml | k apply -f - > /dev/null
 
 k -n newstore delete job k6 --ignore-not-found --wait=true > /dev/null
+# The Job asks for 512 MiB of newstore's 1,248 MiB of headroom, and an autoscaler's extra copies take from the same
+# headroom: with the four HTTP services at 3, the quota refused the Job's pod (run 50060905130). So it starts only when
+# every autoscaler is back at its minimum (ADR 0035).
+wait_for_autoscalers_at_minimum 420 \
+    || { echo "the Job k6 needs 512 MiB of newstore's quota, which the autoscalers' extra copies still hold" >&2; exit 1; }
 # k6-job.yaml to JSON (the Mac has no yq; Ruby reads YAML, as the chart checks do), then the image and the args.
 args="$(jq -cn --arg script "/scripts/$script" '["run", "--summary-trend-stats=med,p(95),p(99),max", $script] + $ARGS.positional' --args -- "$@")"
 # shellcheck disable=SC2016 # $stdin is Ruby's

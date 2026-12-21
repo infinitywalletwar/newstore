@@ -502,10 +502,16 @@ jobs:
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         run: deploy/kind/check-rollback.sh
+      - name: The seed left the sample video and its files
+        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
+        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
+        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The last copy sells once with two copies of Orders and Inventory
         # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): 1,000 buyers for 10 copies, the expiry scenario
         # and the steady load, with the Job's P99_MS=3500 and BURST_P99_MS=8000, the bounds CI uses on Compose. The
         # correctness thresholds are the same as on Compose. The CPU model shows whether a slow run had a slower runner (#102).
+        # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
+        # headroom as the autoscalers' extra copies (ADR 0035).
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
           deploy/kind/k6.sh last-copy.js
@@ -528,10 +534,6 @@ jobs:
           query "$table" | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.metric.http_route) \(.value[1])"' | sort
           [ "$(pods orders '/orders')" -ge 2 ]
           [ "$(pods inventory '.*/reservations')" -ge 2 ]
-      - name: Telemetry reached its stores after the load test, through Grafana
-        # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
-        # sources, and consumer lag for NewStore.Orders, which the winners' payments made.
-        run: tests/smoke/telemetry.sh http://localhost:3000
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
         # courier, the worker, Orders and Delivery, Catalog's failed release, the load test), in newstore and stubs. An
@@ -547,21 +549,22 @@ jobs:
               | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
           done | tee restarts.txt
           [ ! -s restarts.txt ]
-      - name: The seed left the sample video and its files
-        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
-        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
-        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The autoscalers act
         # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
         # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
         # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
         run: deploy/kind/autoscaling-proof.sh
       - name: A rolling restart drops no request
-        # The last check, because it replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
+        # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
         # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
         # depends on where the scheduler put the pods.
         run: deploy/kind/rollout-proof.sh
+      - name: Telemetry reached its stores after the load test and the proofs, through Grafana
+        # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
+        # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
+        # only reads the stores.
+        run: tests/smoke/telemetry.sh http://localhost:3000
       - name: Show the cluster
         if: failure()
         run: |
