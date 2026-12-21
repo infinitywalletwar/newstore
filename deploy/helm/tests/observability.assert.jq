@@ -29,6 +29,7 @@
 [.[] | select(.kind == "StatefulSet" and (.metadata.name == "loki" or .metadata.name == "tempo")) | select(.spec.template.spec.nodeSelector["newstore/stateful"] == "true" and (.spec.volumeClaimTemplates | length) == 1) | .metadata.name] | sort == ["loki", "tempo"] # Loki and Tempo each keep a volume on the stateful worker
 [.[] | select(.kind == "ConfigMap" and .metadata.name == "loki") | .parsed["config.yaml"] | .limits_config.retention_period == "168h" and .compactor.retention_enabled == true and .auth_enabled == false] == [true] # Loki keeps seven days, as Compose's
 [.[] | select(.kind == "ConfigMap" and .metadata.name == "tempo") | .parsed["tempo.yaml"] | .backend_worker.compaction.block_retention == "168h" and .usage_report.reporting_enabled == false] == [true] # Tempo keeps seven days, as Compose's
+[.[] | select(.kind == "ConfigMap" and .metadata.name == "tempo") | .parsed["tempo.yaml"].overrides.defaults.ingestion] == [{rate_limit_bytes: 1000000, burst_size_bytes: 2000000, max_traces_per_user: 2000}] # Tempo refuses spans past 1 MB a second (2 MB burst) and 2,000 live traces, instead of growing past its 384 MiB (ADR 0035)
 
 # Every pod
 all(.[] | select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet") | .spec.template.spec.containers[]; .resources.requests.memory != null and .resources.limits.memory != null) # every container names its memory request and limit

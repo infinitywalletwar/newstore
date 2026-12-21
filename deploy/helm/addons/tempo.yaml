@@ -7,6 +7,17 @@ tempo:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 384Mi }
   reportingEnabled: false
+  # Ingestion limits (the owner's choice, 2026-12-21; ADR 0035): the load test's traces OOM-killed Tempo at its
+  # 384 MiB limit on kind (CI runs 50699295946, 50707314995). Tempo's defaults are 30 MB a second, a 30 MB burst and
+  # 10,000 live traces per tenant (Tempo 3.1.x configuration, "Standard overrides":
+  # https://grafana.com/docs/tempo/v3.1.x/configuration/). These bound what it holds in memory: a span over the rate
+  # is refused (RATE_LIMITED), a trace past the live-trace count too (LIVE_TRACES_EXCEEDED). Compose keeps the defaults.
+  overrides:
+    defaults:
+      ingestion:
+        rate_limit_bytes: 1000000
+        burst_size_bytes: 2000000
+        max_traces_per_user: 2000
   server:
     http_listen_port: 3200
     log_level: warn
