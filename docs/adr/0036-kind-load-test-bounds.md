@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the owner, 2026-12-21). The load's numbers are measured on AMD runners; on the Intel Xeon 6975P-C runner the burst still collapses (open).
+Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261.
 
 ## Date
 
@@ -54,7 +54,7 @@ On the AMD runner the lighter load meets CI's bounds with room: the burst's p99 
 ## Alternatives considered
 
 - **Keep the full load and loosen the bounds.** From the eight runs above: steady p99 15 s, burst p99 15 s and up to 4,600 of about 5,325 arrivals not started (each the worst plus about a third). Rejected by the owner: at 4,600 dropped arrivals the bound hardly checks the steady load, and 15 s is no latency rule.
-- **Correctness only on kind** (no latency bound): the gate would still prove the last copy, but a gross slowdown would pass unseen.
+- **Correctness only on kind** (no latency bound anywhere on kind): the gate would still prove the last copy, but a gross slowdown would pass unseen. The split below keeps a latency bound, from the runner.
 - **`synchronous_commit = off` for kind's Postgres.** Commits would stop waiting for the WAL flush. "The risk that is taken by using asynchronous commit is of data loss, not data corruption", within "three times `wal_writer_delay`" ([Asynchronous Commit](https://www.postgresql.org/docs/current/wal-async-commit.html)); a crash could lose a confirmed sale, which the test exists to protect.
 - **Wider pools for Orders and Inventory.** The sessions wait on the WAL, not on a connection; and the connection budget is at 246 of 250 at the autoscalers' maximum (ADR 0002).
 - **A larger runner.** More CPUs would carry the full load; GitHub's larger runners cost money and need a runner label.
@@ -64,3 +64,33 @@ On the AMD runner the lighter load meets CI's bounds with room: the burst's p99 
 - The full load (1,000 buyers, 300 buys a second, 1 s on the Mac, 3.5 s and 8 s in CI) is still proved on Compose; kind proves the last copy with two copies of each service, the Kubernetes path and the autoscalers under a lighter load.
 - A change that makes the stack much slower still fails kind's gate, by the same bounds as Compose's CI.
 - If a later runner is slower again, the lever is the load (`BUYERS`, `STEADY_RATE`), not the bounds.
+
+## The split (the owner, 2026-12-21)
+
+### Context
+
+A diagnosis with 1 s samplers in every layer (run 50828375846) found where the burst's minute goes, and the Intel runners turned out to be a cloud, not a CPU: the job log's set-up group names it (`Cloud: AWS` or `Cloud: Azure`), and every Intel Xeon 6975P-C runner was on AWS, every AMD one on Azure. The in-cluster Job's burst stalled on 5 of 5 AWS runs and on 0 of 7 Azure runs. On the AWS run, every server-side layer finished the burst within seconds (the gateway's POSTs ≤ 5 s, Postgres with no active session a second after the burst, the runner 72 to 85 % idle), while 277 of the gateway's sockets from the k6 pod held response bytes in their transmit queue for 53 to 58 s. So the stall is in the pod network between the gateway and the Job's pod, inside kind, on AWS's runners. k6 on the runner through the front door passed on an AWS runner (run 50039001678, the full load). The element that drops or delays the packets is not named; the candidates (kindnet's NetworkPolicy queue, conntrack, kube-proxy's drop of INVALID packets) and the counters ready to name it are in #261.
+
+### Decision
+
+- **kind's latency gate runs from k6 on the runner, through the front door.** `deploy/kind/k6-front-door.sh last-copy.js` runs the script with the Job's environment (`deploy/kind/k6-job.yaml`, so the same lighter load) from k6 in a container on the runner's network, through `https://localhost:8443`: Envoy, the gateway, two copies of Orders and Inventory. CI's `kind-smoke` passes `LATENCY_BOUNDS=on` and CI's bounds (`P99_MS=3500`, `BURST_P99_MS=8000`, no dropped arrival). Every correctness threshold gates there too.
+- **The in-cluster Job stays, and gates correctness only.** `k6-job.yaml` sets `LATENCY_BOUNDS=off`: `last-copy.js` then leaves out the burst's and the steady load's p99 bounds and `dropped_iterations`, and keeps every correctness threshold (10 copies confirmed, every other buyer sold out, no failed request, no 5xx, every check, the steady VUs' guard). The Job still proves the in-cluster path: its quota share, the policy that admits it, the gateway's Service.
+- **Compose and the Mac do not change.** `LATENCY_BOUNDS` is on by default, so `compose.load.yaml` and CI's `compose-smoke` run the full load with every bound.
+- `tests/load/check-thresholds.sh` proves what each place gates on from the options k6 reads (`k6 inspect` in the pinned image), and CI's `charts` job runs it: the defaults carry every threshold; the Job's environment carries the correctness thresholds alone, each with the defaults' expression except `sold_out`; `LATENCY_BOUNDS=on` with CI's bounds brings the three latency thresholds back with those numbers; any other value of `LATENCY_BOUNDS` stops the script.
+
+**Why.** The latency bound is a property of the system, and a pod network that stalls on one cloud's runners is not our system: on those runners the bound measured the runner, and the gate failed whatever the code did. From the runner the requests take the way a buyer's do (the front door), which is the latency that matters; the Job keeps proving what only a pod can.
+
+### Alternatives considered
+
+- **Keep the latency gate in the Job.** It fails on every AWS runner (5 of 5) whatever the change, so a red `kind-smoke` would say nothing about the code.
+- **Name the dropping element first, then fix it** (another CNI, kindnet's policies off in CI, or a kernel setting). The right fix in the long run, and #261 keeps it open; but each candidate is unproven until a measuring run lands on AWS (about 40 % of runs), and turning kindnet's policy enforcement off would leave `check-policies.sh` proving nothing.
+- **Pre-open k6's connections before the burst.** If the queue holds only a connection's first packets, connections opened before the burst would skip it; kindnet says "When a new connection is attempted, the first packet is intercepted" and "The resulting verdict is cached" ([kindnet, network policies](https://kindnet.sigs.k8s.io/docs/user/network-policies/)). It changes the script Compose runs too, and would hide the stall rather than explain it.
+- **A larger runner,** whose size we choose: "Usage in public repositories is also billed at the per-minute rate" ([GitHub, larger runners, Billing](https://docs.github.com/en/actions/concepts/runners/larger-runners#billing)).
+- **Detect `Cloud: AWS` and skip or excuse the Job there.** The gate would be blind on those runs, and a real regression on an AWS run would pass.
+
+### Consequences
+
+- On an AWS runner the Job's burst can still stall, and a stall fails its correctness thresholds: requests time out at k6's 60 s ("Default timeout is 60 seconds", [k6, Params](https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/)), and a winner whose answer comes after the 30 s hold has expired cannot pay. Such a run is red, as it should be, until #261 is fixed.
+- A slowdown that only the in-cluster path has (the gateway's Service from a pod) is no longer caught on kind; the front door's path and Compose's CI still catch a slowdown of the services.
+- The interview question this answers: "Your load test is red on some CI runners and green on others. How do you find out whether it is your code or the machine, and what do you gate on meanwhile?"
+

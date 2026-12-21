@@ -393,6 +393,7 @@ newstore/
   - Build it the way production does («делай как ближе к проду»): CloudNativePG for Postgres, Strimzi for Kafka, and the Gateway API for the way in. No ingress-nginx and no Bitnami charts.
   - Memory: requests plus Kubernetes itself stay under 12 GiB, limits may total about 14.70 GiB, and a fence caps the pods. The second copies, the node drain and "the last copy with two copies" stay.
   - If kind in CI misses the load test's latency bounds, kind gets its own bounds from three measured runs, with the numbers in the pull request. Compose's bounds do not change.
+    - 2026-12-21: kind kept CI's bounds and runs a lighter load instead; its latency gate runs from k6 on the runner through the front door, and the in-cluster load-test Job gates correctness only, because the pod network inside kind stalls on GitHub's AWS-hosted runners (ADR 0036, #261).
   - Two sprints: the first ends when the whole system runs on kind, the second when it rolls out, drains and scales.
 
 **Proposed by Claude and open to change:**

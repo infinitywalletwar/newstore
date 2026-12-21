@@ -1001,13 +1001,15 @@ Branch `phase-5/autoscaling`. Uses the Mac's cluster after Task 10 has merged. A
 
 Assert: four HPAs with the numbers above and no fixed `replicas` in those Deployments; one `ScaledObject` for Delivery and no HPA of ours for it; `max: 4` for Delivery fails `helm template` with a sentence that names `orders.orders` and its 3 partitions. Expected: the checks fail, then pass. On the cluster: `kubectl get hpa -n newstore` lists five (KEDA makes Delivery's), each with a current CPU reading and not `<unknown>`. Commit: `feat(helm): HPAs on CPU and a ScaledObject on consumer lag`.
 
-- [ ] **Step 2: The last copy, with two copies of each**
+- [x] **Step 2: The last copy, with two copies of each**
 
 `deploy/kind/up.sh --values load`, then `deploy/kind/k6.sh last-copy.js`. Expected: exactly 10 sold of 1,000 and the numbers 1 to 10 in both editions; the expiry scenario passes; no OOM kill. And the proof that two copies took part: Prometheus shows `POST /orders` served by two pods of `orders`, and reservations taken by two pods of `inventory`. Run it three times. Commit: `test(kind): the last copy sells exactly once with two copies of Orders and Inventory`.
 
-- [ ] **Step 3: The gate in CI**
+- [x] **Step 3: The gate in CI**
 
 `kind-smoke` runs the same Job with `P99_MS=3500` and `BURST_P99_MS=8000`, after the smoke checks and before the rollout proof, then `telemetry.sh`. Expected: green three times in a row (rerun the job). If a latency bound is missed, do not loosen it in place: collect three runs' numbers, propose kind's bounds from them in `tests/load/README.md` and in ADR 0036 ("kind's own load-test bounds"), and mark the pull request as needing the owner's word on the numbers. A correctness threshold is never changed.
+
+As built (the owner, 2026-12-21; ADR 0036): kind keeps CI's bounds with a lighter load (500 buyers, 100 buys a second). The latency gate runs the same script from k6 on the runner through the front door (`deploy/kind/k6-front-door.sh`), and the Job gates correctness only (`LATENCY_BOUNDS=off`), because on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod stalls (#261). Step 2's three runs were made in CI's `kind-smoke`, not on the Mac's cluster.
 
 - [x] **Step 4: Connections at the most pods (Review Focus 5)**
 
@@ -1017,7 +1019,7 @@ Scale the four HPA workloads and Delivery to 3 by hand, start a rollout of `orde
 
 `deploy/kind/autoscaling-proof.sh`. Expected: an HPA goes from 2 to 3 under `rollout.js` at a higher rate, and back; Delivery goes from 2 to 3 while lag on `delivery.positions` is above the threshold, and back. The backlog is made with Kafka's own producer tool in the Kafka pod; no setting of Delivery changes (call 7). If the handler drains it too fast to see, stop and ask the main session before changing any value. Then, on the Mac only, lower `newstore`'s quota by hand below the third pod's request and repeat the HTTP half. Expected: the HPA wants 3, the ReplicaSet's events say `exceeded quota`, the cluster dashboard shows wanted above ready; restore the quota.
 
-- [ ] **Step 6: CI, ADRs, pull request**
+- [x] **Step 6: CI, ADRs, pull request**
 
 1. **`kind-smoke`** gains `autoscaling-proof.sh` between the load test and the rollout proof.
 2. **ADR 0035:** who scales by what, and why CPU is the wrong signal for a consumer; the partition ceiling; a `ScaledObject` or an HPA, never both; metrics-server's flag on kind; what the quota does to a scale-up; the Prometheus adapter as the alternative. The measurements of steps 2, 4 and 5.
