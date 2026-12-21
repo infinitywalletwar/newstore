@@ -133,8 +133,22 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = scenario.BootstrapServers }).Build();
         try
         {
+            // The host starts before the topics exist (#240), so the group may not exist yet: describing it fails until the
+            // consumer has joined.
             await Scenario.EventuallyAsync(
-                async () => await MemberCountAsync(admin, scenario.ClientId) == 1, s_wait, "the consumer has joined its group");
+                async () =>
+                {
+                    try
+                    {
+                        return await MemberCountAsync(admin, scenario.ClientId) == 1;
+                    }
+                    catch (DescribeConsumerGroupsException)
+                    {
+                        return false;
+                    }
+                },
+                s_wait,
+                "the consumer has joined its group");
         }
         finally
         {

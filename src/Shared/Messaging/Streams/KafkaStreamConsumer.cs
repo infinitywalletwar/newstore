@@ -25,6 +25,7 @@ namespace NewStore.Messaging.Streams;
 internal sealed class KafkaStreamConsumer<TMessage>(
     string topic,
     IServiceScopeFactory scopeFactory,
+    TopicsState topics,
     TimeProvider timeProvider,
     IOptions<MessagingOptions> options,
     ILogger<KafkaStreamConsumer<TMessage>> logger) : BackgroundService
@@ -45,10 +46,22 @@ internal sealed class KafkaStreamConsumer<TMessage>(
     private long _batchStartedAt;
     private int _failedAttempts;
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Wait until TopicCreator has made the topics (see KafkaConsumerService). A stop ends the wait.
+        try
+        {
+            await topics.Ready.WaitAsync(stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
         // Consume blocks its thread, so the loop gets a thread of its own instead of a thread-pool thread.
-        Task.Factory.StartNew(
+        await Task.Factory.StartNew(
             () => Run(stoppingToken), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
 
     private void Run(CancellationToken stoppingToken)
     {

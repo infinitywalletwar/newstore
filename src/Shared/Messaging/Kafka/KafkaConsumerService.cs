@@ -26,6 +26,7 @@ internal sealed class KafkaConsumerService<TContext>(
     MessagingRegistry registry,
     IdempotentDispatcher<TContext> dispatcher,
     KafkaProducer producer,
+    TopicsState topics,
     TimeProvider timeProvider,
     IOptions<MessagingOptions> options,
     ILogger<KafkaConsumerService<TContext>> logger) : BackgroundService
@@ -45,15 +46,26 @@ internal sealed class KafkaConsumerService<TContext>(
     private int _uncommitted;
     private long _lastCommitAt;
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (registry.Handlers.Count == 0)
         {
-            return Task.CompletedTask;
+            return;
+        }
+
+        // Subscribing to a topic that does not exist yet would only make the client wait for its next metadata refresh,
+        // so wait until TopicCreator has made them. A stop ends the wait.
+        try
+        {
+            await topics.Ready.WaitAsync(stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
 
         // Consume blocks its thread, so the loop gets a thread of its own instead of a thread-pool thread.
-        return Task.Factory.StartNew(
+        await Task.Factory.StartNew(
             () => Run(stoppingToken), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 

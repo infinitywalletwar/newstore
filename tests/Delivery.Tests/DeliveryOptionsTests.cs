@@ -7,8 +7,8 @@ public sealed class DeliveryOptionsTests
     /// <summary>
     /// Each case is one bad setting, and the start fails with a message that names it. The options are checked when the host starts
     /// (<c>ValidateOnStart</c>), and <c>Delivery:Role</c> before the host is built, so the test needs no database or broker: the
-    /// addresses below point at a closed port. With a check missing, the host would go on to start, and <c>TopicCreator</c> would
-    /// spend its five attempts on that port (one such run took minutes), so the timeout turns a missing check into a quick failure.
+    /// addresses below point at a closed port. With a check missing, the host would go on to start and stay up (the topic creator
+    /// retries in the background), so the timeout turns a missing check into a quick failure.
     /// <para>
     /// The librdkafka "Connection refused" lines on stderr are expected. <c>KafkaProducer</c> is built when the host resolves its
     /// hosted services, before the validator throws, and the factory never disposes that provider, so the producer keeps retrying
