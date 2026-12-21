@@ -1009,11 +1009,11 @@ Assert: four HPAs with the numbers above and no fixed `replicas` in those Deploy
 
 `kind-smoke` runs the same Job with `P99_MS=3500` and `BURST_P99_MS=8000`, after the smoke checks and before the rollout proof, then `telemetry.sh`. Expected: green three times in a row (rerun the job). If a latency bound is missed, do not loosen it in place: collect three runs' numbers, propose kind's bounds from them in `tests/load/README.md` and in ADR 0036 ("kind's own load-test bounds"), and mark the pull request as needing the owner's word on the numbers. A correctness threshold is never changed.
 
-- [ ] **Step 4: Connections at the most pods (Review Focus 5)**
+- [x] **Step 4: Connections at the most pods (Review Focus 5)**
 
 Scale the four HPA workloads and Delivery to 3 by hand, start a rollout of `orders` so a surge pod exists, and run the steady load. Expected: `SELECT count(*) FROM pg_stat_activity` stays under 250 and each database under its budget row; no service logs a pool timeout. The counts go into ADR 0035.
 
-- [ ] **Step 5: The autoscalers act, and a refusal shows (Review Focus 5)**
+- [x] **Step 5: The autoscalers act, and a refusal shows (Review Focus 5)**
 
 `deploy/kind/autoscaling-proof.sh`. Expected: an HPA goes from 2 to 3 under `rollout.js` at a higher rate, and back; Delivery goes from 2 to 3 while lag on `delivery.positions` is above the threshold, and back. The backlog is made with Kafka's own producer tool in the Kafka pod; no setting of Delivery changes (call 7). If the handler drains it too fast to see, stop and ask the main session before changing any value. Then, on the Mac only, lower `newstore`'s quota by hand below the third pod's request and repeat the HTTP half. Expected: the HPA wants 3, the ReplicaSet's events say `exceeded quota`, the cluster dashboard shows wanted above ready; restore the quota.
 
