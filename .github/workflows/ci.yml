@@ -67,7 +67,8 @@ jobs:
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
       - name: last-copy.js gates on correctness alone in kind's Job, and on its bounds too everywhere else
-        # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment.
+        # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment; and the Job
+        # blocks kind-smoke on every runner whose cloud is not AWS, an unknown one included (set-up files written there).
         run: tests/load/check-thresholds.sh
 
   compose-smoke:
@@ -346,8 +347,10 @@ jobs:
         # another pod from choosing the address the rate limiter counts. A throwaway pod in newstore opens gateway:8080
         # with no labels, with Catalog's name, and with every label of the proxy pods: the policy's namespace selector
         # refuses that one too. A refused connection is dropped, so each of three tries times out after 5 s.
+        # The pods start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
         run: |
-          . deploy/kind/versions.env
+          . deploy/kind/lib.sh
+          wait_for_autoscalers_at_minimum 420
           probe() { # <pod name> <labels as JSON>: prints CONNECTED or REFUSED
             kubectl -n newstore delete pod "$1" --ignore-not-found --wait=true > /dev/null
             kubectl apply -f - > /dev/null <<EOF
@@ -529,7 +532,22 @@ jobs:
         # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the step above.
         # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
         # headroom as the autoscalers' extra copies (ADR 0035).
-        run: deploy/kind/k6.sh last-copy.js
+        # It blocks everywhere but on an AWS-hosted runner (the owner, 2026-12-21; ADR 0036): there the pod network
+        # between the gateway and this pod stalls in the burst and fails its correctness (#261), while the front door's
+        # run above has already gated correctness and latency on the same runner. The cloud is the one the job log's
+        # set-up step prints, read from the runner's .setup_info; a cloud that is unknown or cannot be read blocks.
+        run: |
+          . deploy/kind/lib.sh
+          cloud="$(runner_cloud)"
+          echo "the runner's cloud, from its .setup_info: ${cloud:-unknown}"
+          code=0
+          deploy/kind/k6.sh last-copy.js || code=$?
+          if job_blocks "$cloud"; then
+            exit "$code"
+          fi
+          result=passed
+          [ "$code" -eq 0 ] || result="failed (exit $code)"
+          echo "::warning title=The Job k6 does not block on AWS (#261)::the Job k6 $result on an AWS-hosted runner; it does not block here because of the pod-network stall of #261, and the front door's run gated correctness and latency"
       - name: Two pods of Orders and two of Inventory served the buyers
         # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
         # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values

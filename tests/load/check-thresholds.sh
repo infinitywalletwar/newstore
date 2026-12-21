@@ -11,6 +11,10 @@
 # The correctness thresholds are the same everywhere; only sold_out follows the number of buyers (all but the 10 winners).
 # A value of LATENCY_BOUNDS other than on or off must stop the script, not run it without its bounds.
 #
+# Whether the Job blocks kind-smoke (deploy/kind/lib.sh, runner_cloud and job_blocks): it does everywhere but on a
+# runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
+# unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
+#
 # Usage: tests/load/check-thresholds.sh   (needs Docker, jq and ruby)
 set -euo pipefail
 
@@ -83,6 +87,37 @@ if thresholds -e LATENCY_BOUNDS=of > /dev/null 2>&1; then
 else
     echo "ok   LATENCY_BOUNDS=of: the script refuses it"
 fi
+
+echo "== whether the Job blocks kind-smoke, by the runner's cloud"
+setup="$(mktemp -d)"
+trap 'rm -rf "$setup"' EXIT
+# The runner prints each group of its .setup_info in the job log's set-up step; the cloud is a line of one group's detail.
+setup_info() { # <file> <cloud line, or nothing>
+    jq -n --arg detail "$(printf 'Hosted Compute Agent\nVersion: 20261111.635\nRegion: somewhere\n%s' "$2")" \
+        '[{ group: "Runner Image Provisioner", detail: $detail }, { group: "Operating System", detail: "Ubuntu\n24.04.5\nLTS" }]' > "$1"
+}
+setup_info "$setup/aws.json" "Cloud: AWS"
+setup_info "$setup/azure.json" "Cloud: Azure"
+setup_info "$setup/other.json" "Cloud: Elsewhere"
+setup_info "$setup/none.json" ""
+echo 'not json' > "$setup/broken.json"
+# <file> <the cloud it must read> <blocks or does not block>
+expect_cloud() {
+    local cloud verdict=blocks
+    cloud="$(runner_cloud "$1")"
+    job_blocks "$cloud" || verdict="does not block"
+    if [ "$cloud" = "$2" ] && [ "$verdict" = "$3" ]; then
+        echo "ok   $(basename "$1"): cloud '${cloud}', the Job $verdict"
+    else
+        fail "$(basename "$1"): cloud '$cloud' (wanted '$2'), the Job $verdict (wanted: $3)"
+    fi
+}
+expect_cloud "$setup/aws.json" AWS "does not block"
+expect_cloud "$setup/azure.json" Azure blocks
+expect_cloud "$setup/other.json" Elsewhere blocks
+expect_cloud "$setup/none.json" "" blocks
+expect_cloud "$setup/broken.json" "" blocks
+expect_cloud "$setup/missing.json" "" blocks
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed" >&2
