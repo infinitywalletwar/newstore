@@ -267,7 +267,7 @@ jobs:
   kind-smoke:
     # The whole system on a kind cluster, installed with the load test's values (ADR 0028). Later tasks add their checks.
     runs-on: ubuntu-24.04
-    timeout-minutes: 150   # TEMP: Task 11's diagnosis run
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
@@ -514,16 +514,8 @@ jobs:
         # headroom as the autoscalers' extra copies (ADR 0035).
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
-          deploy/kind/temp-task11.sh run job-1 job
-        continue-on-error: true   # TEMP
-      - name: TEMP the Job again, diagnosed
-        continue-on-error: true
-        run: deploy/kind/temp-task11.sh run job-2 job
-      - name: TEMP k6 on the runner through the front door, diagnosed
-        continue-on-error: true
-        run: deploy/kind/temp-task11.sh run host-1 host
+          deploy/kind/k6.sh last-copy.js
       - name: Two pods of Orders and two of Inventory served the buyers
-        continue-on-error: true   # TEMP
         # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
         # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
         # counted them. A process exports every 60 s, so the last numbers can take a minute.
@@ -543,7 +535,6 @@ jobs:
           [ "$(pods orders '/orders')" -ge 2 ]
           [ "$(pods inventory '.*/reservations')" -ge 2 ]
       - name: Every Deployment is Available and no pod of ours has restarted
-        continue-on-error: true   # TEMP
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
         # courier, the worker, Orders and Delivery, Catalog's failed release, the load test), in newstore and stubs. An
         # OOM kill shows here as a restart whose last state is OOMKilled.
@@ -562,23 +553,20 @@ jobs:
         # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
         # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
         # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
-        continue-on-error: true   # TEMP
         run: deploy/kind/autoscaling-proof.sh
       - name: A rolling restart drops no request
         # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
         # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
         # depends on where the scheduler put the pods.
-        continue-on-error: true   # TEMP
         run: deploy/kind/rollout-proof.sh
       - name: Telemetry reached its stores after the load test and the proofs, through Grafana
         # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
         # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
         # only reads the stores.
-        continue-on-error: true   # TEMP
         run: tests/smoke/telemetry.sh http://localhost:3000
       - name: Show the cluster
-        if: always()   # TEMP
+        if: failure()
         run: |
           kubectl get nodes
           kubectl get pods -A -o wide
