@@ -267,7 +267,9 @@ jobs:
   kind-smoke:
     # The whole system on a kind cluster, installed with the load test's values (ADR 0028). Later tasks add their checks.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
+    # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
