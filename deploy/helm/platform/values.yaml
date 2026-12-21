@@ -35,7 +35,9 @@ quotas:
     data: { requests: 1408Mi, limits: 1920Mi }
     identity: { requests: 704Mi, limits: 1088Mi }
     stubs: { requests: 448Mi, limits: 768Mi }
-    observability: { requests: 1408Mi, limits: 2560Mi }
+    # observability's limits were 2,560 until Tempo's limit went from 384 to 512 MiB (2026-12-21, ADR 0035): at rest 2,560
+    # + the operator's 128 MiB surge pod = 2,688.
+    observability: { requests: 1408Mi, limits: 2688Mi }
   defaults: { memoryRequest: 64Mi, memoryLimit: 128Mi, cpuRequest: 50m }
 
 # Namespaces whose pods accept no connection unless a NetworkPolicy allows it. Each part's allow rules live in that

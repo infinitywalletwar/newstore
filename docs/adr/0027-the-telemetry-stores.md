@@ -71,7 +71,7 @@ Lag is how many messages of a partition a consumer group has not committed yet. 
 **What was measured, and what it changed.**
 
 - Installing kube-prometheus-stack with its ten CRDs took the control plane's pods to their fence and the API server was killed. `up.sh` applies the five that are used (ADR 0028's note).
-- The `observability` quota (1,408 / 2,560 MiB) is full at rest plus one surge pod: the table's pods, plus the config reloader the Prometheus operator adds to Prometheus's pod (16 / 32, now in the budget table), come to 1,344 / 2,432, and the largest pod that can surge is the Prometheus operator (64 / 128). So Grafana and the collector are `Recreate`; while a new collector pod starts, the front door answers without trace ids (ADR 0032's note).
+- The `observability` quota (1,408 / 2,560 MiB; 2,688 since Tempo's limit went to 512 MiB on 2026-12-21, ADR 0035) is full at rest plus one surge pod: the table's pods, plus the config reloader the Prometheus operator adds to Prometheus's pod (16 / 32, now in the budget table), come to 1,344 / 2,432, and the largest pod that can surge is the Prometheus operator (64 / 128). So Grafana and the collector are `Recreate`; while a new collector pod starts, the front door answers without trace ids (ADR 0032's note).
 - The agents' working set stayed at 70 to 76 MiB of 96 with the chart's `GOMEMLIMIT` (76 MiB), with 25 to 30 MiB in use after a GC; with `GOMEMLIMIT=60MiB` it is 53 to 57.
 - cAdvisor's `container_oom_events_total` stayed at 0 for a container OOM-killed three times, so the cluster dashboard reads the termination reason from kube-state-metrics instead.
 - Grafana loaded a changed dashboard ConfigMap 71 s after `up.sh --only observability`, without a restart.
