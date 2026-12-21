@@ -143,9 +143,11 @@ public class ShutdownTests(PostgresServer postgres, KafkaServer kafka)
                         return await MemberCountAsync(admin, scenario.ClientId) == 1;
                     }
                     catch (DescribeConsumerGroupsException ex) when (ex.Results.ConsumerGroupDescriptions.All(
-                        d => d.Error.Code is ErrorCode.NotCoordinatorForGroup or ErrorCode.GroupIdNotFound))
+                        d => d.Error.Code is ErrorCode.NotCoordinatorForGroup or ErrorCode.GroupIdNotFound
+                            or ErrorCode.GroupLoadInProgress or ErrorCode.GroupCoordinatorNotAvailable))
                     {
-                        // Measured against the test broker: a group that does not exist yet answers NotCoordinatorForGroup.
+                        // Measured against the test broker: a group that does not exist yet answers NotCoordinatorForGroup. The two Coordinator codes
+                        // are the answers while the broker is still setting up its group coordinator (not measured).
                         // Any other error code is a real failure and is rethrown.
                         return false;
                     }

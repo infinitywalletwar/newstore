@@ -20,6 +20,11 @@ public class TopicGateTests(KafkaServer kafka)
 {
     private static readonly TimeSpan s_wait = TimeSpan.FromSeconds(30);
 
+    // The first failure takes 5 s (TopicCreationTimeout) and later attempts follow after pauses that grow to 10 s, and the client
+    // has its own reconnect backoff, so the attempt after Open() can be a while away.
+    private const int RecoverySeconds = 60;
+    private static TimeSpan RecoveryWait => TimeSpan.FromSeconds(RecoverySeconds);
+
     [Fact]
     public async Task The_stream_producer_waits_for_the_topics_before_it_produces()
     {
@@ -62,12 +67,13 @@ public class TopicGateTests(KafkaServer kafka)
     {
         var ct = TestContext.Current.CancellationToken;
         var topic = $"recover-{Guid.NewGuid():N}";
-        var port = FreePort();
         var registry = new MessagingRegistry();
         registry.AddTopic(topic, 3);
-        // Kafka is "at" a port where nothing listens. A forwarder to the real broker starts there later: the client's bootstrap
-        // connection goes through it, and the broker's own advertised address then works as usual.
-        var options = Options.Create(new MessagingOptions { BootstrapServers = $"127.0.0.1:{port}", ClientId = "recover" });
+        // Kafka is "at" the forwarder's port, which closes every connection until the test brings Kafka back with Open(). The
+        // forwarder owns the port from the start, so no other process can take it in between. The client's bootstrap connection
+        // goes through it, and the broker's own advertised address then works as usual.
+        using var forwarder = new TcpForwarder(kafka.BootstrapServers);
+        var options = Options.Create(new MessagingOptions { BootstrapServers = $"127.0.0.1:{forwarder.Port}", ClientId = "recover" });
         var state = new TopicsState();
         using var creator = new TopicCreator(registry, options, state, NullLogger<TopicCreator>.Instance);
 
@@ -76,8 +82,8 @@ public class TopicGateTests(KafkaServer kafka)
         await Scenario.EventuallyAsync(() => Task.FromResult(state.LastError != initialError), s_wait, "an attempt has failed");
         Assert.False(state.IsReady);
 
-        using var forwarder = new TcpForwarder(port, kafka.BootstrapServers);
-        await state.Ready.WaitAsync(s_wait, ct);
+        forwarder.Open();
+        await state.Ready.WaitAsync(RecoveryWait, ct);
 
         Assert.True(state.IsReady);
         using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = kafka.BootstrapServers }).Build();
@@ -88,16 +94,10 @@ public class TopicGateTests(KafkaServer kafka)
         await creator.StopAsync(CancellationToken.None);
     }
 
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-
-    /// <summary>Passes every connection on <c>127.0.0.1:port</c> to <paramref name="target"/> ("host:port").</summary>
+    /// <summary>
+    /// Listens on a free port of its own from the start and closes every connection until <see cref="Open"/>; after that it passes
+    /// each connection to <c>target</c> ("host:port").
+    /// </summary>
     private sealed class TcpForwarder : IDisposable
     {
         private readonly TcpListener _listener;
@@ -105,15 +105,22 @@ public class TopicGateTests(KafkaServer kafka)
         private readonly string _host;
         private readonly int _port;
 
-        public TcpForwarder(int port, string target)
+        private volatile bool _open;
+
+        public TcpForwarder(string target)
         {
             var uri = new Uri(target.Contains("://", StringComparison.Ordinal) ? target : "tcp://" + target);
             _host = uri.Host;
             _port = uri.Port;
-            _listener = new TcpListener(IPAddress.Loopback, port);
+            _listener = new TcpListener(IPAddress.Loopback, 0);
             _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _ = AcceptAsync();
         }
+
+        public int Port { get; }
+
+        public void Open() => _open = true;
 
         private async Task AcceptAsync()
         {
@@ -122,7 +129,14 @@ public class TopicGateTests(KafkaServer kafka)
                 while (!_stop.IsCancellationRequested)
                 {
                     var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                    _ = PipeAsync(client);
+                    if (_open)
+                    {
+                        _ = PipeAsync(client);
+                    }
+                    else
+                    {
+                        client.Dispose();
+                    }
                 }
             }
             catch (OperationCanceledException)
