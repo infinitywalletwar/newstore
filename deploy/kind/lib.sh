@@ -147,6 +147,13 @@ check_the_api_server_memory() {
 # The container has a name of its own, so a run whose script was killed (and could not stop it) is removed by the next.
 # k6 checks the front door's certificate against the cluster's CA: Go, which k6 is written in, takes its trusted roots
 # from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool).
+# Writes the cluster's CA, which signed the front door's certificate, to <directory>/ca.crt, for k6 in a container to
+# mount: the image's user (k6, uid 12345) reads it, and mktemp -d makes a directory only its owner can open.
+front_door_ca() { # <directory>
+    k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$1/ca.crt"
+    chmod 755 "$1"
+    chmod 644 "$1/ca.crt"
+}
 load_pid=""
 load_started=0
 load_dir=""
@@ -154,10 +161,7 @@ load_container=newstore-rollout-k6
 start_load() {
     load_dir="$1"
     local rate="${2:-50}" duration="${3:-120s}"
-    k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$load_dir/ca.crt"
-    # The image's user (k6, uid 12345) reads the mounted CA; mktemp -d makes a directory only its owner can open.
-    chmod 755 "$load_dir"
-    chmod 644 "$load_dir/ca.crt"
+    front_door_ca "$load_dir"
     # Pulled first, so the load starts when load_started says, not after a download.
     docker pull --quiet "$K6_IMAGE" > /dev/null
     docker rm -f "$load_container" > /dev/null 2>&1 || true
@@ -198,6 +202,15 @@ explain_restarts() { # <file>
         k -n "$namespace" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp \
             -o custom-columns='TIME:.lastTimestamp,TYPE:.type,REASON:.reason,MESSAGE:.message' 2>&1 || true
     done < "$1"
+}
+# deploy/kind/k6-job.yaml as JSON (the Mac has no yq; Ruby reads YAML, as the chart checks do).
+k6_job_json() {
+    # shellcheck disable=SC2016 # $stdin is Ruby's
+    ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' < "$kind_dir/k6-job.yaml"
+}
+# The Job's environment that has a value of its own (not one from a Secret): one NAME=value a line.
+k6_job_env() {
+    k6_job_json | jq -r '.spec.template.spec.containers[0].env[] | select(has("value")) | "\(.name)=\(.value)"'
 }
 # How long since the load started, for the log: "+37 s".
 since_load() { echo "+$((SECONDS - load_started)) s"; }

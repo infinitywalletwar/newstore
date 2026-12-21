@@ -66,6 +66,9 @@ jobs:
       - run: deploy/helm/tests/check-charts.sh
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
+      - name: last-copy.js gates on correctness alone in kind's Job, and on its bounds too everywhere else
+        # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment.
+        run: tests/load/check-thresholds.sh
 
   compose-smoke:
     runs-on: ubuntu-24.04
@@ -485,6 +488,7 @@ jobs:
         # Decision 17: a throwaway pod with each caller's labels tries each callee's port; an allow line must connect and a
         # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
         # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
+        # The probes start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
         run: deploy/kind/check-policies.sh --values load
       - name: The courier and the worker stop cleanly
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
@@ -508,16 +512,24 @@ jobs:
         # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
-      - name: The last copy sells once with two copies of Orders and Inventory
-        # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): the burst for 10 copies, the expiry scenario
-        # and the steady load, with CI's bounds (P99_MS=3500, BURST_P99_MS=8000, no dropped arrival) and kind's lighter load:
-        # 500 buyers for the 10 copies and 100 buys a second (deploy/kind/k6-job.yaml, ADR 0036). The
-        # correctness thresholds are the same as on Compose. The CPU model shows whether a slow run had a slower runner (#102).
-        # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
-        # headroom as the autoscalers' extra copies (ADR 0035).
+      - name: The last copy within CI's bounds, through the front door
+        # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (500 buyers
+        # for the 10 copies, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's bounds (P99_MS=3500,
+        # BURST_P99_MS=8000, no dropped arrival), from k6 in a container on the runner through https://localhost:8443, so the
+        # requests pass Envoy, the gateway and two copies of Orders and Inventory. Every correctness threshold gates here
+        # too. Not from the Job: on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod
+        # stalls for about a minute in the burst (#261). First, so a run on such a runner still shows this gate's
+        # result. The CPU model shows whether a slow run had a slower runner (#102); the job's set-up log names the cloud.
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
-          deploy/kind/k6.sh last-copy.js
+          deploy/kind/k6-front-door.sh last-copy.js -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000
+      - name: The last copy sells once with two copies of Orders and Inventory, from a pod
+        # The same script and load as the Job k6 (deploy/kind/k6-job.yaml), inside the cluster: the Job's quota share and
+        # the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
+        # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the step above.
+        # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
+        # headroom as the autoscalers' extra copies (ADR 0035).
+        run: deploy/kind/k6.sh last-copy.js
       - name: Two pods of Orders and two of Inventory served the buyers
         # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
         # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values

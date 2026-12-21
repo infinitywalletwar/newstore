@@ -41,10 +41,9 @@ k -n newstore delete job k6 --ignore-not-found --wait=true > /dev/null
 # every autoscaler is back at its minimum (ADR 0035).
 wait_for_autoscalers_at_minimum 420 \
     || { echo "the Job k6 needs 512 MiB of newstore's quota, which the autoscalers' extra copies still hold" >&2; exit 1; }
-# k6-job.yaml to JSON (the Mac has no yq; Ruby reads YAML, as the chart checks do), then the image and the args.
+# k6-job.yaml as JSON, then the image and the args.
 args="$(jq -cn --arg script "/scripts/$script" '["run", "--summary-trend-stats=med,p(95),p(99),max", $script] + $ARGS.positional' --args -- "$@")"
-# shellcheck disable=SC2016 # $stdin is Ruby's
-ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' < "$kind_dir/k6-job.yaml" \
+k6_job_json \
     | jq --arg image "$K6_IMAGE" --argjson args "$args" '.spec.template.spec.containers[0] |= (.image = $image | .args = $args)' \
     | k apply -f - > /dev/null
 echo "the Job k6 runs $script with $K6_IMAGE"

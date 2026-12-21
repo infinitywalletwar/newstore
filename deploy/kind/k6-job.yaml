@@ -41,11 +41,12 @@ spec:
             # The sample creator orbital-kitchen signs in to create the test editions; a sample user's password is its
             # username (test data, ADR 0031).
             - { name: CREATOR_PASSWORD, value: orbital-kitchen }
-            # The latency bounds are CI's for Compose (Global Constraints). kind runs a lighter load than Compose's 1,000
-            # buyers and 300 buys a second: one 4-CPU CI runner hosts the whole cluster (ADR 0036). The correctness
-            # thresholds are the same.
-            - { name: P99_MS, value: "3500" }
-            - { name: BURST_P99_MS, value: "8000" }
+            # The Job gates on correctness only (the owner, 2026-12-21): on GitHub's AWS-hosted runners the pod network
+            # between the gateway and this pod stalls for about a minute in the burst (#261). kind's latency gate, with
+            # CI's bounds, runs the same load from k6 on the runner through the front door (k6-front-door.sh, ADR 0036).
+            # kind runs a lighter load than Compose's 1,000 buyers and 300 buys a second: one 4-CPU CI runner hosts the
+            # whole cluster. The correctness thresholds are the same. k6-front-door.sh reads this load from here.
+            - { name: LATENCY_BOUNDS, value: "off" }
             - { name: BUYERS, value: "500" }
             - { name: STEADY_RATE, value: "100" }
             # setup() creates the client k6 and the buyers through Keycloak's admin API (tests/load/keycloak.js).

@@ -16,6 +16,13 @@ const BASE_URL = __ENV.BASE_URL || 'http://localhost:8100';
 const FAKEPAY_URL = __ENV.FAKEPAY_URL || 'http://localhost:8105';
 const P99_MS = __ENV.P99_MS || '1000';
 const BURST_P99_MS = __ENV.BURST_P99_MS || '3000';
+// on (the default): the run gates on its latency bounds as well as on correctness. off: on correctness only. kind's Job k6
+// sets off and kind's latency gate runs from k6 on the runner through the front door (deploy/kind/k6-job.yaml, ADR 0036):
+// on GitHub's AWS-hosted runners the pod network between the gateway and the Job stalls for about a minute (#261).
+const LATENCY_BOUNDS = __ENV.LATENCY_BOUNDS || 'on';
+if (LATENCY_BOUNDS !== 'on' && LATENCY_BOUNDS !== 'off') {
+  throw new Error(`LATENCY_BOUNDS is on or off, not '${LATENCY_BOUNDS}'`);
+}
 // The overlay's one source for the reservation TTL (compose.load.yaml gives the same number to Inventory). 30 s, not 3 s: a
 // winner's 201 arrives after Inventory committed the hold (Orders saves its order after reserving), and on a slow CI runner the
 // burst's reserve took up to 5.6 s (#102). The sweep interval is the overlay's 1 s.
@@ -70,6 +77,17 @@ let steadyTurn = 0;
 // A 409 is an answer the test expects, not a failed request.
 http.setResponseCallback(http.expectedStatuses(200, 201, 204, 409));
 
+// The latency bounds, which LATENCY_BOUNDS=off leaves out. The correctness thresholds (in options) always apply.
+const latencyThresholds = LATENCY_BOUNDS === 'off' ? {} : {
+  // The burst's bound is soft: 1,000 buyers in 0.3 s queue at every hop (tests/load/README.md). The rule is the steady load's.
+  'http_req_duration{name:reserve}': ['p(99)<' + BURST_P99_MS],
+  'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
+  // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
+  // At 300/s with 600 VUs (STEADY_VUS) this trips when the mean reserve latency passes about 2 s (600 VUs / 300 per s), which can be before
+  // P99_MS does: if CI fails, check dropped_iterations first, and the busy VU count in the steady progress lines.
+  dropped_iterations: ['count==0'],
+};
+
 export const options = {
   setupTimeout: '5m',
   scenarios: {
@@ -115,13 +133,6 @@ export const options = {
     sold_out: ['count==' + (BUYERS - COPIES)],
     http_req_failed: ['rate==0'],
     server_errors: ['count==0'],
-    // The burst's bound is soft: 1,000 buyers in 0.3 s queue at every hop (tests/load/README.md). The rule is the steady load's.
-    'http_req_duration{name:reserve}': ['p(99)<' + BURST_P99_MS],
-    'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
-    // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
-    // At 300/s with 600 VUs (STEADY_VUS) this trips when the mean reserve latency passes about 2 s (600 VUs / 300 per s), which can be before
-    // P99_MS does: if CI fails, check dropped_iterations first, and the busy VU count in the steady progress lines.
-    dropped_iterations: ['count==0'],
     // A guard that names its cause: it fails when a steady VU reaches its 101st edition, because the VU would meet its own open
     // order (a 200, not a 201) and 'steady: the buy is 201' would fail for that reason. Raise STEADY_EDITIONS if it ever does.
     steady_vu_turns: ['max<=' + STEADY_EDITIONS],
@@ -130,6 +141,7 @@ export const options = {
     'http_req_duration{name:pay}': ['p(99)<60000'],
     'http_req_duration{name:fakepay-pay}': ['p(99)<60000'],
     'http_req_duration{name:poll}': ['p(99)<60000'],
+    ...latencyThresholds,
   },
 };
 
