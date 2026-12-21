@@ -13,7 +13,7 @@
 # Cluster, Strimzi's KafkaNodePool and Envoy Gateway's EnvoyProxy (Envoy plus the sidecars its Deployment patch bounds).
 # It fails when:
 #   1. requests at rest plus Kubernetes itself are above 12,288 MiB;
-#   2. limits at rest plus Kubernetes itself are above 14,797 MiB (limits may overcommit, up to the ceiling; the limits
+#   2. limits at rest plus Kubernetes itself are above 14,925 MiB (limits may overcommit, up to the ceiling; the limits
 #      with every autoscaler at its maximum are printed, not checked);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      that can surge there: a Job, or a Deployment that rolls; a Recreate Deployment and an operator's pods are
@@ -49,8 +49,9 @@ trap 'rm -rf "$work"' EXIT
 # Phase 5 plan.
 kubernetes=1668
 requests_ceiling=12288
-# 14,541 until 2026-12-16, when the owner raised it by 256 for the Envoy Gateway controller's second copy (ADR 0032).
-limits_ceiling=14797
+# 14,541 until 2026-12-16, when the owner raised it by 256 for the Envoy Gateway controller's second copy (ADR 0032);
+# 14,797 until 2026-12-17, when the owner raised it by 128 for catalog's 256 MiB after its OOM kills (ADR 0035).
+limits_ceiling=14925
 k6_job_requests=512
 k6_job_limits=1024
 # A DaemonSet runs a pod on each of the three nodes.

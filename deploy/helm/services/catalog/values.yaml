@@ -9,7 +9,7 @@ workloads:
     service: true
     nodePort: 0
     replicas: 2
-    resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 192Mi } }
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
     config:
       Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
       # Where a browser reaches the public media files; playback and thumbnail URLs start with it.

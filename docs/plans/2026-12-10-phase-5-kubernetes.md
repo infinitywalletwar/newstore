@@ -94,13 +94,13 @@ Found while writing this plan, and checked:
 - **One task at a time owns the Mac's cluster** ("Running tasks at once"). **Compose and kind never run together:** they use the same ports and the same memory.
 - **The memory rule** (the owner's answer 1), in MiB:
   1. Requests fit: the sum of memory requests plus Kubernetes itself (1,650, an estimate Task 1 replaces with a measurement) stays under 12,288 (12 GiB). The design's table comes to 10,294 with Kubernetes included.
-  2. Limits may overcommit: the table's limits come to 14,746, and the ceiling is 14,797 (≈14.45 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032).
+  2. Limits may overcommit: the table's limits come to 14,874, and the ceiling is 14,925 (≈14.58 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032), and by 128 on 2026-12-17, for catalog's 256 MiB after its OOM kills on kind (Task 11, ADR 0035).
   3. The fence: pods on the control plane node get at most 1,536, pods on each worker at most 5,120. With 450 for the three kubelets that is 12,226 (11.94 GiB) at most.
 - **Requests and limits per pod** (memory in MiB as request / limit; these are the charts' values):
 
   | Group | Pods × request / limit |
   |---|---|
-  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 192 / 192; inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
+  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 64 / 128; Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 2 × 128 / 256 (two copies from Task 10); Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
   | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
@@ -177,7 +177,7 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 
 | Namespace | Holds | Pod security (enforce) | Quota: requests / limits, MiB |
 |---|---|---|---|
-| `newstore` | our services | `restricted` | 5,120 / 7,488 (6,912 until wave C's Media worker) |
+| `newstore` | our services | `restricted` | 5,120 / 7,616 (6,912 until wave C's Media worker, 7,488 until catalog's 256 MiB, Task 11) |
 | `data` | Postgres, Kafka, Redis | `restricted`; Task 4's fallback is `baseline` | 1,408 / 1,920 |
 | `identity` | Keycloak | `baseline` | 704 / 1,088 |
 | `stubs` | Floci, FakePay, the seed Job | `baseline` | 448 / 768 |
