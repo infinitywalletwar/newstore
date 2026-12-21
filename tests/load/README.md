@@ -2,7 +2,7 @@
 
 ## rollout.js: a steady load while pods are replaced (Phase 5, ADR 0034)
 
-50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
+50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. `RATE` and `DURATION` change the rate and the length; `deploy/kind/autoscaling-proof.sh` runs it at 200 a second to make an HPA act (ADR 0035), with two VUs for each request a second. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
 
 - `deploy/kind/rollout-proof.sh`: a rolling restart of `gateway` and `catalog`;
 - `deploy/kind/check-consumer-stop.sh`: one pod of `orders` and one of `delivery` deleted;
@@ -30,6 +30,24 @@ Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 | Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
 
 The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain, whose cause is not known yet (#258). The drain runs nightly, not on pull requests (ADR 0034).
+
+## last-copy.js on kind (Phase 5, ADR 0036)
+
+`deploy/kind/k6.sh last-copy.js` runs the same script as the Job `k6` in `newstore`, against `http://gateway:8080`, with two copies of Orders and of Inventory. CI's `kind-smoke` runs it after the smoke checks and before the autoscalers' proof. `k6.sh` first waits until every autoscaler is back at its minimum, because the Job's 512 MiB of requests comes from the same quota headroom as the autoscalers' extra copies (ADR 0035).
+
+The correctness thresholds are Compose's. The latency bounds are kind's own, **proposed and waiting for the owner's word** (ADR 0036): `P99_MS=8000`, `BURST_P99_MS=12000` and at most 3,000 dropped arrivals (`DROPPED_ITERATIONS_MAX`; 0 on Compose). Measured on GitHub's runner (4 CPUs, AMD EPYC 9V74), every correctness threshold passed in these runs:
+
+| Run | Where k6 ran | burst reserve p99 | steady reserve p99 | dropped |
+|---|---|---|---|---|
+| 50060905130 A | the Job | 8.79 s | 5.11 s | 2,349 |
+| 50060905130 C | the runner, through the front door | 6.84 s | 5.46 s | 2,256 |
+| 50707314995 job-1 | the Job | 6.28 s | 6.09 s | 1,725 |
+| 50707314995 job-2 | the Job | 5.51 s | 5.22 s | 1,367 |
+| 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
+
+The runner's 4 CPUs are the limit: during the burst `vmstat` read 0 % idle, and Postgres's sessions waited on the WAL flush (`LWLock:WALWrite`). On the Intel Xeon 6975P-C runners the Job's burst collapsed in 6 of 6 runs (reserves waited until k6's 60 s timeout and correctness failed), which these bounds do not hide; its cause is still open (Task 11's report).
+
+Two copies took part: CI checks in Prometheus that two processes of Orders counted `POST /orders` and two of Inventory counted reservations (each process reports its own `service.instance.id`, the label `instance`).
 
 ## last-copy.js: 1000 buyers, 10 copies, through the gateway
 
