@@ -16,7 +16,7 @@ On kind the whole system runs on one 4-CPU GitHub runner: three nodes, Postgres,
 
 ## The measurements (GitHub's runner, `ubuntu-24.04`, 4 CPUs; never the Mac)
 
-Runs on the AMD EPYC 9V74 runners, every correctness threshold passed (10 copies, 990 sold out, no failed request, numbers 1 to 10 in both editions, which Postgres's own count confirmed in run 50707314995):
+Runs on the AMD runners (EPYC 9V74, and EPYC 7763 in the last row), every correctness threshold passed (10 copies, 990 sold out, no failed request, numbers 1 to 10 in both editions, which Postgres's own count confirmed in run 50707314995):
 
 | Run | Where k6 ran | burst reserve p99 | steady reserve p99 | dropped arrivals (of about 5,325) |
 |---|---|---|---|---|
@@ -26,6 +26,7 @@ Runs on the AMD EPYC 9V74 runners, every correctness threshold passed (10 copies
 | 50707314995 job-2 | the Job | 5.51 s | 5.22 s | 1,367 |
 | 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
 | 50714592234 | the Job (the gate's own step) | 5.90 s | 5.85 s | 1,738 |
+| 50757207986 | the Job (the gate's own step; AMD EPYC 7763) | 11.52 s | 11.59 s | 3,459 |
 
 **Why it is slow: the runner's CPU, then Postgres's WAL, then the pools.** During the burst `vmstat` read 0 % idle with 58 to 98 runnable threads on 4 CPUs. In Postgres the busiest second had 19 sessions of orders and 16 to 20 of inventory waiting on `LWLock:WALWrite` (a commit waiting for the WAL to reach the disk), while waits on the edition's row lock reached 4, the longest 0.2 s. Every Orders and Inventory pod held all 10 of its pooled connections, and one Orders pod had up to 84 requests waiting for one. No Polly retry fired, Kestrel queued no connection, and the thread pool's queue stayed at 0 to 2. Server-side durations stayed under 7.5 s.
 
@@ -33,13 +34,15 @@ Runs on the AMD EPYC 9V74 runners, every correctness threshold passed (10 copies
 
 ## Decision (proposed)
 
-kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of the six runs plus about a third:
+kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of the seven runs plus about a third:
 
 | Bound | Compose (Mac / CI) | kind, proposed | Worst measured |
 |---|---|---|---|
-| `P99_MS`, the steady reserve's p99 | 1,000 / 3,500 ms | 8,000 ms | 6,090 ms |
-| `BURST_P99_MS`, the burst's p99 | 3,000 / 8,000 ms | 12,000 ms | 8,790 ms |
-| `DROPPED_ITERATIONS_MAX`, arrivals not started | 0 / 0 | 3,000 | 2,349 |
+| `P99_MS`, the steady reserve's p99 | 1,000 / 3,500 ms | 15,000 ms | 11,590 ms |
+| `BURST_P99_MS`, the burst's p99 | 3,000 / 8,000 ms | 15,000 ms | 11,520 ms |
+| `DROPPED_ITERATIONS_MAX`, arrivals not started | 0 / 0 | 4,600 | 3,459 |
+
+The runner's model moves the numbers by half: the first six runs (EPYC 9V74) stayed under 6.1 s and 2,349; the seventh (EPYC 7763) reached 11.6 s and 3,459. **Read the last row honestly:** at 4,600 of about 5,325 arrivals, the bound hardly checks the steady load any more; on kind the gate then guards the last copy's correctness and gross regressions, not the latency. The alternative below (a lower steady rate on kind) keeps a meaningful latency bound and is the one I would choose; it needs a measurement first.
 
 `last-copy.js` reads `DROPPED_ITERATIONS_MAX` (default 0), so Compose's runs keep `count==0` in effect. Every correctness threshold stays: `checks`, `copies_confirmed` 10, `sold_out` 990, `http_req_failed` 0, `server_errors` 0, `steady_vu_turns`.
 
@@ -48,7 +51,7 @@ kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of th
 - **Keep Compose's CI bounds on kind.** Every run on the runner fails on latency, so the gate would say nothing.
 - **`synchronous_commit = off` for kind's Postgres.** Commits would stop waiting for the WAL flush. Rejected: "The risk that is taken by using asynchronous commit is of data loss, not data corruption", within "three times `wal_writer_delay`" ([Asynchronous Commit](https://www.postgresql.org/docs/current/wal-async-commit.html)); a crash could lose a confirmed sale, which is what the test exists to protect.
 - **Wider pools for Orders and Inventory.** The sessions wait on the WAL, not on a connection, so more connections would wait in the same place; and the connection budget is at 246 of 250 at the autoscalers' maximum (ADR 0002).
-- **A lower steady rate on kind** (for example 150 buys a second): it would serve every arrival, but it changes what the steady load measures, and the latency would still be the runner's.
+- **A lower steady rate on kind** (for example 100 or 150 buys a second, a `STEADY_RATE` the Job sets): it would likely serve every arrival and keep a tight `dropped_iterations`, but it changes what the steady load measures and is not measured yet (one TEMP run would do it).
 - **A larger runner.** More CPUs would lift the saturation; GitHub's larger runners cost money and need a runner label.
 
 ## Consequences
