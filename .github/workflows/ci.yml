@@ -509,9 +509,9 @@ jobs:
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The last copy sells once with two copies of Orders and Inventory
-        # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): 1,000 buyers for 10 copies, the expiry scenario
-        # and the steady load, with the Job's own bounds for kind (ADR 0036, proposed: P99_MS=15000, BURST_P99_MS=15000,
-        # at most 4,600 dropped arrivals; Compose's stay 3500, 8000 and 0). The
+        # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): the burst for 10 copies, the expiry scenario
+        # and the steady load, with CI's bounds (P99_MS=3500, BURST_P99_MS=8000, no dropped arrival) and kind's lighter load:
+        # 500 buyers for the 10 copies and 100 buys a second (deploy/kind/k6-job.yaml, ADR 0036). The
         # correctness thresholds are the same as on Compose. The CPU model shows whether a slow run had a slower runner (#102).
         # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
         # headroom as the autoscalers' extra copies (ADR 0035).

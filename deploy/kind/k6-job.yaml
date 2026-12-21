@@ -41,12 +41,13 @@ spec:
             # The sample creator orbital-kitchen signs in to create the test editions; a sample user's password is its
             # username (test data, ADR 0031).
             - { name: CREATOR_PASSWORD, value: orbital-kitchen }
-            # kind's own bounds, proposed by Task 11 from seven runs on GitHub's runner and waiting for the owner's word
-            # (ADR 0036): the plan started kind at Compose's CI bounds, 3500 and 8000 ms, and dropped_iterations 0. The
-            # correctness thresholds do not change.
-            - { name: P99_MS, value: "15000" }
-            - { name: BURST_P99_MS, value: "15000" }
-            - { name: DROPPED_ITERATIONS_MAX, value: "4600" }
+            # The latency bounds are CI's for Compose (Global Constraints). kind runs a lighter load than Compose's 1,000
+            # buyers and 300 buys a second: one 4-CPU CI runner hosts the whole cluster (ADR 0036). The correctness
+            # thresholds are the same.
+            - { name: P99_MS, value: "3500" }
+            - { name: BURST_P99_MS, value: "8000" }
+            - { name: BUYERS, value: "500" }
+            - { name: STEADY_RATE, value: "100" }
             # setup() creates the client k6 and the buyers through Keycloak's admin API (tests/load/keycloak.js).
             - name: KEYCLOAK_ADMIN_USER
               valueFrom: { secretKeyRef: { name: k6-keycloak-admin, key: username } }
