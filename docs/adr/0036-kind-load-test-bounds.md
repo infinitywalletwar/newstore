@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261.
+Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below).
 
 ## Date
 
@@ -93,4 +93,29 @@ A diagnosis with 1 s samplers in every layer (run 50828375846) found where the b
 - On an AWS runner the Job's burst can still stall, and a stall fails its correctness thresholds: requests time out at k6's 60 s ("Default timeout is 60 seconds", [k6, Params](https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/)), and a winner whose answer comes after the 30 s hold has expired cannot pay. Such a run is red, as it should be, until #261 is fixed.
 - A slowdown that only the in-cluster path has (the gateway's Service from a pod) is no longer caught on kind; the front door's path and Compose's CI still catch a slowdown of the services.
 - The interview question this answers: "Your load test is red on some CI runners and green on others. How do you find out whether it is your code or the machine, and what do you gate on meanwhile?"
+
+## The Job on AWS-hosted runners (the owner, 2026-12-21)
+
+### Context
+
+The split moved the latency gate off the stalled path, but the stall breaks the Job's correctness too. On the final head of the split, the run on an Azure runner passed every step (run 50890922096, attempt 1). Its rerun landed on an AWS runner (attempt 2): there the front door's run passed every threshold, latency included (burst p99 3.17 s, steady p99 58 ms, 10 sold, 490 sold out, nothing failed), and the Job failed `copies_confirmed`, `sold_out` and `checks` with 96 requests timed out at 60 s and no winner paid in time. The owner chose between accepting a red run on AWS, a non-blocking Job there, dropping the Job from the gate, measuring #261 first and pre-opening k6's connections.
+
+### Decision
+
+- **On an AWS-hosted runner the Job does not block `kind-smoke`.** Its step still runs it, then prints a warning that names #261 and the Job's own result ("passed" or "failed (exit n)") and ends green. GitHub's `::warning` command "Creates a warning message and prints the message to the log" ([workflow commands, warning](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-a-warning-message)), so the run's summary shows it too.
+- **Everywhere else it blocks,** and the rule fails closed: an Azure runner, another cloud, no `Cloud:` line, or a file that cannot be read all block.
+- **"AWS" is decided as the job log decides it.** The runner prints the groups of `.setup_info`, a file in its root directory, in the set-up step; the root is the parent of the directory that holds `Runner.Worker` ([actions/runner ADR 0354](https://github.com/actions/runner/blob/main/docs/adrs/0354-runner-machine-info.md): "The runner will look for a file `.setup_info` under the runner's root directory"). `runner_cloud` in `deploy/kind/lib.sh` finds the running `Runner.Worker`, reads that file's `Cloud:` line, and `job_blocks` says whether the Job blocks. `tests/load/check-thresholds.sh` checks the rule on set-up files for AWS, Azure, another cloud, no `Cloud:` line, a broken and a missing file.
+
+**Why.** On an AWS runner the front door's run, which comes first, has already proved the last copy correct and fast on the same cluster. A red Job there says only that #261 is open; a gate that is red on about 40 % of the runs (the share that landed on AWS so far) for a known, tracked reason teaches everyone to ignore it.
+
+### Alternatives considered
+
+- **Accept the red run on AWS until #261 is fixed.** Honest, but `kind-smoke` stays red on every AWS run (about 40 % so far) whatever the change.
+- **Drop the Job from the gate** and keep it for the Mac. Simpler, but no runner would prove the in-cluster path (the Job's quota share, the policy that admits it).
+- **Decide by CPU model,** as earlier rounds did. The first Azure run with an Intel CPU (Intel Xeon 6973P-C, run 50890922096 attempt 1) shows the CPU does not name the cloud.
+
+### Consequences
+
+- On an AWS runner a regression that only the in-cluster path shows passes unseen; the warning keeps the Job's result in the run's summary. The rule goes when #261 is fixed.
+- The interview question this answers: "A test fails on some CI machines for a known infrastructure reason. Do you skip it there, and how do you keep that from hiding a real failure?"
 
