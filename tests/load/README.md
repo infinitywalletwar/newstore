@@ -35,20 +35,18 @@ The drains' dropped arrivals come from a stall of up to about 5.8 s during the d
 
 `deploy/kind/k6.sh last-copy.js` runs the same script as the Job `k6` in `newstore`, against `http://gateway:8080`, with two copies of Orders and of Inventory. CI's `kind-smoke` runs it after the smoke checks and before the autoscalers' proof. `k6.sh` first waits until every autoscaler is back at its minimum, because the Job's 512 MiB of requests comes from the same quota headroom as the autoscalers' extra copies (ADR 0035).
 
-The correctness thresholds are Compose's. The latency bounds are kind's own, **proposed and waiting for the owner's word** (ADR 0036): `P99_MS=15000`, `BURST_P99_MS=15000` and at most 4,600 dropped arrivals (`DROPPED_ITERATIONS_MAX`; 0 on Compose). Measured on GitHub's runner (4 CPUs, AMD EPYC 9V74; EPYC 7763 and EPYC 9V45 in the last two rows), every correctness threshold passed in these runs:
+**kind runs a lighter load under CI's bounds** (the owner, 2026-12-21): `deploy/kind/k6-job.yaml` sets `BUYERS=500` (500 buyers for the 10 copies) and `STEADY_RATE=100` (100 buys a second, 200 VUs), with `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival. The script's defaults stay 1,000 buyers and 300 buys a second, so Compose and the Mac run the full load. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (490 on kind).
 
-| Run | Where k6 ran | burst reserve p99 | steady reserve p99 | dropped |
-|---|---|---|---|---|
-| 50060905130 A | the Job | 8.79 s | 5.11 s | 2,349 |
-| 50060905130 C | the runner, through the front door | 6.84 s | 5.46 s | 2,256 |
-| 50707314995 job-1 | the Job | 6.28 s | 6.09 s | 1,725 |
-| 50707314995 job-2 | the Job | 5.51 s | 5.22 s | 1,367 |
-| 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
-| 50714592234 | the Job (the gate's own step) | 5.90 s | 5.85 s | 1,738 |
-| 50757207986 | the Job (the gate's own step; AMD EPYC 7763) | 11.52 s | 11.59 s | 3,459 |
-| 50763123824 | the Job (the gate's own step; AMD EPYC 9V45) | 7.40 s | 5.67 s | 2,352 |
+Why: one 4-CPU CI runner hosts the whole cluster (about 40 pods). With the full load the runner read 0 % idle with up to 98 runnable threads, Postgres's sessions waited on the WAL flush, and the steady p99 was 4.6 to 11.6 s with up to 3,459 arrivals not started (ADR 0036 has the eight runs). Measured with the lighter load:
 
-The runner's 4 CPUs are the limit: during the burst `vmstat` read 0 % idle, and Postgres's sessions waited on the WAL flush (`LWLock:WALWrite`). On the Intel Xeon 6975P-C runners the Job's burst collapsed in 6 of 6 runs (reserves waited until k6's 60 s timeout and correctness failed), which these bounds do not hide; its cause is still open (Task 11's report).
+| Run | Runner CPU | Buyers | Correct | burst p99 | steady p99 | dropped |
+|---|---|---|---|---|---|---|
+| 50795608627 job-1 | AMD EPYC 9V45 | 250 | yes | 1.71 s | 59 ms | 0 |
+| 50795608627 job-2 | AMD EPYC 9V45 | 250 | yes | 1.70 s | 62 ms | 0 |
+| 50795608627 job-3 | AMD EPYC 9V45 | 500 | yes | 1.96 s | 49 ms | 0 |
+| 50786688077 runs 1–3 | Intel Xeon 6975P-C | 500 | no | 60 s | 19–38 ms | 0 |
+
+On the Intel Xeon 6975P-C runners the burst collapses (reserves wait until k6's 60 s timeout), with the full load and with this one; its cause is open (ADR 0036, Task 11's report).
 
 Two copies took part: CI checks in Prometheus that two processes of Orders counted `POST /orders` and two of Inventory counted reservations (each process reports its own `service.instance.id`, the label `instance`).
 
