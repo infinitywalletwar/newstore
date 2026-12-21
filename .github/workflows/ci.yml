@@ -518,10 +518,6 @@ jobs:
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
           deploy/kind/k6.sh last-copy.js
-        continue-on-error: true   # TEMP
-      - name: TEMP Tempo and the collector after the load test
-        if: always()
-        run: deploy/kind/temp-task11.sh tempo
       - name: Two pods of Orders and two of Inventory served the buyers
         # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
         # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
@@ -572,9 +568,6 @@ jobs:
         # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
         # only reads the stores.
         run: tests/smoke/telemetry.sh http://localhost:3000
-      - name: TEMP Tempo and the collector at the end
-        if: always()
-        run: deploy/kind/temp-task11.sh tempo
       - name: Show the cluster
         if: failure()
         run: |
