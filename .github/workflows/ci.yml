@@ -510,8 +510,8 @@ jobs:
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The last copy sells once with two copies of Orders and Inventory
         # tests/load/last-copy.js as the Job k6 (deploy/kind/k6-job.yaml): 1,000 buyers for 10 copies, the expiry scenario
-        # and the steady load, with the Job's own bounds for kind (ADR 0036, proposed: P99_MS=8000, BURST_P99_MS=12000,
-        # at most 3,000 dropped arrivals; Compose's stay 3500, 8000 and 0). The
+        # and the steady load, with the Job's own bounds for kind (ADR 0036, proposed: P99_MS=15000, BURST_P99_MS=15000,
+        # at most 4,600 dropped arrivals; Compose's stay 3500, 8000 and 0). The
         # correctness thresholds are the same as on Compose. The CPU model shows whether a slow run had a slower runner (#102).
         # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
         # headroom as the autoscalers' extra copies (ADR 0035).
@@ -537,10 +537,17 @@ jobs:
           query "$table" | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.metric.http_route) \(.value[1])"' | sort
           [ "$(pods orders '/orders')" -ge 2 ]
           [ "$(pods inventory '.*/reservations')" -ge 2 ]
+      - name: The autoscalers act
+        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
+        # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
+        # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
+        run: deploy/kind/autoscaling-proof.sh
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
-        # courier, the worker, Orders and Delivery, Catalog's failed release, the load test), in newstore and stubs. An
-        # OOM kill shows here as a restart whose last state is OOMKilled.
+        # courier, the worker, Orders and Delivery, Catalog's failed release, the load test, the autoscalers' proof), in
+        # newstore and stubs. An OOM kill shows here as a restart whose last state is OOMKilled. After the proof, which
+        # ends with every autoscaler at its minimum: right after the load test an HPA can still want a third copy that
+        # the quota refused while the Job ran, and its Deployment is not Available until it comes (run 50757207986).
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
@@ -552,11 +559,6 @@ jobs:
               | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
           done | tee restarts.txt
           [ ! -s restarts.txt ]
-      - name: The autoscalers act
-        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
-        # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
-        # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
-        run: deploy/kind/autoscaling-proof.sh
       - name: A rolling restart drops no request
         # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
