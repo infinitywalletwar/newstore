@@ -18,8 +18,8 @@
 #   dev        the pod's eth0: packets received/sent and rx/tx drops (/proc/<pid>/net/dev)
 #   ss         `ss -tinoe` in the pod's namespace: established sockets with Send-Q > 0 and Recv-Q > 0, their highest rto,
 #              retransmissions and ms since the last ACK, the backoff histogram, and the first such socket in full
-# And one line F a second for the node's own network namespace: conntrack (entries of max, and the per-CPU statistics
-# summed), each NFQUEUE (packets queued, queue drops, user drops), interface drops, IP and TCP counters, and the
+# And one line F a second for the node's own network namespace: conntrack (entries of max, and `conntrack -S` summed
+# over the CPUs), each NFQUEUE (packets queued, queue drops, user drops), interface drops, IP and TCP counters, and the
 # nftables rules whose counter moved (top 12). At the end, lines K: the node's kernel log about netfilter and drops.
 # TEMP_SELF=<name> samples the shell's own cgroup as a container of that name instead (a local test outside kind).
 set -u
@@ -122,11 +122,8 @@ ss_summary() { # <pid>
               for (b in bh) printf " %s:%d", b, bh[b]
               printf " ]"; if (one != "") printf " first{%s}", substr(one, 1, 330) }'
 }
-ct_sums() { # the per-CPU conntrack statistics summed: "name value" lines
-    awk 'function h(s,   i, n) { n = 0; s = toupper(s); for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789ABCDEF", substr(s, i, 1)) - 1; return n }
-         NR == 1 { for (i = 1; i <= NF; i++) k[i] = $i; next }
-         { for (i = 1; i <= NF; i++) if (k[i] != "entries") s[k[i]] += h($i) }
-         END { for (i in s) print i, s[i] }' /proc/net/stat/nf_conntrack 2> /dev/null
+ct_sums() { # conntrack's per-CPU statistics summed (`conntrack -S`; the kernel has no /proc/net/stat/nf_conntrack): "name value"
+    conntrack -S 2> /dev/null | awk '{ for (i = 2; i <= NF; i++) { split($i, kv, "="); s[kv[1]] += kv[2] } } END { for (k in s) print k, s[k] }'
 }
 node_line() {
     local out="F $(printf '%(%H:%M:%S)T' -1) $node" k v cnt max
