@@ -35,7 +35,7 @@ The drains' dropped arrivals come from a stall of up to about 5.8 s during the d
 
 `deploy/kind/k6.sh last-copy.js` runs the same script as the Job `k6` in `newstore`, against `http://gateway:8080`, with two copies of Orders and of Inventory. CI's `kind-smoke` runs it after the smoke checks and before the autoscalers' proof. `k6.sh` first waits until every autoscaler is back at its minimum, because the Job's 512 MiB of requests comes from the same quota headroom as the autoscalers' extra copies (ADR 0035).
 
-The correctness thresholds are Compose's. The latency bounds are kind's own, **proposed and waiting for the owner's word** (ADR 0036): `P99_MS=15000`, `BURST_P99_MS=15000` and at most 4,600 dropped arrivals (`DROPPED_ITERATIONS_MAX`; 0 on Compose). Measured on GitHub's runner (4 CPUs, AMD EPYC 9V74 and, in the last row, EPYC 7763), every correctness threshold passed in these runs:
+The correctness thresholds are Compose's. The latency bounds are kind's own, **proposed and waiting for the owner's word** (ADR 0036): `P99_MS=15000`, `BURST_P99_MS=15000` and at most 4,600 dropped arrivals (`DROPPED_ITERATIONS_MAX`; 0 on Compose). Measured on GitHub's runner (4 CPUs, AMD EPYC 9V74; EPYC 7763 and EPYC 9V45 in the last two rows), every correctness threshold passed in these runs:
 
 | Run | Where k6 ran | burst reserve p99 | steady reserve p99 | dropped |
 |---|---|---|---|---|
@@ -46,6 +46,7 @@ The correctness thresholds are Compose's. The latency bounds are kind's own, **p
 | 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
 | 50714592234 | the Job (the gate's own step) | 5.90 s | 5.85 s | 1,738 |
 | 50757207986 | the Job (the gate's own step; AMD EPYC 7763) | 11.52 s | 11.59 s | 3,459 |
+| 50763123824 | the Job (the gate's own step; AMD EPYC 9V45) | 7.40 s | 5.67 s | 2,352 |
 
 The runner's 4 CPUs are the limit: during the burst `vmstat` read 0 % idle, and Postgres's sessions waited on the WAL flush (`LWLock:WALWrite`). On the Intel Xeon 6975P-C runners the Job's burst collapsed in 6 of 6 runs (reserves waited until k6's 60 s timeout and correctness failed), which these bounds do not hide; its cause is still open (Task 11's report).
 

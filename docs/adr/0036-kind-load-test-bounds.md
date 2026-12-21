@@ -16,7 +16,7 @@ On kind the whole system runs on one 4-CPU GitHub runner: three nodes, Postgres,
 
 ## The measurements (GitHub's runner, `ubuntu-24.04`, 4 CPUs; never the Mac)
 
-Runs on the AMD runners (EPYC 9V74, and EPYC 7763 in the last row), every correctness threshold passed (10 copies, 990 sold out, no failed request, numbers 1 to 10 in both editions, which Postgres's own count confirmed in run 50707314995):
+Runs on the AMD runners (EPYC 9V74; EPYC 7763 and EPYC 9V45 in the last two rows), every correctness threshold passed (10 copies, 990 sold out, no failed request, numbers 1 to 10 in both editions, which Postgres's own count confirmed in run 50707314995):
 
 | Run | Where k6 ran | burst reserve p99 | steady reserve p99 | dropped arrivals (of about 5,325) |
 |---|---|---|---|---|
@@ -27,6 +27,7 @@ Runs on the AMD runners (EPYC 9V74, and EPYC 7763 in the last row), every correc
 | 50707314995 host-1 | the runner, through the front door | 6.25 s | 4.55 s | 1,524 |
 | 50714592234 | the Job (the gate's own step) | 5.90 s | 5.85 s | 1,738 |
 | 50757207986 | the Job (the gate's own step; AMD EPYC 7763) | 11.52 s | 11.59 s | 3,459 |
+| 50763123824 | the Job (the gate's own step; AMD EPYC 9V45) | 7.40 s | 5.67 s | 2,352 |
 
 **Why it is slow: the runner's CPU, then Postgres's WAL, then the pools.** During the burst `vmstat` read 0 % idle with 58 to 98 runnable threads on 4 CPUs. In Postgres the busiest second had 19 sessions of orders and 16 to 20 of inventory waiting on `LWLock:WALWrite` (a commit waiting for the WAL to reach the disk), while waits on the edition's row lock reached 4, the longest 0.2 s. Every Orders and Inventory pod held all 10 of its pooled connections, and one Orders pod had up to 84 requests waiting for one. No Polly retry fired, Kestrel queued no connection, and the thread pool's queue stayed at 0 to 2. Server-side durations stayed under 7.5 s.
 
@@ -34,7 +35,7 @@ Runs on the AMD runners (EPYC 9V74, and EPYC 7763 in the last row), every correc
 
 ## Decision (proposed)
 
-kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of the seven runs plus about a third:
+kind's Job (`deploy/kind/k6-job.yaml`) sets its own bounds, each the worst of the seven runs before it plus about a third (the eighth, run 50763123824, passed them):
 
 | Bound | Compose (Mac / CI) | kind, proposed | Worst measured |
 |---|---|---|---|
