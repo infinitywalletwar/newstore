@@ -2,9 +2,11 @@
 # Proves that the autoscalers act (Review Focus 5, ADR 0035):
 #   1. every autoscaler reads its metrics: five HPAs in newstore (gateway, catalog, inventory and orders are ours; KEDA
 #      makes keda-hpa-delivery from Delivery's ScaledObject), each with a current CPU reading, not <unknown>; and each
-#      Deployment is at its minimum of 2, so a third copy left by the load test before it is not taken for this one's;
+#      Deployment is at its minimum of 2 (lib.sh, wait_for_autoscalers_at_minimum), so a third copy left by the load
+#      test before it is not taken for this one's;
 #   2. the HTTP half: tests/load/rollout.js at RATE searches a second (default 200) through the front door, until an HPA
-#      of the four HTTP services wants 3 copies and its third pod is ready;
+#      of the four HTTP services wants 3 copies and its third pod is ready; meanwhile it records Delivery's lag a copy,
+#      which must stay under the kafka trigger's target while nothing makes a backlog;
 #   3. the Kafka half: a backlog on delivery.positions, made with Kafka's own producer tool, until Delivery's HPA wants 3
 #      copies and its third pod is ready, and fails unless the lag asked for it (KEDA's kafka metric above its target,
 #      and the HPA's event names the external metric); then the backlog drains, and the lag every 10 s shows it;
@@ -81,24 +83,29 @@ k -n newstore get hpa
 grep -q '^keda-hpa-delivery delivery ' "$work/hpa.txt" || fail "KEDA made no HPA for delivery"
 grep '^keda-hpa-delivery ' "$work/hpa.txt" | grep -q 'lag/copy=-' && fail "KEDA's HPA for delivery has no lag reading"
 cat "$work/hpa.txt"
-at_minimum() { # true when every HPA wants 2 copies and its Deployment has 2 ready
-    hpa_lines > "$work/hpa.txt"
-    awk '{ sub("wants=", "", $5); sub("ready=", "", $6); if ($5 != 2 || $6 != 2) bad = 1 } END { exit bad }' "$work/hpa.txt"
+wait_for_autoscalers_at_minimum "$back_limit" || fail "not every autoscaled Deployment is at its minimum of 2 before the proof"
+
+# KEDA's HPA, its kafka metric: the lag a copy carries now, and its target (lagThreshold), as numbers ("585", "1100m").
+lag_and_target() {
+    k -n newstore get hpa keda-hpa-delivery -o json | jq -r '
+        def number: capture("^(?<n>[0-9.]+)(?<u>[mkMG]?)$") | (.n | tonumber) * ({"": 1, m: 0.001, k: 1000, M: 1000000, G: 1000000000}[.u]);
+        ([.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue | number] | first // 0) as $now
+        | ([.spec.metrics[] | select(.type == "External") | .external.target.averageValue | number] | first) as $target
+        | "\($now) \($target)"'
 }
-waited=$SECONDS
-until at_minimum; do
-    (( SECONDS - waited < back_limit )) || { cat "$work/hpa.txt"; fail "not every autoscaled Deployment is at 2 copies before the proof, after ${back_limit} s"; }
-    sleep 10
-done
-echo "every autoscaled Deployment is at 2 copies ($((SECONDS - waited)) s waited)"
 
 echo "== 2. the HTTP half: $rate searches a second until an HPA wants 3 copies"
 start_load "$work" "$rate" 330s
 scaled=""
+# Delivery's lag a copy while the system runs as usual (the courier's positions, no backlog): it must stay under the
+# target, or Delivery would scale for nothing. Recorded, not checked: the Kafka half below checks the lag's trigger.
+normal_lag_max=0
 while [[ -z "$scaled" ]]; do
     (( SECONDS - load_started < wait_limit )) || { hpa_lines; k -n newstore top pods || true; fail "no HTTP service reached 3 ready copies within ${wait_limit} s"; }
     sleep 5
     hpa_lines > "$work/hpa.txt"
+    read -r lag_now lag_target <<< "$(lag_and_target)"
+    normal_lag_max="$(awk -v a="$normal_lag_max" -v b="$lag_now" 'BEGIN { print (b > a) ? b : a }')"
     for workload in $http_workloads; do
         if [[ "$(wants "$workload")" -ge 3 && "$(ready "$workload")" -ge 3 ]]; then
             scaled="$workload"
@@ -107,6 +114,7 @@ while [[ -z "$scaled" ]]; do
     (( (SECONDS - load_started) % 15 < 5 )) && { echo "$(since_load)"; grep -v '^keda-hpa' "$work/hpa.txt"; }
 done
 echo "$scaled has 3 ready copies, $(since_load) after the load started"
+echo "delivery's lag a copy while the system ran as usual: at most $normal_lag_max (its target is $lag_target)"
 hpa_lines | grep -v '^keda-hpa'
 k -n newstore top pods -l "app.kubernetes.io/name=$scaled" || true
 stop_load
@@ -153,14 +161,6 @@ k -n newstore exec "$tools" -- sh -c '
     done' > "$work/producer.txt" 2>&1 &
 producer_pid=$!
 backlog_started=$SECONDS
-# KEDA's HPA, its kafka metric: the lag a copy carries now, and its target (lagThreshold), as numbers ("585", "1100m").
-lag_and_target() {
-    k -n newstore get hpa keda-hpa-delivery -o json | jq -r '
-        def number: capture("^(?<n>[0-9.]+)(?<u>[mkMG]?)$") | (.n | tonumber) * ({"": 1, m: 0.001, k: 1000, M: 1000000, G: 1000000000}[.u]);
-        ([.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue | number] | first // 0) as $now
-        | ([.spec.metrics[] | select(.type == "External") | .external.target.averageValue | number] | first) as $target
-        | "\($now) \($target)"'
-}
 lag_above_target=false
 delivery_scaled=false
 while [[ "$delivery_scaled" == false ]]; do
@@ -202,7 +202,8 @@ done
 echo "== 4. back to 2: the HPAs scale down after their 300 s window"
 back_started=$SECONDS
 while (( SECONDS - back_started < back_limit )); do
-    if ! at_minimum; then
+    hpa_lines > "$work/hpa.txt"
+    if [[ -n "$(autoscalers_off_minimum)" ]]; then
         (( (SECONDS - scaled_down_from) % 60 < 10 )) && { echo "$(at)"; cat "$work/hpa.txt"; }
         sleep 10
         continue
