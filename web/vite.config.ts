@@ -33,8 +33,8 @@ export default defineConfig(async ({ command, mode }) => {
   }
   if (againstTheStack) {
     // HTTPS with a self-signed certificate: the session cookie has the __Host- prefix, which needs an HTTPS page (ADR 0024).
-    // The plugin keeps the certificate in node_modules/.vite, so it is made once and is in no commit.
-    plugins.push(basicSsl({ name: 'newstore-dev', domains: ['localhost'] }));
+    // The plugin's certificate names localhost and is kept in node_modules/.vite: made once, in no commit.
+    plugins.push(basicSsl());
   }
 
   return {
