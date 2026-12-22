@@ -163,7 +163,7 @@ function About({ video }: { video: VideoDetails }) {
   return (
     <article className="min-w-0 animate-fade-in">
       {video.playbackUrl ? (
-        <VideoPlayer src={video.playbackUrl} poster={video.thumbnailUrl} />
+        <VideoPlayer src={video.playbackUrl} title={video.title} poster={video.thumbnailUrl} />
       ) : (
         <EmptyState
           icon={<FilmIcon className="size-6" />}

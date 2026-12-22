@@ -6,6 +6,8 @@ import { Notice } from '../../ui/Notice';
 export interface VideoPlayerProps {
   /** The HLS master playlist. */
   src: string;
+  /** The video's title: the player's accessible name, so a screen reader says which video this is. */
+  title: string;
   /** The picture shown before the video starts. */
   poster?: string | null;
 }
@@ -25,7 +27,7 @@ interface Playback {
  *
  * The `<video>` is the `player` itself: tests/e2e calls `play()` on it, so the stream is attached without a click.
  */
-export function VideoPlayer({ src, poster }: VideoPlayerProps) {
+export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
   const video = useRef<HTMLVideoElement>(null);
   const hls = useRef<Hls | null>(null);
   const [playback, setPlayback] = useState<Playback | null>(null);
@@ -101,6 +103,8 @@ export function VideoPlayer({ src, poster }: VideoPlayerProps) {
         <video
           ref={video}
           data-testid="player"
+          // `<video>` has no corresponding ARIA role and takes the global aria-* attributes (W3C, ARIA in HTML).
+          aria-label={title}
           controls
           playsInline
           poster={poster ?? undefined}

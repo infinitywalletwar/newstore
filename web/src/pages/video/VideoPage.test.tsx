@@ -317,4 +317,11 @@ describe('video page', () => {
     expect(await screen.findByText('Still being processed.')).toBeInTheDocument();
     expect(screen.queryByTestId('player')).toBeNull();
   });
+
+  it('The_player_is_named_by_the_video_title', async () => {
+    await open({ details: video({ title: 'Sourdough in Zero Gravity', playbackUrl: 'http://x/master.m3u8' }) });
+
+    // A screen reader that reaches the video hears which one it is, not just "video".
+    expect(await screen.findByTestId('player')).toHaveAccessibleName('Sourdough in Zero Gravity');
+  });
 });
