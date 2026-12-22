@@ -87,6 +87,8 @@ Headless Chrome's window is never narrower than 500 px (measured on Chrome 159: 
 sips -c 844 390 phone.png   # cuts the middle 390 px out of the 500
 ```
 
+Open a guarded page (`/studio`, `/me/copies`, `/shipments/…`) signed in. With `--virtual-time-budget`, headless Chrome did not finish on an address that goes through the sign-in first (`/studio?mock=signed-out`: observed on Chrome 159, cause not established), so give the command a time limit of your own.
+
 ## The Angular app
 
 `_angular/` is the app this one replaces, kept as the behaviour spec of each page until that page is ported. Nothing installs, builds, lints or tests it. It is deleted with the last ported page.
