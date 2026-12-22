@@ -16,7 +16,6 @@ import { ChevronLeftIcon, FilmIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
-import { ClippedSkeleton } from './ClippedSkeleton';
 import { Editions } from './Editions';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -201,16 +200,16 @@ function About({ video }: { video: VideoDetails }) {
 function AboutSkeleton() {
   return (
     <div role="status" aria-label="Loading video" className="min-w-0">
-      <ClippedSkeleton className="aspect-video w-full rounded-lg" />
+      <Skeleton shape="lg" className="aspect-video" />
       <Skeleton className="mt-6 h-8 w-3/4" />
       <div className="mt-4 flex items-center gap-3">
-        <ClippedSkeleton className="size-9 shrink-0 rounded-full" />
+        <Skeleton shape="full" className="size-9 shrink-0" />
         <div className="flex flex-col gap-2">
           <Skeleton className="h-4 w-36" />
           <Skeleton className="h-3 w-24" />
         </div>
       </div>
-      <ClippedSkeleton className="mt-6 h-24 w-full rounded-lg" />
+      <Skeleton shape="lg" className="mt-6 h-24" />
     </div>
   );
 }
@@ -223,7 +222,7 @@ function DeliveryFormSkeleton() {
         <Skeleton className="h-4 w-32" />
         <Skeleton className="h-10" />
       </div>
-      <ClippedSkeleton className="h-56 w-full rounded-lg sm:h-64" />
+      <Skeleton shape="lg" className="h-56 sm:h-64" />
       <div className="flex justify-end gap-2">
         <Skeleton className="h-10 w-24" />
         <Skeleton className="h-10 w-36" />

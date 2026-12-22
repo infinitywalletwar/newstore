@@ -168,9 +168,9 @@ export function HomePage() {
 function CardSkeleton() {
   return (
     <div className="flex flex-col gap-3">
-      <Skeleton className="aspect-video rounded-lg" />
+      <Skeleton shape="lg" className="aspect-video" />
       <div className="flex gap-3">
-        <Skeleton className="size-9 rounded-full" />
+        <Skeleton shape="full" className="size-9" />
         <div className="flex flex-1 flex-col gap-2 pt-1">
           <Skeleton className="h-4 w-4/5" />
           <Skeleton className="h-3 w-2/5" />

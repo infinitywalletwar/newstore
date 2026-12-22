@@ -73,10 +73,10 @@ export function AppShell() {
           <div className="ml-auto flex items-center">
             {!ready ? (
               // Until /auth/user answers, neither "Sign in" nor a name: no flash of the wrong one.
-              <Skeleton className="h-9 w-24 rounded-full" />
+              <Skeleton shape="full" className="h-9 w-24" />
             ) : user.isAuthenticated ? (
               // The skeleton again while the menu's own chunk arrives.
-              <Suspense fallback={<Skeleton className="h-9 w-24 rounded-full" />}>
+              <Suspense fallback={<Skeleton shape="full" className="h-9 w-24" />}>
                 <UserMenu name={user.name} />
               </Suspense>
             ) : (

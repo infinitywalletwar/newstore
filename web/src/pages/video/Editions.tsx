@@ -10,7 +10,6 @@ import { Notice } from '../../ui/Notice';
 import { Price } from '../../ui/Price';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
-import { ClippedSkeleton } from './ClippedSkeleton';
 
 /** How a format reads; the API sends `Dvd` and `Usb`. */
 const FORMAT_LABELS: Record<string, string> = { Digital: 'Digital', Dvd: 'DVD', Usb: 'USB' };
@@ -121,12 +120,12 @@ function EditionSkeleton() {
   return (
     <Card className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <ClippedSkeleton className="h-5.5 w-16 rounded-full" />
+        <Skeleton shape="full" className="h-5.5 w-16" />
         <Skeleton className="h-6 w-20" />
       </div>
       <div className="flex flex-col gap-2">
         <Skeleton className="h-4 w-28" />
-        <Skeleton className="h-1" />
+        <Skeleton shape="full" className="h-1" />
       </div>
       <Skeleton className="h-10" />
     </Card>
