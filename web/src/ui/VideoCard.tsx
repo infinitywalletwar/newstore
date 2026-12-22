@@ -1,15 +1,28 @@
 import { Link } from 'react-router';
-import type { VideoSummary } from '../../api/models';
-import { Avatar } from '../../ui/Avatar';
-import { formatDate, formatRelative } from '../../ui/format';
-import { VideoCover } from '../../ui/VideoCover';
+import type { VideoSummary } from '../api/models';
+import { Avatar } from './Avatar';
+import { formatDate, formatRelative } from './format';
+import { Skeleton } from './Skeleton';
+import { VideoCover } from './VideoCover';
+
+/** The grid every list of video cards uses: 1, 2, 3 and 4 columns. */
+export const VIDEO_GRID = 'grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4';
+
+export interface VideoCardProps {
+  video: VideoSummary;
+  /** The channel's name is a link to `/channels/{slug}`. False on the channel's own page, where it would lead nowhere new. */
+  channelLink?: boolean;
+}
 
 /**
- * One video of the grid. The whole card is clickable, but it holds exactly one link, on the title: its `::after`
- * covers the card. So a screen reader hears the title once, the keyboard stops once, and the focus ring goes around
- * the card. tests/e2e finds a video by that link's name.
+ * One video of a grid (the home page, a channel's page). The whole card is clickable through one link, on the title:
+ * its `::after` covers the card. So a screen reader hears the title once and the focus ring goes around the card.
+ * tests/e2e finds a video by that link's name, so no other link of the card may contain the title.
+ *
+ * The channel's name is a second, smaller link. It sits above the title link's `::after` (`relative z-1`), or the
+ * cover-all would take its clicks.
  */
-export function VideoCard({ video }: { video: VideoSummary }) {
+export function VideoCard({ video, channelLink = true }: VideoCardProps) {
   return (
     <li data-testid="video-card" className="group relative flex flex-col gap-3">
       <VideoCover
@@ -31,7 +44,17 @@ export function VideoCard({ video }: { video: VideoSummary }) {
             </Link>
           </h3>
           <p className="mt-1 truncate text-sm text-ink-muted">
-            {video.channel.name}
+            {channelLink ? (
+              <Link
+                to={`/channels/${video.channel.slug}`}
+                data-testid="channel-link"
+                className="relative z-1 rounded-sm transition-colors duration-(--duration-fast) hover:text-ink hover:underline"
+              >
+                {video.channel.name}
+              </Link>
+            ) : (
+              video.channel.name
+            )}
             <span aria-hidden="true"> · </span>
             <time dateTime={video.publishedAt} title={formatDate(video.publishedAt)}>
               {formatRelative(video.publishedAt)}
@@ -40,5 +63,21 @@ export function VideoCard({ video }: { video: VideoSummary }) {
         </div>
       </div>
     </li>
+  );
+}
+
+/** The shape of a `VideoCard`, so the page does not jump when the videos arrive. */
+export function VideoCardSkeleton() {
+  return (
+    <div className="flex flex-col gap-3">
+      <Skeleton shape="lg" className="aspect-video" />
+      <div className="flex gap-3">
+        <Skeleton shape="full" className="size-9" />
+        <div className="flex flex-1 flex-col gap-2 pt-1">
+          <Skeleton className="h-4 w-4/5" />
+          <Skeleton className="h-3 w-2/5" />
+        </div>
+      </div>
+    </div>
   );
 }

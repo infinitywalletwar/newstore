@@ -5,15 +5,13 @@ import { queries } from '../../api/queries';
 import { Button } from '../../ui/Button';
 import { cx } from '../../ui/cx';
 import { SearchInput } from '../../ui/Field';
-import { ChevronLeftIcon, ChevronRightIcon, FilmIcon } from '../../ui/icons';
-import { Skeleton } from '../../ui/Skeleton';
+import { FilmIcon } from '../../ui/icons';
+import { Pager, pageCountOf } from '../../ui/Pager';
 import { EmptyState, ErrorState } from '../../ui/States';
-import { VideoCard } from './VideoCard';
+import { VIDEO_GRID, VideoCard, VideoCardSkeleton } from '../../ui/VideoCard';
 
 /** The pause after the last key before the search runs: one request for a word, not one per letter. */
 const SEARCH_DELAY_MS = 250;
-
-const GRID = 'grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4';
 
 /** What this page puts in a navigation's `state` when the search box changed the address. */
 interface TypedState {
@@ -65,7 +63,6 @@ export function HomePage() {
   // The last page stays on screen while the next one loads, so the grid never blinks to skeletons between two searches.
   const videos = useQuery({ ...queries.videos({ q, page }), placeholderData: keepPreviousData });
   const result = videos.data;
-  const pageCount = result ? Math.max(1, Math.ceil(result.total / result.pageSize)) : 1;
 
   return (
     <>
@@ -102,9 +99,9 @@ export function HomePage() {
         </div>
 
         {videos.isPending ? (
-          <div role="status" aria-label="Loading videos" className={GRID}>
+          <div role="status" aria-label="Loading videos" className={VIDEO_GRID}>
             {Array.from({ length: 8 }, (_, i) => (
-              <CardSkeleton key={i} />
+              <VideoCardSkeleton key={i} />
             ))}
           </div>
         ) : videos.isError ? (
@@ -130,7 +127,7 @@ export function HomePage() {
             <ul
               aria-busy={videos.isPlaceholderData || undefined}
               className={cx(
-                GRID,
+                VIDEO_GRID,
                 'transition-opacity duration-(--duration-base)',
                 videos.isPlaceholderData && 'opacity-50',
               )}
@@ -139,43 +136,10 @@ export function HomePage() {
                 <VideoCard key={video.id} video={video} />
               ))}
             </ul>
-            {pageCount > 1 && (
-              <nav aria-label="Pages" className="mt-12 flex items-center justify-center gap-4">
-                <Button
-                  onClick={() => goTo(page - 1)}
-                  disabled={page <= 1}
-                  leading={<ChevronLeftIcon className="size-4" />}
-                >
-                  Previous
-                </Button>
-                <p className="tabular text-sm text-ink-muted">
-                  Page {videos.data.page} of {pageCount}
-                </p>
-                <Button onClick={() => goTo(page + 1)} disabled={page >= pageCount}>
-                  Next
-                  <ChevronRightIcon className="size-4" />
-                </Button>
-              </nav>
-            )}
+            <Pager page={videos.data.page} pageCount={pageCountOf(videos.data)} onPage={goTo} className="mt-12" />
           </>
         )}
       </section>
     </>
-  );
-}
-
-/** The shape of a `VideoCard`, so the page does not jump when the videos arrive. */
-function CardSkeleton() {
-  return (
-    <div className="flex flex-col gap-3">
-      <Skeleton shape="lg" className="aspect-video" />
-      <div className="flex gap-3">
-        <Skeleton shape="full" className="size-9" />
-        <div className="flex flex-1 flex-col gap-2 pt-1">
-          <Skeleton className="h-4 w-4/5" />
-          <Skeleton className="h-3 w-2/5" />
-        </div>
-      </div>
-    </div>
   );
 }

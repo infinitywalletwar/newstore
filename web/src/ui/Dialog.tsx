@@ -15,7 +15,8 @@ export interface DialogProps {
   size?: keyof typeof SIZES;
   /** Buttons under the content, the main one last. */
   footer?: ReactNode;
-  children: ReactNode;
+  /** The content. Without any (a question whose title and description say it all) the dialog has no body. */
+  children?: ReactNode;
 }
 
 /**
@@ -67,7 +68,7 @@ export function Dialog({ open, onOpenChange, title, description, size = 'md', fo
               <CloseIcon className="size-4.5" />
             </RadixDialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
+          {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>}
           {footer && (
             <div className="flex flex-col-reverse gap-2 border-t border-line px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
               {footer}
