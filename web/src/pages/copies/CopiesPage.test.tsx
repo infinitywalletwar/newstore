@@ -215,6 +215,29 @@ describe('my copies', () => {
     expect(api.calls(DOWNLOADS)).toHaveLength(1);
   });
 
+  it('One_download_at_a_time_on_the_page', async () => {
+    const api = fakeStore();
+    api.on(COPIES, json([copy(1, 'Digital'), copy(2, 'Digital', { videoId: 'v2' })]));
+    api.on(SHIPMENTS, json([]));
+    const post = api.hold(DOWNLOADS);
+    const { user } = renderCopies();
+    const [first, second] = await screen.findAllByTestId('download');
+
+    await user.click(first!);
+    await post.request;
+
+    // The first link is on its way: its button is busy, and no other row can ask for a second one meanwhile.
+    await waitFor(() => expect(first).toHaveAttribute('aria-busy', 'true'));
+    expect(second).toBeDisabled();
+    expect(second).not.toHaveAttribute('aria-busy');
+    await user.click(second!);
+    expect(api.calls(DOWNLOADS)).toHaveLength(1);
+
+    post.respond(json({ url: 'http://localhost:4566/x?sig=1', expiresAt: '2026-01-01T00:10:00Z', fileName: 'a.mp4' }));
+    await waitFor(() => expect(second).toBeEnabled());
+    expect(first).toBeEnabled();
+  });
+
   it('Download_shows_the_problem_title_and_a_new_attempt_clears_it', async () => {
     const api = fakeStore();
     api.on(COPIES, json([copy(1), copy(2, 'Digital', { videoId: 'v2' })]));

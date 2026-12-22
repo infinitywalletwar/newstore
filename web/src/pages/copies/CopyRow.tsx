@@ -41,6 +41,8 @@ export interface CopyRowProps {
   delivery: Delivery;
   /** This copy's download link is on its way. */
   downloading: boolean;
+  /** Another copy's download link is on its way: this one waits its turn. */
+  downloadBlocked: boolean;
   /** Why this copy's last download failed, or null. */
   downloadError: string | null;
   onDownload: () => void;
@@ -53,7 +55,15 @@ export interface CopyRowProps {
  * One structure for every width (`copy-row` is once per copy): the three blocks stack under `lg` and become one line
  * of columns from there. The footer's `lg:contents` hands its two cells to the row's grid.
  */
-export function CopyRow({ copy, video, delivery, downloading, downloadError, onDownload }: CopyRowProps) {
+export function CopyRow({
+  copy,
+  video,
+  delivery,
+  downloading,
+  downloadBlocked,
+  downloadError,
+  onDownload,
+}: CopyRowProps) {
   return (
     <li data-testid="copy-row">
       <Card className={ROW_GRID}>
@@ -80,6 +90,7 @@ export function CopyRow({ copy, video, delivery, downloading, downloadError, onD
               <Button
                 data-testid="download"
                 loading={downloading}
+                disabled={downloadBlocked}
                 leading={<DownloadIcon className="size-4" />}
                 onClick={onDownload}
               >

@@ -29,7 +29,8 @@ export function CopiesPage() {
   const copies = useQuery(queries.myCopies());
   const shipments = useQuery(queries.myShipments());
 
-  // One download at a time on the page: a new attempt, in any row, replaces the last one and clears its error.
+  // One download at a time on the page: while a link is on its way no other row can ask for one (the mutation follows
+  // only its last call, so the first row's busy state and error would be lost). A new attempt clears the last error.
   const download = useMutation({
     mutationFn: (copy: MyCopy) => api.downloads.create(copy.videoId),
     // A full-page navigation to the presigned link: the browser downloads the original and stays on this page.
@@ -121,6 +122,7 @@ export function CopiesPage() {
                   video={videoOf(copy)}
                   delivery={deliveryOf(copy)}
                   downloading={mine && download.isPending}
+                  downloadBlocked={!mine && download.isPending}
                   downloadError={mine ? downloadError : null}
                   onDownload={() => download.mutate(copy)}
                 />
