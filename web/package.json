@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "vite",
+    "start:mock": "vite --mode mock",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "vitest run",

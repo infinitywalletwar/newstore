@@ -15,8 +15,10 @@ const FRONT_DOOR = 'https://localhost:8443';
 const toFrontDoor: ProxyOptions = { target: FRONT_DOOR, secure: false, changeOrigin: false };
 
 export default defineConfig(async ({ command, mode }) => {
-  // Two ways to run a server: `npm start` (mode development) and Vitest (mode test).
-  const againstTheStack = command === 'serve' && mode === 'development';
+  // Three ways to run: `npm start` (mode development), `npm run start:mock` (mode mock) and Vitest (mode test).
+  const serving = command === 'serve';
+  const mock = serving && mode === 'mock';
+  const againstTheStack = serving && mode === 'development';
 
   const plugins: PluginOption[] = [
     react(),
@@ -24,6 +26,11 @@ export default defineConfig(async ({ command, mode }) => {
     // The first-load budget Angular's build had (500 kB), and the three libraries only a lazy page may bring.
     bundleBudget({ maxInitialBytes: 500_000, lazyOnly: ['leaflet', 'hls.js', '@microsoft/signalr'] }),
   ];
+  if (mock) {
+    // Imported only here, so the mock API is in no other way of running and never in a build.
+    const { mockApi } = await import('./mock/plugin.ts');
+    plugins.push(mockApi());
+  }
   if (againstTheStack) {
     // HTTPS with a self-signed certificate: the session cookie has the __Host- prefix, which needs an HTTPS page (ADR 0024).
     plugins.push(basicSsl());
@@ -31,17 +38,19 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     plugins,
-    server: {
-      port: 4200,
-      strictPort: true,
-      proxy: {
-        // ws: the tracking hub is a WebSocket under /api/hubs/.
-        '/api': { ...toFrontDoor, ws: true },
-        '/auth': toFrontDoor,
-        '/signin-oidc': toFrontDoor,
-        '/signout-callback-oidc': toFrontDoor,
-      },
-    },
+    server: mock
+      ? { port: 4201, strictPort: true }
+      : {
+          port: 4200,
+          strictPort: true,
+          proxy: {
+            // ws: the tracking hub is a WebSocket under /api/hubs/.
+            '/api': { ...toFrontDoor, ws: true },
+            '/auth': toFrontDoor,
+            '/signin-oidc': toFrontDoor,
+            '/signout-callback-oidc': toFrontDoor,
+          },
+        },
     build: {
       // web/Dockerfile copies this folder into both Nginx images.
       outDir: 'dist',
@@ -49,7 +58,7 @@ export default defineConfig(async ({ command, mode }) => {
     test: {
       environment: 'jsdom',
       setupFiles: ['src/test/setup.ts'],
-      include: ['src/**/*.test.{ts,tsx}', 'build/**/*.test.ts'],
+      include: ['src/**/*.test.{ts,tsx}', 'build/**/*.test.ts', 'mock/**/*.test.ts'],
     },
   };
 });
