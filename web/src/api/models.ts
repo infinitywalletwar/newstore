@@ -31,6 +31,12 @@ export interface OpenedChannel extends Channel {
   description: string;
 }
 
+/** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
+export interface ChannelPage extends Channel {
+  description: string;
+  videos: PagedResult<VideoSummary>;
+}
+
 export interface VideoSummary {
   id: string;
   title: string;
@@ -62,6 +68,61 @@ export interface Edition {
   copiesTotal: number;
   copiesLeft: number;
   onSale: boolean;
+}
+
+/** The formats Inventory sells (`EditionFormat` in src/Services/Inventory/Editions/Edition.cs). No API lists them. */
+export const EDITION_FORMATS = ['Digital', 'Dvd'] as const;
+export type EditionFormat = (typeof EDITION_FORMATS)[number];
+
+/** `copies` of an edition: 1 to this (Inventory's `EditionEndpoints.MaxCopies`, and the table's check constraint). */
+export const MAX_EDITION_COPIES = 10_000;
+
+/**
+ * The largest price the column holds: `numeric(10,2)` (InventoryDbContext). Inventory's own validation only refuses a
+ * negative price, so a larger one would fail in the database as a 500; the form stops it first.
+ */
+export const MAX_EDITION_PRICE = 99_999_999.99;
+
+/**
+ * An edition as Inventory holds it (`EditionResponse`): what its creator manages. `GET /api/editions/{id}` and the
+ * answer of every write. Catalog's `Edition` above is a copy of part of this that follows about two seconds later.
+ */
+export interface CreatorEdition {
+  id: string;
+  videoId: string;
+  creatorId: string;
+  format: string;
+  price: number;
+  copiesTotal: number;
+  /** Copies nobody holds: down on a reserve, up when a reservation is released or expires, 0 once the sale ended. */
+  copiesLeft: number;
+  /** Copies paid for: the last copy number handed out. */
+  copiesSold: number;
+  /** When the first copy was reserved. From then on the price and the number of copies are fixed. Never cleared. */
+  lockedAt: string | null;
+  /** When the creator ended the sale. Final. */
+  endedAt: string | null;
+}
+
+/** `POST /api/editions` (Inventory's `CreateEditionRequest`). The creator is the token's subject. */
+export interface NewEdition {
+  videoId: string;
+  format: EditionFormat;
+  price: number;
+  copies: number;
+}
+
+/** `PATCH /api/editions/{id}` (Inventory's `UpdateEditionRequest`): at least one of the two. */
+export interface EditionChange {
+  price?: number;
+  copies?: number;
+}
+
+/** `GET /api/editions/{id}/copies` (Inventory's `CopyResponse`): one sold copy. `ownerId` is the buyer's user id. */
+export interface EditionCopy {
+  number: number;
+  ownerId: string;
+  assignedAt: string;
 }
 
 export type OrderStatus = 'Reserved' | 'Paying' | 'Completed' | 'Expired' | 'Failed' | 'Refunding' | 'Refunded';

@@ -35,6 +35,18 @@ describe('http', () => {
     expect(request?.headers.get('Content-Type')).toBe('application/json');
   });
 
+  it('A_patch_sends_its_json_body_with_the_csrf_header', async () => {
+    const api = fakeApi();
+    api.on('PATCH /api/editions/e1', json({ id: 'e1', price: 12 }));
+
+    const edition = await http.patch<{ price: number }>('/api/editions/e1', { price: 12 });
+
+    expect(edition.price).toBe(12);
+    const [request] = api.calls('PATCH /api/editions/e1');
+    expect(request?.body).toEqual({ price: 12 });
+    expect(request?.headers.get('X-CSRF')).toBe('1');
+  });
+
   it('A_post_without_a_body_sends_none', async () => {
     const api = fakeApi();
     api.on('POST /api/orders/o1/pay', json({ checkoutUrl: 'http://localhost:8105/checkout/1' }));
