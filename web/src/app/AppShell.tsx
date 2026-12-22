@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, ScrollRestoration } from 'react-router';
+import { Link, matchPath, Outlet, ScrollRestoration, useLocation } from 'react-router';
 import { session, useSession } from '../auth/session';
 import { Button } from '../ui/Button';
 import { cx } from '../ui/cx';
@@ -56,7 +56,8 @@ export function AppShell() {
               !isSignedIn && 'max-md:hidden',
             )}
           >
-            <NavItem to="/" icon={<HomeIcon />}>
+            {/* A video's page is one of the videos, so the link stays current there. */}
+            <NavItem to="/" also={['/videos/:id']} icon={<HomeIcon />}>
               Videos
             </NavItem>
             {isSignedIn && (
@@ -113,21 +114,31 @@ export function AppShell() {
   );
 }
 
+/**
+ * A link of the main navigation, `aria-current="page"` (and styled so) where it leads and on the paths of `also`.
+ * NavLink can't do the second part: it sets `aria-current` only when the address matches its own `to`.
+ */
 function NavItem({
   to,
+  also = [],
   icon,
   children,
   ...rest
 }: {
   to: string;
+  /** More paths where this link is the current one, as route patterns (`/videos/:id`). */
+  also?: string[];
   icon: ReactNode;
   children: ReactNode;
   'data-testid'?: string;
 }) {
+  const { pathname } = useLocation();
+  // A string pattern matches the whole path, as NavLink's `end` did.
+  const current = [to, ...also].some((pattern) => matchPath(pattern, pathname) !== null);
   return (
-    <NavLink
+    <Link
       to={to}
-      end
+      aria-current={current ? 'page' : undefined}
       className={cx(
         'flex flex-col items-center gap-1 py-2.5 text-micro font-semibold text-ink-muted transition-colors duration-(--duration-fast) hover:text-ink aria-[current=page]:text-ink',
         'md:h-9 md:flex-row md:rounded-full md:px-3.5 md:py-0 md:text-sm md:hover:bg-raised md:aria-[current=page]:bg-raised',
@@ -138,7 +149,7 @@ function NavItem({
     >
       {icon}
       {children}
-    </NavLink>
+    </Link>
   );
 }
 

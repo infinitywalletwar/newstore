@@ -7,6 +7,24 @@ import { renderApp } from '../test/render';
 
 const ann = { isAuthenticated: true, sub: 's', name: 'Ann Lee', logoutUrl: '/auth/logout?sid=1' };
 
+/** A video and its editions, for a test that opens the video page. */
+function answerSourdough(fake: FakeApi): void {
+  fake.on(
+    'GET /api/videos/v1',
+    json({
+      id: 'v1',
+      title: 'Sourdough',
+      description: 'Bread',
+      durationSeconds: 60,
+      publishedAt: '2026-01-01T00:00:00Z',
+      channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
+      thumbnailUrl: null,
+      playbackUrl: null,
+    }),
+  );
+  fake.on('GET /api/videos/v1/editions', json([]));
+}
+
 /** The API as the home page and the shell need it; `user` is what /auth/user answers. */
 function api(user: object): FakeApi {
   const fake = fakeApi();
@@ -100,25 +118,27 @@ describe('app shell', () => {
   });
 
   it('A_lazy_page_loads_inside_the_shell', async () => {
-    const fake = api({ isAuthenticated: false });
-    fake.on(
-      'GET /api/videos/v1',
-      json({
-        id: 'v1',
-        title: 'Sourdough',
-        description: 'Bread',
-        durationSeconds: 60,
-        publishedAt: '2026-01-01T00:00:00Z',
-        channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
-        thumbnailUrl: null,
-        playbackUrl: null,
-      }),
-    );
-    fake.on('GET /api/videos/v1/editions', json([]));
+    answerSourdough(api({ isAuthenticated: false }));
     renderApp('/videos/v1');
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Sourdough' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'newstore' })).toHaveAttribute('href', '/');
+  });
+
+  it('Videos_is_the_current_link_on_the_home_page_and_on_a_video', async () => {
+    answerSourdough(api(ann));
+    const { router } = renderApp('/');
+    expect(await screen.findByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page');
+
+    // A video is one of the videos: the link stays current there.
+    await router.navigate('/videos/v1');
+    await screen.findByRole('heading', { level: 1, name: 'Sourdough' });
+    expect(screen.getByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('studio-link')).not.toHaveAttribute('aria-current');
+
+    await router.navigate('/nowhere');
+    await screen.findByText('There is no such page.');
+    expect(screen.getByRole('link', { name: 'Videos' })).not.toHaveAttribute('aria-current');
   });
 
   it('An_unknown_address_says_so', async () => {
