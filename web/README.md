@@ -23,12 +23,12 @@ CI's `web` job runs `npm ci --ignore-scripts`, the lint, the format check, the t
 ## What the build prints
 
 ```
-[plugin newstore:bundle-budget] first load: 419.2 kB of 500.0 kB (JavaScript and CSS, not compressed)
+[plugin newstore:bundle-budget] first load: 418.4 kB of 500.0 kB (JavaScript and CSS, not compressed)
   assets/index-<hash>.js                         378.4 kB
-  assets/index-<hash>.css                         40.8 kB
+  assets/index-<hash>.css                         40.0 kB
 ```
 
-The first load is the entry chunk, every chunk it imports statically, and their style sheets (`build/bundle-budget.ts`). A page other than the home page is a chunk of its own and is not in it.
+The first load is the entry chunk, every chunk it imports statically, and their style sheets (`build/bundle-budget.ts`). A page other than the home page is a chunk of its own and is not in it. Its CSS is: Tailwind writes one style sheet for the whole app.
 
 ## The mock API
 

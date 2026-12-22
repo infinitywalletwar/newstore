@@ -1,6 +1,13 @@
 @import 'tailwindcss';
 
 /*
+ * Tailwind makes a class of every word it finds that names a utility, in any file of the project. The old Angular app
+ * and the Markdown documents are not the app: their words must not add to the style sheet of the first load.
+ */
+@source not "../../_angular";
+@source not "../../*.md";
+
+/*
  * The design tokens. Tailwind turns each one into utilities (`bg-surface`, `text-ink-muted`, `rounded-lg`,
  * `shadow-card`, `animate-fade-in`) and into a CSS variable (`var(--color-accent)`), so a component never writes a raw
  * colour, radius or shadow. One theme only: dark. ARCHITECTURE.md lists what each token is for.
