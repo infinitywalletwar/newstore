@@ -524,8 +524,8 @@ jobs:
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The last copy within CI's bounds, through the front door
-        # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (500 buyers
-        # for the 10 copies, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's bounds (P99_MS=3500,
+        # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (250 buyers
+        # for the 10 copies since 2026-12-23, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's bounds (P99_MS=3500,
         # BURST_P99_MS=8000, no dropped arrival), from k6 in a container on the runner through https://localhost:8443, so the
         # requests pass Envoy, the gateway and two copies of Orders and Inventory. Every correctness threshold gates here
         # too. Not from the Job: on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod

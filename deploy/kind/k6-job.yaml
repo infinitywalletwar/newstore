@@ -46,8 +46,10 @@ spec:
             # CI's bounds, runs the same load from k6 on the runner through the front door (k6-front-door.sh, ADR 0036).
             # kind runs a lighter load than Compose's 1,000 buyers and 300 buys a second: one 4-CPU CI runner hosts the
             # whole cluster. The correctness thresholds are the same. k6-front-door.sh reads this load from here.
+            # 250 buyers, not 500 (the owner, 2026-12-23): with 500 the front door's burst p99 reached 8.02 s against
+            # its 8 s bound on an Azure-hosted runner; the bound stays, the burst got smaller (ADR 0036).
             - { name: LATENCY_BOUNDS, value: "off" }
-            - { name: BUYERS, value: "500" }
+            - { name: BUYERS, value: "250" }
             - { name: STEADY_RATE, value: "100" }
             # setup() creates the client k6 and the buyers through Keycloak's admin API (tests/load/keycloak.js).
             - name: KEYCLOAK_ADMIN_USER

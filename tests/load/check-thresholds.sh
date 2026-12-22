@@ -2,13 +2,16 @@
 # Checks what tests/load/last-copy.js gates on in each place it runs, from the options k6 itself reads (k6 inspect, in
 # the pinned image K6_IMAGE): no stack and no cluster. CI's charts job runs it.
 #
-#   - Compose and the Mac (the script's defaults): the correctness thresholds and the latency bounds.
-#   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: the correctness thresholds only. kind's latency
-#     gate runs from k6 on the runner through the front door instead (deploy/kind/k6-front-door.sh, ADR 0036).
-#   - LATENCY_BOUNDS=on with CI's bounds, as kind's front-door run passes them: the latency bounds come back, with the
-#     numbers given.
+#   - Compose and the Mac (the script's defaults): the full load (1,000 buyers, 300 buys a second), the correctness
+#     thresholds and the latency bounds.
+#   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: kind's load (250 buyers, 100 buys a second) and
+#     the correctness thresholds only. kind's latency gate runs from k6 on the runner through the front door instead
+#     (deploy/kind/k6-front-door.sh, ADR 0036).
+#   - LATENCY_BOUNDS=on with CI's bounds, as kind's front-door run passes them: the same load, and the latency bounds
+#     come back, with the numbers given.
 #
-# The correctness thresholds are the same everywhere; only sold_out follows the number of buyers (all but the 10 winners).
+# The correctness thresholds are the same everywhere; only sold_out follows the number of buyers (all but the 10 winners:
+# 990 by default, 240 on kind).
 # A value of LATENCY_BOUNDS other than on or off must stop the script, not run it without its bounds.
 #
 # Whether the Job blocks kind-smoke (deploy/kind/lib.sh, runner_cloud and job_blocks): it does everywhere but on a
@@ -31,10 +34,14 @@ set -euo pipefail
 failures=0
 fail() { echo "FAIL $*" >&2; failures=$((failures + 1)); }
 
-# The thresholds k6 reads from last-copy.js with these -e options, as one JSON object.
-thresholds() {
-    docker run --rm -v "$repo_root/tests/load:/scripts:ro" "$K6_IMAGE" inspect "$@" /scripts/last-copy.js | jq -c '.thresholds'
+# The options k6 reads from last-copy.js with these -e options, as one JSON object.
+options() {
+    docker run --rm -v "$repo_root/tests/load:/scripts:ro" "$K6_IMAGE" inspect "$@" /scripts/last-copy.js
 }
+# Their thresholds, as one JSON object.
+thresholds() { options "$@" | jq -c '.thresholds'; }
+# Their load: the burst's buyers (the VUs of last_copy) and the steady load's top rate a second.
+load() { options "$@" | jq -r '"\(.scenarios.last_copy.vus) buyers, \(.scenarios.steady.stages[-1].target) a second"'; }
 
 correctness='["checks","copies_confirmed","http_req_duration{name:fakepay-pay}","http_req_duration{name:login}",
   "http_req_duration{name:pay}","http_req_duration{name:poll}","http_req_failed","server_errors","sold_out","steady_vu_turns"]'
@@ -56,10 +63,15 @@ expect_value() {
     got="$(jq -r --arg n "$3" '.[$n] // [] | join(" ")' <<< "$2")"
     if [ "$got" = "$4" ]; then echo "ok   $1: $3 $got"; else fail "$1: $3 is '$got', wanted '$4'"; fi
 }
+# $1 what, $2 the load it runs (load's output), $3 the load it must run.
+expect_load() {
+    if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else fail "$1: runs $2, wanted $3"; fi
+}
 
 docker pull --quiet "$K6_IMAGE" > /dev/null
 
 echo "== Compose and the Mac: the script's defaults"
+expect_load "defaults" "$(load)" "1000 buyers, 300 a second"
 defaults="$(thresholds)"
 expect_names "defaults" "$defaults" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "defaults" "$defaults" sold_out "count==990"
@@ -70,10 +82,11 @@ expect_value "defaults" "$defaults" dropped_iterations "count==0"
 echo "== kind's Job k6: deploy/kind/k6-job.yaml's environment"
 job_env=()
 while IFS= read -r line; do job_env+=(-e "$line"); done < <(k6_job_env)
+# kind's burst is 250 buyers and its steady load 100 buys a second (the owner, 2026-12-23; ADR 0036).
+expect_load "the Job" "$(load "${job_env[@]}")" "250 buyers, 100 a second"
 job="$(thresholds "${job_env[@]}")"
 expect_names "the Job" "$job" "$correctness"
-buyers="$(k6_job_env | awk -F= '$1 == "BUYERS" { print $2 }')"
-expect_value "the Job" "$job" sold_out "count==$((buyers - 10))"
+expect_value "the Job" "$job" sold_out "count==240"
 # Every correctness threshold but sold_out is the defaults' own expression.
 if [ "$(jq -c 'del(.sold_out)' <<< "$job")" = "$(jq -c --argjson l "$latency" 'del(.sold_out) | delpaths($l | map([.]))' <<< "$defaults")" ]; then
     echo "ok   the Job: every other correctness threshold is the defaults' own"
@@ -82,8 +95,11 @@ else
 fi
 
 echo "== kind's front door: the Job's environment with LATENCY_BOUNDS=on and CI's bounds"
-door="$(thresholds "${job_env[@]}" -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000)"
+door_options=("${job_env[@]}" -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000)
+expect_load "the front door" "$(load "${door_options[@]}")" "250 buyers, 100 a second"
+door="$(thresholds "${door_options[@]}")"
 expect_names "the front door" "$door" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
+expect_value "the front door" "$door" sold_out "count==240"
 expect_value "the front door" "$door" "http_req_duration{name:reserve}" "p(99)<8000"
 expect_value "the front door" "$door" "http_req_duration{name:reserve-steady}" "p(99)<3500"
 expect_value "the front door" "$door" dropped_iterations "count==0"
