@@ -113,7 +113,7 @@ A locked or sold-out row has no Edit button; `edition-locked-note` says why: "Th
 | price  | 0 or more (0 is allowed), at most two decimals, at most 99,999,999.99 | `EditionEndpoints.cs:227-230` refuses only a negative one; the column is `numeric(10,2)` (`InventoryDbContext.cs:20`) |
 | copies | a whole number, 1 to 10,000 (`MAX_EDITION_COPIES`)                    | `EditionEndpoints.cs:13`, `232-235`; the table's check (`InventoryDbContext.cs:25`)                                   |
 
-The two limits the service does not check (two decimals, the largest price) are checked in the form, because the database would answer them with a 500 or silently round.
+The two limits the service does not check (two decimals, the largest price) are checked in the form. PostgreSQL would decide them otherwise: "If the scale of a value to be stored is greater than the declared scale of the column, the system will round the value to the specified number of fractional digits. Then, if the number of digits to the left of the decimal point exceeds the declared precision minus the declared scale, an error is raised." ([PostgreSQL, Arbitrary Precision Numbers](https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL)). So 4.999 would be stored as 5.00 without a word, and a price of 100,000,000 would fail in the database; what Inventory answers then was not run here (not verified), and `backend-gaps.md` lists the missing validation.
 
 ### Figures
 
