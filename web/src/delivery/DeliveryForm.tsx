@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import * as L from 'leaflet';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DeliveryDetails, GeoPoint } from '../api/models';
 import { queries } from '../api/queries';
 import { createMap, pinIcon } from '../maps/leaflet-map';
@@ -28,7 +28,8 @@ const FALLBACK_CENTER: GeoPoint = { latitude: 52.52, longitude: 13.405 };
 const START_ZOOM = 12;
 
 /**
- * Where a DVD goes: an address, and a pin the buyer drops on a Leaflet map that starts on the warehouse.
+ * Where a DVD goes: an address, and a pin the buyer drops on a Leaflet map that starts on the warehouse: with a click,
+ * or without a mouse by moving the focused map with the arrow keys and pressing "Pin the map's centre".
  *
  * Lazy only: this file imports Leaflet, so the video page loads it with `lazy(() => import(...))` and nothing in the
  * first load may import it (the build fails when Leaflet reaches the first load).
@@ -53,6 +54,8 @@ export function DeliveryForm({ busy, onConfirm, onCancel }: DeliveryFormProps) {
   // (tests/e2e clicks it at once) finds a map that takes clicks. Unmounted before the warehouse answered: `center` was
   // never set, so no map is made.
   const mapElement = useRef<HTMLDivElement>(null);
+  // What "Pin the map's centre" does: set with the map, cleared with it. Read only in the button's click handler.
+  const pinCentre = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const element = mapElement.current;
     if (!center || !element) {
@@ -60,20 +63,25 @@ export function DeliveryForm({ busy, onConfirm, onCancel }: DeliveryFormProps) {
     }
     const map = createMap(element, center, START_ZOOM);
     let marker: L.Marker | undefined;
-    map.on('click', (event: L.LeafletMouseEvent) => {
-      // Dragging across the date line gives longitudes beyond ±180, which Delivery refuses.
-      const { lat, lng } = event.latlng.wrap();
+    // A click on the map and the button both drop the pin here. Dragging across the date line gives longitudes beyond
+    // ±180, which Delivery refuses, so the point is wrapped first.
+    const drop = (point: L.LatLng) => {
+      const { lat, lng } = point.wrap();
       setPin({ latitude: lat, longitude: lng });
       if (marker) {
         marker.setLatLng([lat, lng]);
       } else {
         marker = L.marker([lat, lng], { icon: pinIcon('destination') }).addTo(map);
       }
-    });
+    };
+    map.on('click', (event: L.LeafletMouseEvent) => drop(event.latlng));
+    pinCentre.current = () => drop(map.getCenter());
     return () => {
+      pinCentre.current = null;
       map.remove();
     };
   }, [center]);
+  const keyboardHintId = useId();
 
   const trimmed = address.trim();
   const tooLong = trimmed.length > MAX_ADDRESS_LENGTH;
@@ -107,8 +115,9 @@ export function DeliveryForm({ busy, onConfirm, onCancel }: DeliveryFormProps) {
 
       <div className="flex flex-col gap-1.5">
         <p className="text-sm font-medium text-ink">Where should the courier stop?</p>
-        {/* At least 200 by 150 px at every width: tests/e2e clicks the map at (200, 150). */}
-        <div className="relative h-56 overflow-hidden rounded-lg border border-line bg-surface sm:h-64">
+        {/* At least 200 by 150 px at every width: tests/e2e clicks the map at (200, 150). The box clips the map's own
+            focus ring, so the box draws it when the map has the keyboard's focus. */}
+        <div className="group relative h-56 overflow-hidden rounded-lg border border-line bg-surface outline-accent has-[.leaflet-container:focus-visible]:outline-2 has-[.leaflet-container:focus-visible]:outline-offset-2 sm:h-64">
           {/* Leaflet owns this element's children and adds its own classes, so React renders none and never changes
               its className. */}
           <div ref={mapElement} data-testid={center ? 'delivery-map' : undefined} className="size-full" />
@@ -118,6 +127,25 @@ export function DeliveryForm({ busy, onConfirm, onCancel }: DeliveryFormProps) {
               <MapPinIcon className="absolute inset-0 m-auto size-8 text-ink-faint" />
             </div>
           )}
+          {/* The centre the button pins, shown while the map or the button has the keyboard's focus. */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 m-auto size-6 rounded-full border-2 border-ink opacity-0 shadow-pop transition-opacity duration-(--duration-fast) group-has-focus-visible:opacity-100"
+          />
+          {/* A pin without a mouse: Leaflet's map takes the focus and moves with the arrow keys, then this pins its
+              centre. Top right, clear of the zoom buttons (top left), the attribution (bottom right) and the point
+              tests/e2e clicks. */}
+          <Button
+            disabled={!center}
+            aria-describedby={keyboardHintId}
+            onClick={() => pinCentre.current?.()}
+            className="absolute top-2.5 right-2.5"
+          >
+            Pin the map&apos;s centre
+          </Button>
+          <p id={keyboardHintId} className="sr-only">
+            Move the map with the arrow keys first: the pin goes in its centre.
+          </p>
         </div>
         <div className="flex items-center gap-2 text-sm">
           <MapPinIcon className={cx('size-4 shrink-0', pin ? 'text-ink' : 'text-ink-faint')} />

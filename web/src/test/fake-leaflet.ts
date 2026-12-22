@@ -45,6 +45,12 @@ export function fakeLeafletModule() {
         map['view'] = args;
         return map;
       });
+      // The centre of the current view (`view[0]`). A test moves the map by setting `map.view`; `wrap()` brings a
+      // longitude past the date line back inside [-180, 180], as Leaflet's LatLng does.
+      map['getCenter'] = vi.fn(() => {
+        const [lat, lng] = (map['view']?.[0] ?? [0, 0]) as [number, number];
+        return { lat, lng, wrap: () => ({ lat, lng: lng === 180 ? lng : ((((lng + 180) % 360) + 360) % 360) - 180 }) };
+      });
       map['on'] = vi.fn((name: string, handler: (event: unknown) => void) => {
         map['handlers'][name] = handler;
         return map;

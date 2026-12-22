@@ -1,4 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Warehouse } from '../api/models';
 import { fakeApi, json, problem } from '../test/fake-api';
@@ -31,6 +32,12 @@ const clickMap = (lat: number, lng: number) =>
   );
 
 const confirm = () => screen.getByTestId('confirm-buy');
+
+/** Focuses the button named `name` and presses Enter on it, as a keyboard user does. */
+const focusAndPress = async (user: UserEvent, name: string) => {
+  screen.getByRole('button', { name }).focus();
+  await user.keyboard('{Enter}');
+};
 const pin = () => screen.getByTestId('delivery-pin');
 
 describe('delivery form', () => {
@@ -132,6 +139,38 @@ describe('delivery form', () => {
     const element = await screen.findByTestId('delivery-map');
     expect(leaflet.maps[0]?.['element']).toBe(element);
     expect(screen.queryByRole('status', { name: 'Loading the map' })).toBeNull();
+  });
+
+  it('Pin_the_maps_centre_drops_the_pin_without_a_mouse', async () => {
+    const answer = fakeApi().hold(WAREHOUSE);
+    const { user, onConfirm } = renderForm();
+    await answer.request;
+    // No map yet: nothing to pin.
+    expect(screen.getByRole('button', { name: "Pin the map's centre" })).toBeDisabled();
+    answer.respond(json(warehouse));
+    await screen.findByTestId('delivery-map');
+
+    await user.type(screen.getByTestId('delivery-address'), 'Alexanderplatz 1, 10178 Berlin');
+    // The arrow keys move a focused Leaflet map; here the buyer moved it east, past the date line.
+    leaflet.maps[0]!['view'] = [[52.5, 193], 12];
+    await focusAndPress(user, "Pin the map's centre");
+
+    expect(pin()).toHaveTextContent('52.50000, -167.00000');
+    expect(leaflet.markers).toHaveLength(1);
+    expect(leaflet.markers[0]?.options.icon.options.className).toContain('map-pin-destination');
+    await user.click(confirm());
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith({
+      address: 'Alexanderplatz 1, 10178 Berlin',
+      latitude: 52.5,
+      longitude: -167,
+    });
+
+    // Pinned again after a move, the one marker moves.
+    leaflet.maps[0]!['view'] = [[52.5, 13.5], 12];
+    await focusAndPress(user, "Pin the map's centre");
+    expect(leaflet.markers).toHaveLength(1);
+    expect(leaflet.markers[0]?.setLatLng).toHaveBeenCalledWith([52.5, 13.5]);
+    expect(pin()).toHaveTextContent('52.50000, 13.50000');
   });
 
   it('Confirm_stays_disabled_while_busy', async () => {
