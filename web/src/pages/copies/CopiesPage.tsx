@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { browserLocation } from '../../api/browser-location';
 import { api } from '../../api/endpoints';
@@ -11,18 +11,19 @@ import { Button, buttonClass } from '../../ui/Button';
 import { DiscIcon } from '../../ui/icons';
 import { PageHeader } from '../../ui/PageHeader';
 import { EmptyState, ErrorState } from '../../ui/States';
-import { CopyColumns, CopyRow, CopyRowSkeleton, type Delivery } from './CopyRow';
+import { CopyColumns, CopyRow, CopyRowSkeleton, type CopyVideo, type Delivery } from './CopyRow';
 
 /** The page's column: a list of rows reads better narrower than the grid of videos. Every state uses it. */
 const COLUMN = 'mx-auto w-full max-w-5xl';
 
 /**
- * The buyer's collection: every numbered copy they own, newest first, with where each DVD is and a download for each
- * digital copy.
+ * The buyer's collection: every numbered copy they own, newest first, with its video, where each DVD is and a
+ * download for each digital copy.
  *
  * The copies and the shipments load side by side; only the copies decide what the page shows. The shipments fill in
  * the DVDs' delivery cells when they arrive, and a failed shipments call is no error: each DVD shows a dash, as one
- * without a shipment does.
+ * without a shipment does. Once the copies are in, each distinct video is read from the catalog to give the rows a
+ * cover and a title; a video that cannot be read is no error either.
  */
 export function CopiesPage() {
   const copies = useQuery(queries.myCopies());
@@ -46,6 +47,20 @@ export function CopiesPage() {
     }
     const shipment = byOrder.get(copy.orderId);
     return shipment ? { state: 'found', shipment } : { state: 'none' };
+  };
+
+  // The copies name a video only by its id, so each distinct video is read from the catalog, once, by the key the
+  // video page uses: a video seen there is already in the cache. Each read stands alone, so one that fails only
+  // leaves its own rows without a title.
+  const videoIds = [...new Set((copies.data ?? []).map((c) => c.videoId))];
+  const videos = useQueries({ queries: videoIds.map((id) => queries.video(id)) });
+  const byVideo = new Map(videoIds.map((id, i) => [id, videos[i]]));
+  const videoOf = (copy: MyCopy): CopyVideo => {
+    const read = byVideo.get(copy.videoId);
+    if (read?.data) {
+      return { state: 'found', video: read.data };
+    }
+    return read?.isError ? { state: 'unavailable' } : { state: 'loading' };
   };
 
   return (
@@ -103,6 +118,7 @@ export function CopiesPage() {
                 <CopyRow
                   key={copy.orderId}
                   copy={copy}
+                  video={videoOf(copy)}
                   delivery={deliveryOf(copy)}
                   downloading={mine && download.isPending}
                   downloadError={mine ? downloadError : null}
