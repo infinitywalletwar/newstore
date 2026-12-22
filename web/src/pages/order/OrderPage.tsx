@@ -37,7 +37,7 @@ export function OrderPage() {
         ? POLL_INTERVAL_MS
         : false;
     },
-    // The Angular page polled whatever the tab's visibility; for two minutes at most, so does this one.
+    // In a hidden tab too: the buyer may be looking at another one while the payment settles. Two minutes at most.
     refetchIntervalInBackground: true,
   });
 

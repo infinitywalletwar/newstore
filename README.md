@@ -335,8 +335,7 @@ newstore/
 │   src/: app/ (the shell, the routes), api/ (the HTTP client with the CSRF header, JSON types, endpoints, query keys), auth/ (session
 │   state, the signed-in guard), ui/ (the design system's components), pages/ (one folder per page), maps/ (the Leaflet map with
 │   OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (shipment statuses)
-│   mock/ (a dev-only mock API for `npm run start:mock`), build/ (the first-load budget), _angular/ (the Angular app it replaces: each
-│   page's behaviour spec until that page is ported, then deleted)
+│   mock/ (a dev-only mock API for `npm run start:mock`), build/ (the first-load budget and the contrast of the design's colours)
 │   Dockerfile (two targets: front-door, Compose's Nginx, and files, the cluster's files-only Nginx) and nginx/ (the front door's
 │   configuration, its security headers, the script that makes its certificate, and files.conf for the cluster)
 ├── .github/workflows/  ci.yml (every pull request) and nightly.yml (the 1 GB upload, nightly and on demand)

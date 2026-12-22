@@ -1,5 +1,3 @@
-# The Angular app is the behaviour spec for the React pages: read it, never reformat it.
-_angular
 dist
 package-lock.json
 nginx

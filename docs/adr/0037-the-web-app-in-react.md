@@ -22,7 +22,7 @@ Three things must not move:
 
 ## Decision
 
-The web app is React 19 with TypeScript, built by Vite, with React Router, TanStack Query, Tailwind CSS and our own components on Radix primitives. Leaflet, hls.js and `@microsoft/signalr` stay at their versions. The Angular source stays in `web/_angular/` as each page's behaviour spec until that page is ported, and is deleted with the last one. `web/ARCHITECTURE.md` holds the rules a page follows.
+The web app is React 19 with TypeScript, built by Vite, with React Router, TanStack Query, Tailwind CSS and our own components on Radix primitives. Leaflet, hls.js and `@microsoft/signalr` stay at their versions. While the pages were ported the Angular source stayed in `web/_angular/` as each page's behaviour spec; it was deleted with the last one, and its last version is in git at commit bae1009 (`git ls-tree -r --name-only bae1009 web/src`). `web/ARCHITECTURE.md` holds the rules a page follows.
 
 Each choice, with what it was chosen over.
 
@@ -50,7 +50,7 @@ It "makes fetching, caching, synchronizing and updating server state in your web
 
 Its defaults are switched off in `src/app/query-client.ts`. Out of the box "Queries that fail are silently retried 3 times, with exponential backoff delay" and stale queries are refetched when "The window is refocused" ([Important Defaults](https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults)). Here a failed read is not retried and a focused tab does not refetch, so a page asks exactly when its code says so; the pages whose specs demand a retry or a poll (tracking, the order page) say it on their own query. That keeps the ported unit specs, which count requests, meaningful.
 
-- **Instead of `useEffect` and `useState` per page**: every page would write loading, error, cancellation and the race between two answers again. The Angular components did that by hand: the order page alone keeps two timers, two start times and a `destroyed` flag for it (`web/_angular/src/app/orders/order-page.component.ts`).
+- **Instead of `useEffect` and `useState` per page**: every page would write loading, error, cancellation and the race between two answers again. The Angular components did that by hand: the order page alone keeps two timers, two start times and a `destroyed` flag for it (`web/src/app/orders/order-page.component.ts` at commit bae1009).
 - **Not for the session.** Who is signed in lives in a small store outside React (`src/auth/session.ts`), read with `useSyncExternalStore`, "a React Hook that lets you subscribe to an external store" ([React reference](https://react.dev/reference/react/useSyncExternalStore)). The API client must reach it on a 401 whichever component made the call, including code that is no component (the uploader, the tracking client), and it is loaded once and never refetched: none of the cache's features apply.
 - The interview question: "What is the difference between server state and client state, and why does it matter which library holds which?"
 
@@ -83,7 +83,7 @@ It lost on the owner's decision, and the decision has a reason this record can s
 - **`tests/e2e` is not edited.** `web/ARCHITECTURE.md` lists every `data-testid` with what the specs do with it.
 - **`index.html` keeps `<app-root>`** as the element React mounts in, because `tests/smoke/front-door.sh` finds the app by that name.
 - **The first-load budget is a build failure.** `web/build/bundle-budget.ts` is a Vite plugin that follows the entry chunk's static imports, adds up the JavaScript and CSS, and fails `npm run build` over 500 kB or when a module of `leaflet`, `hls.js` or `@microsoft/signalr` is in that set. Measured on commit 9bf2274, the base with the home page and five placeholders: 418.4 kB (378.4 kB of JavaScript, 40.0 kB of CSS, not compressed). With the user menu and the toasts in the first load it was 517.7 kB, over the budget; moving them to lazy chunks is what brought it under. Adding the three libraries to the home page on purpose failed the build with one line per library.
-- **The unit specs are ported by name**, one for one, so the two lists can be compared when the last page is done.
+- **The unit specs are ported by name**, one for one. Compared before the Angular app was deleted: each of the 84 names of its specs is the name of a test here (`grep` of both trees, sorted, `comm -23` printed nothing).
 
 ### Dependencies
 
@@ -143,8 +143,7 @@ They are with each choice above. In one place:
 - **Easier:** a page is a folder with one component, its queries and its tests, on shared components that already handle focus, contrast and motion. A new page costs no first-load bytes.
 - **Harder:** the app now depends on four libraries' conventions instead of one framework's. `web/ARCHITECTURE.md` is the one place that says how they are used together, and it has to stay true.
 - **To watch:**
-  - The first load had 81.6 kB of room when this was written. React, React Router and TanStack Query are most of it and grow with their releases. The CSS is one style sheet for the whole app, in the first load: "Tailwind works by scanning your project for utility classes, then generating all of the necessary CSS" ([Detecting classes in source files](https://tailwindcss.com/docs/detecting-classes-in-source-files)), so it grows a little with each ported page. `src/styles/index.css` keeps `_angular/` and the Markdown documents out of that scan; with the documents in, the style sheet was 0.8 kB larger (measured). The build says so when the room is gone.
+  - The first load had 81.6 kB of room when this was written. React, React Router and TanStack Query are most of it and grow with their releases. The CSS is one style sheet for the whole app, in the first load: "Tailwind works by scanning your project for utility classes, then generating all of the necessary CSS" ([Detecting classes in source files](https://tailwindcss.com/docs/detecting-classes-in-source-files)), so it grows a little with each ported page. `src/styles/index.css` keeps the Markdown documents out of that scan; with the documents in, the style sheet was 0.8 kB larger (measured). The build says so when the room is gone.
   - A shared component that imports Radix must not be imported by the shell or the home page. The budget catches the size; the rule is "no barrel files" (`web/ARCHITECTURE.md`).
-  - `web/_angular/` is dead code that still has a `package-lock.json`. It is not installed, built or linted, and it goes with the last ported page.
   - React runs effects twice in development. A page that opens a connection, a player or a map closes it in the effect's cleanup, or it leaks in development and hides a real bug.
   - The unit specs run in jsdom, which has no layout: Leaflet and hls.js are faked there, as they were under Angular. Only `tests/e2e` shows that a map takes a click and a video plays.

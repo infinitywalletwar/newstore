@@ -3,8 +3,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  // _angular is the old app, kept as the behaviour spec until every page is ported.
-  { ignores: ['dist', '_angular', 'node_modules'] },
+  { ignores: ['dist', 'node_modules'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   reactHooks.configs.flat.recommended,

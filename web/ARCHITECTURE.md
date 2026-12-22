@@ -48,7 +48,6 @@ web/
   vite.config.ts      the dev server (proxy or mock), the build, the tests
   build/              Node-side checks: the first-load budget, the tokens' contrast
   mock/               the dev-only mock API (npm run start:mock); never in a build
-  _angular/           the old app: the behaviour spec of each page until it is ported, then deleted
   src/
     main.tsx          the entry
     app/              the shell, the routes, the providers, the error and not-found pages
@@ -94,7 +93,7 @@ Rules:
 
 | File                      | What it is                                                                                                |
 | ------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `api/models.ts`           | The JSON the services send, as types. Ported from Angular unchanged.                                      |
+| `api/models.ts`           | The JSON the services send, as types.                                                                     |
 | `api/http.ts`             | `http.get/post/delete`, `ApiError`, `isStatus(error, 404)`. Adds `X-CSRF: 1`, parses JSON, reports a 401. |
 | `api/endpoints.ts`        | `api.orders.create(editionId, delivery)`: one function per call, so a URL is written once.                |
 | `api/queries.ts`          | `queries.order(id)`: the cache key and the read of every GET, for `useQuery`.                             |
@@ -207,7 +206,7 @@ Phone first: the unprefixed classes are the phone's (390 px wide), then `sm:` 64
 
 Vitest in jsdom with React Testing Library; no browser. `npm test` runs everything; `npx vitest run src/pages/order` runs one folder.
 
-- **A test file sits next to its code**: `OrderPage.test.tsx`. Test names keep the Angular specs' form, `Buy_shows_the_problem_title_on_a_409`, and a ported test keeps its name, so the lists can be compared.
+- **A test file sits next to its code**: `OrderPage.test.tsx`. Test names have the form the Angular app's specs had, `Buy_shows_the_problem_title_on_a_409`, and a test ported from one kept its name: all 84 are here (`web/README.md` says where the old specs are in git).
 - **Render** with `renderPage(<OrderPage />, { path: '/orders/:id', route: '/orders/o1' })` (`src/test/render.tsx`): a fresh query cache, the toasts and a memory router. It returns `user` (user-event) and `router` (to assert a navigation). `renderApp(route)` renders the whole app with the shell and the guard.
 - **The API** is `fakeApi()` (`src/test/fake-api.ts`): `api.on('GET /api/orders/o1', json(order))` answers every call; `api.hold('POST /api/orders')` keeps one waiting so the test can look at the busy state, then `respond(...)`; `api.calls(route)` are the requests made. `problem(409, { title })` is a problem answer. A call no route answers rejects.
 - **Leaving the app**: `const location = replaceBrowserLocation({ origin, pathname, search, href: '' })`, then assert `location.href`.
@@ -224,7 +223,7 @@ Before a commit: `npm run lint && npm run format:check && npm test && npm run bu
 
 ## The data-testid inventory
 
-From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright specs use; the rest are used by the unit specs to port. An id is on exactly one element at a time (a list item's id once per item). FakePay's `fakepay-pay` is not ours.
+From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright specs use; the rest are used by the unit tests. An id is on exactly one element at a time (a list item's id once per item). FakePay's `fakepay-pay` is not ours.
 
 ### Shell (`src/app/`)
 
@@ -237,7 +236,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `sign-out`       | the user menu's Sign out item | In the DOM while the menu is open.                                      |
 | `session-notice` | the "session ended" notice    | New in React. `role="status"`.                                          |
 
-### Home (`src/pages/home/`), done
+### Home (`src/pages/home/`)
 
 | Id                | Element              | Notes                                                                                                                |
 | ----------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -245,7 +244,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `video-card`      | each video's `<li>`  | **e2e**: `getByTestId('video-card').getByRole('link', { name: <title> })`, so one link per card, named by the title. |
 | `video-thumbnail` | the cover's `<img>`  | Only when the video has a thumbnail.                                                                                 |
 
-### Video (`src/pages/video/`, brief `page-video.md`)
+### Video (`src/pages/video/`)
 
 | Id               | Element                                    | Notes                                                                                   |
 | ---------------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
@@ -257,7 +256,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `player-error`   | "This browser cannot play this video."     | `role="alert"`.                                                                         |
 | `quality`        | the quality `<select>`                     | Option values `-1` (Auto) and the level's index.                                        |
 
-### Delivery form (`src/delivery/`, brief `page-order.md`)
+### Delivery form (`src/delivery/`)
 
 | Id                 | Element               | Notes                                                                                                     |
 | ------------------ | --------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -268,7 +267,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `confirm-buy`      | Confirm and buy       | **e2e** clicks it. Disabled until an address (1 to 200 characters) and a pin.                             |
 | `cancel-buy`       | Cancel                |                                                                                                           |
 
-### Order (`src/pages/order/`, brief `page-order.md`)
+### Order (`src/pages/order/`)
 
 | Id                 | Element                            | Notes                                                                           |
 | ------------------ | ---------------------------------- | ------------------------------------------------------------------------------- |
@@ -283,7 +282,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `poll-timeout`     | "Still processing, refresh later." | After two minutes of polling.                                                   |
 | `pay-error`        | the failed payment's message       | `role="alert"`.                                                                 |
 
-### Tracking (`src/pages/tracking/`, brief `page-tracking.md`)
+### Tracking (`src/pages/tracking/`)
 
 | Id                    | Element                                                    | Notes                                                                                                                                                                                            |
 | --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -298,7 +297,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `tracking-not-found`  | "No such shipment."                                        |                                                                                                                                                                                                  |
 | `tracking-load-error` | "The shipment didn't load. Trying again…"                  | `role="alert"`.                                                                                                                                                                                  |
 
-### Studio (`src/pages/studio/`, brief `page-studio.md`)
+### Studio (`src/pages/studio/`)
 
 | Id                      | Element                                   | Notes                                                                                                          |
 | ----------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -314,7 +313,7 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 | `upload-progress`       | the `<progress>`                          | `max` is the file's size, `value` the bytes sent.                                                              |
 | `upload-error`          | the row's error                           | `role="alert"`.                                                                                                |
 
-### My copies (`src/pages/copies/`, brief `page-copies.md`)
+### My copies (`src/pages/copies/`)
 
 | Id                | Element                       | Notes                                                                     |
 | ----------------- | ----------------------------- | ------------------------------------------------------------------------- |

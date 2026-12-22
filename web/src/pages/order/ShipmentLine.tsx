@@ -28,7 +28,7 @@ export function ShipmentLine({ orderId }: { orderId: string }) {
       answeredAt(query.state) - startedAt < SHIPMENT_POLL_LIMIT_MS
         ? SHIPMENT_POLL_INTERVAL_MS
         : false,
-    // The Angular page asked on a timer whatever the tab's visibility; so does this one, for its one minute.
+    // In a hidden tab too, for its one minute: the link should be there when the buyer looks again.
     refetchIntervalInBackground: true,
   });
 

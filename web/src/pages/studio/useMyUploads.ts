@@ -38,7 +38,7 @@ export function useMyUploads() {
       waitingSince.current ??= answered;
       return pollDelay(answered - waitingSince.current);
     },
-    // The Angular page polled whatever the tab's visibility, and a creator often waits on another tab.
+    // In a hidden tab too: a creator often waits for the worker on another tab.
     refetchIntervalInBackground: true,
   });
 }

@@ -1,10 +1,9 @@
 @import 'tailwindcss';
 
 /*
- * Tailwind makes a class of every word it finds that names a utility, in any file of the project. The old Angular app
- * and the Markdown documents are not the app: their words must not add to the style sheet of the first load.
+ * Tailwind makes a class of every word it finds that names a utility, in any file of the project. The Markdown
+ * documents are not the app: their words must not add to the style sheet of the first load.
  */
-@source not "../../_angular";
 @source not "../../*.md";
 
 /*
