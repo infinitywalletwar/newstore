@@ -19,7 +19,8 @@ export function StudioPage() {
   const videos = useQuery(queries.myVideos());
   const uploads = useMyUploads();
   const runs = useUploadRuns();
-  // The latest upload of each video, joined by `videoId`. A failed read keeps the last list (the query keeps its data).
+  // The latest upload of each video, joined by `videoId`. A failed read after the first keeps the last list (the query
+  // keeps its data); a failed first read shows no rows at all (below).
   const uploadOf = new Map(uploads.data?.map((u) => [u.videoId, u]));
   const count = videos.data?.length;
 
@@ -52,12 +53,21 @@ export function StudioPage() {
                 <StudioRowSkeleton key={i} />
               ))}
             </div>
-          ) : videos.data === undefined ? (
+          ) : videos.data === undefined || uploads.data === undefined ? (
+            // Either list missing is no list: without the uploads every row would say Draft and offer a file.
             <ErrorState
               title="Could not load your videos."
               description="The studio did not answer. It is usually back in a moment."
-              onRetry={() => void videos.refetch()}
-              retrying={videos.isFetching}
+              onRetry={() => {
+                // Only what failed is read again.
+                if (videos.data === undefined) {
+                  void videos.refetch();
+                }
+                if (uploads.data === undefined) {
+                  void uploads.refetch();
+                }
+              }}
+              retrying={videos.isFetching || uploads.isFetching}
             />
           ) : videos.data.length === 0 ? (
             <EmptyState

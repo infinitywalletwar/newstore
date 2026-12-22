@@ -336,6 +336,29 @@ describe('studio', () => {
     expect(screen.queryByText('You have no videos yet.')).toBeNull();
   });
 
+  it('Studio_offers_no_file_until_the_uploads_have_loaded', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, json([myVideo()]));
+    api.on(UPLOADS, problem(503));
+    renderPage(<StudioPage />, { path: '/studio' });
+    await advance(0);
+
+    // Without its upload a row would say Draft and offer a file for a video that may already have one.
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load your videos.');
+    expect(screen.queryByTestId('studio-row')).toBeNull();
+    expect(screen.queryByTestId('upload-file')).toBeNull();
+
+    // Try again reads what failed, and only that.
+    api.on(UPLOADS, json([summary({ status: 'Published' })]));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await advance(0);
+
+    expect(screen.getByTestId('upload-status')).toHaveTextContent(/^Published$/);
+    expect(screen.queryByTestId('upload-file')).toBeNull();
+    expect(api.calls(VIDEOS)).toHaveLength(1);
+    expect(api.calls(UPLOADS)).toHaveLength(2);
+  });
+
   it('Studio_keeps_the_videos_when_a_reload_fails', async () => {
     const { api } = await open([myVideo()], []);
     type('new-video-title', 'Rye');
