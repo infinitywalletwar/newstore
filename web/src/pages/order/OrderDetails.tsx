@@ -1,0 +1,153 @@
+import type { ReactNode } from 'react';
+import type { Order } from '../../api/models';
+import { Badge } from '../../ui/Badge';
+import { Card } from '../../ui/Card';
+import { formatDateTime } from '../../ui/format';
+import { Notice } from '../../ui/Notice';
+import { PageHeader } from '../../ui/PageHeader';
+import { Price } from '../../ui/Price';
+import { ORDER_STATUS, StatusChip } from '../../ui/StatusChip';
+import { OrderSteps } from './OrderSteps';
+import { PayAction } from './PayAction';
+import { ShipmentLine } from './ShipmentLine';
+import { TextLink } from './TextLink';
+
+/** The page's column: an order is a few lines, so it is narrower than a grid of videos. Every state uses it. */
+export const ORDER_COLUMN = 'mx-auto w-full max-w-5xl';
+/** The two columns of the page from `lg` up: the order's status, and its summary. The skeleton uses the same. */
+export const ORDER_GRID = 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]';
+
+const FORMAT_LABELS: Record<string, string> = { Dvd: 'DVD', Usb: 'USB' };
+
+export interface OrderDetailsProps {
+  order: Order;
+  /** The last poll failed: the status shown is the last one that arrived. */
+  refreshFailed: boolean;
+  /** The page stopped asking (two minutes) while the status still moves by itself. */
+  timedOut: boolean;
+}
+
+/** An order that loaded: what happens now on the left, what was bought on the right. */
+export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsProps) {
+  const { tone, live } = ORDER_STATUS[order.status];
+  return (
+    <div className={ORDER_COLUMN}>
+      <PageHeader back={{ to: `/videos/${order.videoId}`, label: 'Back to the video' }} title="Your order" />
+      <div className={ORDER_GRID}>
+        <Card padding="lg" className="flex flex-col gap-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <StatusChip data-testid="order-status" tone={tone} live={live} className="self-start">
+              {order.status}
+            </StatusChip>
+            <OrderSteps status={order.status} />
+          </div>
+          <StatusBody order={order} />
+          {refreshFailed && (
+            <Notice tone="warning" data-testid="refresh-failed">
+              Couldn&apos;t refresh the status; trying again.
+            </Notice>
+          )}
+          {timedOut && <Notice data-testid="poll-timeout">Still processing, refresh later.</Notice>}
+        </Card>
+
+        <Card>
+          <h2 className="eyebrow">Summary</h2>
+          <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 text-sm">
+            <dt className="text-ink-muted">Edition</dt>
+            <dd className="justify-self-end">
+              <Badge>{FORMAT_LABELS[order.format] ?? order.format}</Badge>
+            </dd>
+            <dt className="text-ink-muted">Price</dt>
+            <dd className="justify-self-end">
+              <Price value={order.price} />
+            </dd>
+            <dt className="text-ink-muted">Order</dt>
+            <dd className="truncate text-right font-mono text-xs text-ink-muted" title={order.id}>
+              {order.id}
+            </dd>
+          </dl>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/** What the status means for the buyer, and what they can do about it. */
+function StatusBody({ order }: { order: Order }) {
+  switch (order.status) {
+    case 'Reserved':
+      return (
+        <div className="flex flex-col gap-6">
+          <Headline title="Your copy is on hold.">
+            Held for you until <HeldUntil order={order} />. Pay before then and the copy number is yours.
+          </Headline>
+          <PayAction orderId={order.id} price={order.price} />
+        </div>
+      );
+    case 'Paying':
+      return (
+        <Headline title="Waiting for the payment.">
+          Held until <HeldUntil order={order} />.
+        </Headline>
+      );
+    case 'Completed':
+      return (
+        <>
+          <div className="flex animate-rise-in flex-col gap-2">
+            <p className="eyebrow">Your copy number</p>
+            <p className="flex items-baseline gap-1 font-bold tracking-tight text-accent">
+              <span aria-hidden="true" className="text-2xl text-accent/60">
+                #
+              </span>
+              <span data-testid="copy-number" className="tabular text-4xl">
+                {order.copyNumber}
+              </span>
+            </p>
+            <p className="text-sm text-ink-muted">
+              {order.format === 'Dvd' ? (
+                'Numbered for you. It goes to the address you gave.'
+              ) : (
+                <>
+                  Numbered for you. Download it from <TextLink to="/me/copies">My copies</TextLink>.
+                </>
+              )}
+            </p>
+          </div>
+          {order.format === 'Dvd' && <ShipmentLine orderId={order.id} />}
+        </>
+      );
+    case 'Expired':
+      return (
+        <Headline title="The hold ended before the payment arrived.">
+          Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
+        </Headline>
+      );
+    case 'Failed':
+      return (
+        <Headline title="The payment failed.">
+          Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
+        </Headline>
+      );
+    case 'Refunding':
+      return <Headline title="Your payment is being refunded.">It arrived after the hold had ended.</Headline>;
+    case 'Refunded':
+      return <Headline title="Your payment was refunded.">It arrived after the hold had ended.</Headline>;
+  }
+}
+
+function Headline({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">{title}</h2>
+      <p className="text-base text-ink-muted">{children}</p>
+    </div>
+  );
+}
+
+function HeldUntil({ order }: { order: Order }) {
+  return (
+    <time data-testid="reserved-until" dateTime={order.reservedUntil} className="font-medium text-ink">
+      {formatDateTime(order.reservedUntil)}
+    </time>
+  );
+}
