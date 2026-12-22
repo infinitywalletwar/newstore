@@ -134,7 +134,7 @@ The rows are `GET /api/me/videos` joined with `GET /api/me/uploads` by `videoId`
 
 `GET /api/channels/{slug}?page=` (`src/Services/Catalog/Channels/ChannelEndpoints.cs:25-52`) answers the channel (`id`, `name`, `slug`, `description`) and `videos`, a `PagedResult` of its published videos, newest first (`VideoQueries.cs:44-54`), 20 to a page (`Paging.cs:9`). An unknown slug is a 404 "Channel not found." (line 48). The page keeps `page` in the address and shows the grid with `VideoCard channelLink={false}` and `Pager`, as the home page does.
 
-Catalog caches each page of a channel for 60 seconds (ADR 0009), so a video published a moment ago can be missing for up to a minute. The page does not poll for it.
+Catalog caches each page of a channel for 60 seconds and drops a channel's entries when one of its videos is published (`src/Services/Catalog/Videos/VideoPublishedHandler.cs:56`). With more than one Catalog instance, another instance's in-process cache "still serve[s] the old entry until the 60 seconds pass" (ADR 0009, Consequences), so a video published a moment ago can be missing for up to a minute. The page does not poll for it.
 
 **The home list gets no new filter or sort.** `GET /api/videos` takes `q`, `page` and `pageSize` and nothing else (`src/Services/Catalog/Videos/VideoEndpoints.cs:17-22`); it orders by text rank for a search and by `publishedAt` otherwise (`VideoQueries.cs:26-36`). Sorting or filtering one page of 20 in the browser would misorder the whole list, so the home page offers only what the service does. Its search already finds a channel by name (`VideoQueries.cs:25`).
 
