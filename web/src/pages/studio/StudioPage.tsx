@@ -32,7 +32,7 @@ export function StudioPage() {
         description="Create a video, then upload its file. A large file goes up in parts, and an upload that stopped goes on from where it was."
       />
       <div className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[22rem_minmax(0,1fr)]">
-        <CreateVideoForm className="lg:sticky lg:top-24" />
+        <CreateVideoForm />
 
         <section aria-labelledby="your-videos-heading" className="min-w-0">
           <div className="mb-4 flex items-baseline justify-between gap-4">

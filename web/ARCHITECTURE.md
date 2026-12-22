@@ -312,6 +312,13 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 | `cancel-upload`         | Cancel upload                             |                                                                                                                |
 | `upload-progress`       | the `<progress>`                          | `max` is the file's size, `value` the bytes sent.                                                              |
 | `upload-error`          | the row's error                           | `role="alert"`.                                                                                                |
+| `channel-step`          | the "Open your channel" `<fieldset>`      | Shown in the form when Catalog refused the video with `no-channel`. Its name is its legend.                    |
+| `channel-name`          | the channel's name `<input>`              | `maxlength` 80. Has the focus when the step appears.                                                           |
+| `channel-slug`          | the channel's slug `<input>`              | Suggested from the name until edited. `slug-taken` and the slug's validation message show at it.               |
+| `channel-description`   | the channel's description `<textarea>`    | Optional.                                                                                                      |
+| `open-channel`          | Open channel and create video (submit)    | Disabled while the title, the name or the slug is blank.                                                       |
+| `cancel-channel`        | Not now                                   | Back to the video form, which then shows the problem's title.                                                  |
+| `channel-error`         | the step's error                          | `role="alert"`: a 4xx's title, or "Could not open the channel. Try again."                                     |
 
 ### My copies (`src/pages/copies/`)
 
