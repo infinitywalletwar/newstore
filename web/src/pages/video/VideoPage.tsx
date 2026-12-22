@@ -223,9 +223,10 @@ function DeliveryFormSkeleton() {
         <Skeleton className="h-10" />
       </div>
       <Skeleton shape="lg" className="h-56 sm:h-64" />
-      <div className="flex justify-end gap-2">
-        <Skeleton className="h-10 w-24" />
-        <Skeleton className="h-10 w-36" />
+      {/* The form's buttons: stacked on a phone, side by side from `sm` up. */}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Skeleton className="h-10 sm:w-24" />
+        <Skeleton className="h-10 sm:w-36" />
       </div>
     </div>
   );
