@@ -100,10 +100,24 @@ describe('app shell', () => {
   });
 
   it('A_lazy_page_loads_inside_the_shell', async () => {
-    api({ isAuthenticated: false });
+    const fake = api({ isAuthenticated: false });
+    fake.on(
+      'GET /api/videos/v1',
+      json({
+        id: 'v1',
+        title: 'Sourdough',
+        description: 'Bread',
+        durationSeconds: 60,
+        publishedAt: '2026-01-01T00:00:00Z',
+        channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
+        thumbnailUrl: null,
+        playbackUrl: null,
+      }),
+    );
+    fake.on('GET /api/videos/v1/editions', json([]));
     renderApp('/videos/v1');
 
-    expect(await screen.findByTestId('page-placeholder')).toHaveTextContent('v1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sourdough' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'newstore' })).toHaveAttribute('href', '/');
   });
 
