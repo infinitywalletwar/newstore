@@ -1,4 +1,4 @@
-import { HttpTransportType, type HubConnection, HubConnectionBuilder } from '@microsoft/signalr';
+import { HttpTransportType, type HubConnection, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import { api } from '../../api/endpoints';
 import { isStatus } from '../../api/http';
 import type { PositionMessage, ShipmentDetails } from '../../api/models';
@@ -110,6 +110,9 @@ class TrackingSession implements TrackingSubscription {
     // The browser sends the session cookie with the upgrade by itself. A WebSocket can't carry a header anyway.
     const connection = new HubConnectionBuilder()
       .withUrl('/api/hubs/tracking', { transport: HttpTransportType.WebSockets, skipNegotiation: true })
+      // Warnings and errors only. Without this the client logs at Information (`createLogger` in its Utils.js): a line
+      // in the buyer's console for every connect and disconnect.
+      .configureLogging(LogLevel.Warning)
       .withAutomaticReconnect({
         nextRetryDelayInMilliseconds: (context) => {
           // Called once when the connection drops (count 0), then after each failed attempt, which may have been a 401.

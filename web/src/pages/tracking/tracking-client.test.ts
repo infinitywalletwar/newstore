@@ -1,4 +1,4 @@
-import { HttpTransportType } from '@microsoft/signalr';
+import { HttpTransportType, LogLevel } from '@microsoft/signalr';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { details, hub, unauthorized } from './fakes';
@@ -24,6 +24,15 @@ describe('tracking client', () => {
     expect(builder.url).toBe('/api/hubs/tracking');
     expect(builder.options).toEqual({ transport: HttpTransportType.WebSockets, skipNegotiation: true });
     expect(hub.at(0).invoke).toHaveBeenCalledWith('Track', 's1');
+    await subscription.stop();
+  });
+
+  it('Tracking_client_logs_warnings_and_errors_only', async () => {
+    fakeApi();
+    const [subscription] = await Promise.all([track('s1', handlers()), tick()]);
+
+    // The client's own default is Information: a line in the console for every connect and disconnect.
+    expect(hub.at(0).builder.logLevel).toBe(LogLevel.Warning);
     await subscription.stop();
   });
 

@@ -24,6 +24,7 @@ class FakeBuilder {
   url = '';
   options: unknown;
   reconnect: RetryPolicy | undefined;
+  logLevel: number | undefined;
 
   withUrl(url: string, options: unknown) {
     this.url = url;
@@ -33,6 +34,11 @@ class FakeBuilder {
 
   withAutomaticReconnect(reconnect: RetryPolicy) {
     this.reconnect = reconnect;
+    return this;
+  }
+
+  configureLogging(logLevel: number) {
+    this.logLevel = logLevel;
     return this;
   }
 
@@ -122,9 +128,16 @@ export const hub = {
   },
 };
 
-/** What `import { ... } from '@microsoft/signalr'` gives the code under test. `WebSockets` is 1, as in the real enum. */
+/**
+ * What `import { ... } from '@microsoft/signalr'` gives the code under test. `WebSockets` is 1 and the log levels are
+ * 2 and 3, as in the real enums.
+ */
 export function fakeSignalRModule() {
-  return { HubConnectionBuilder: FakeBuilder, HttpTransportType: { WebSockets: 1 } };
+  return {
+    HubConnectionBuilder: FakeBuilder,
+    HttpTransportType: { WebSockets: 1 },
+    LogLevel: { Information: 2, Warning: 3 },
+  };
 }
 
 // The shipments the tracking tests share.
