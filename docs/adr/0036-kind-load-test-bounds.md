@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below).
+Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below). Amended on 2026-12-23: kind's burst is 250 buyers, the bounds unchanged ("kind's burst is 250 buyers", below).
 
 ## Date
 
@@ -35,10 +35,10 @@ On the Intel Xeon 6975P-C runners the Job's burst collapsed in 6 of 6 runs (5003
 
 ## Decision
 
-**kind runs a lighter load; the bounds stay CI's.** `deploy/kind/k6-job.yaml` sets `BUYERS=500` (the burst: 500 buyers for 10 copies) and `STEADY_RATE=100` (100 buys a second, 200 VUs), with `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival. `last-copy.js` reads both (defaults 1,000 and 300), so Compose and the Mac run the full load unchanged, and the full load stays their gate. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (990 by default, 490 on kind).
+**kind runs a lighter load; the bounds stay CI's.** `deploy/kind/k6-job.yaml` sets `BUYERS=500` (the burst: 500 buyers for 10 copies) and `STEADY_RATE=100` (100 buys a second, 200 VUs), with `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival. `last-copy.js` reads both (defaults 1,000 and 300), so Compose and the Mac run the full load unchanged, and the full load stays their gate. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (990 by default, 490 on kind). (Since 2026-12-23 `BUYERS=250`, so 240 on kind: "kind's burst is 250 buyers" below.)
 
 - **The steady rate is a third.** The steady load misses its bound because of its rate: 300 buys a second on a saturated 4-CPU runner. A third leaves CPU headroom and keeps the latency rule meaningful.
-- **The burst is half.** The burst's size is its arrival rate: every buyer presses Buy at the same moment. 500 buyers for 10 copies keep the race real: 490 must lose cleanly, and the copy numbers must still be 1 to 10. Fewer buyers also means fewer sign-ins before it (Keycloak used up to 1.2 cores for them).
+- **The burst is half.** The burst's size is its arrival rate: every buyer presses Buy at the same moment. 500 buyers for 10 copies keep the race real: 490 must lose cleanly, and the copy numbers must still be 1 to 10. Fewer buyers also means fewer sign-ins before it (Keycloak used up to 1.2 cores for them). (Halved again on 2026-12-23, to 250: below.)
 
 **Measured with the lighter load** (GitHub's runners):
 
@@ -119,3 +119,36 @@ The split moved the latency gate off the stalled path, but the stall breaks the 
 - On an AWS runner a regression that only the in-cluster path shows passes unseen; the warning keeps the Job's result in the run's summary. The rule goes when #261 is fixed.
 - The interview question this answers: "A test fails on some CI machines for a known infrastructure reason. Do you skip it there, and how do you keep that from hiding a real failure?"
 
+
+## kind's burst is 250 buyers (the owner, 2026-12-23)
+
+### Context
+
+Since the split, kind's latency gate is k6 on the runner through the front door, with 500 buyers. Its burst's reserve p99 (`http_req_duration{name:reserve}`, bound `BURST_P99_MS=8000`) in the 17 runs of `kind-smoke` from 50890922096 to 51142346253, read from each job log:
+
+| The runner's cloud | Runs | Burst p99, lowest to highest |
+|---|---|---|
+| AWS (Intel Xeon 6975P-C) | 8 | 3.17, 3.45, 3.51, 3.55, 3.69, 3.99, 4.25, 4.48 s |
+| Azure (AMD EPYC 9V74, 9V45 and 7763; Intel Xeon 6973P-C and Platinum 8573C) | 9 | 3.28, 5.17, 5.29, 5.41, 5.53, 6.25, 6.50, 7.11, 8.02 s |
+
+Run 51142346253 attempt 1 (head f9810d9, a commit that changed only documents; Azure, AMD EPYC 9V74) failed at 8.02 s: "thresholds on metrics 'http_req_duration{name:reserve}' have been crossed". Correctness held in that run: 10 copies confirmed, 490 sold out, 0 of 3,832 requests failed, no 5xx, no dropped arrival. Its rerun passed at 7.11 s. The steady load kept its room in all 17 runs (p99 26.7 ms to 1.42 s against 3.5 s). Why the burst is slower on the Azure-hosted runners is not measured.
+
+### Decision
+
+- **kind's burst is 250 buyers.** `deploy/kind/k6-job.yaml` sets `BUYERS=250`, and `k6-front-door.sh` takes the Job's environment, so the front door's run and the Job carry the same burst. `sold_out` follows by itself: every buyer but the 10 winners, 240.
+- **Nothing else changes.** The bounds stay `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival; `STEADY_RATE` stays 100; every correctness threshold stays. The script needs no other change: `sold_out` is `BUYERS - COPIES`, and the steady load's VUs follow `STEADY_RATE` alone (2 × 100).
+- **Compose and the Mac keep the full load,** 1,000 buyers and 300 buys a second, the script's defaults.
+- `tests/load/check-thresholds.sh` pins it: with the Job's environment, and with the front door's options, k6 reads 250 buyers, 100 buys a second and `sold_out` `count==240`; with the defaults, 1,000 buyers and 300 a second.
+
+**Why.** A bound is worth having when a run over it says the code got slower. With 500 buyers, unchanged code on Azure-hosted runners spread from 3.28 to 8.02 s, and the run over the bound was on a commit that changed only documents and passed on its rerun: on those runners the gate had become a coin toss. The burst's size is its arrival rate, because every buyer presses Buy at the same moment, so halving the buyers halves the rate, and the 8 s bound stays a real bound. 240 buyers still lose the race for 10 copies, so the race stays real. This is the lever the Consequences above name: the load, not the bounds. The only measurement with 250 buyers before this change is the Job's, when it still gated latency: 1.71 and 1.70 s, against 1.96 s with 500, on an AMD EPYC 9V45 runner (run 50795608627, the table above).
+
+### Alternatives considered
+
+- **Raise the burst's bound to 12 s and keep 500 buyers.** The worst run so far, 8.02 s, would pass with room. But on the AWS-hosted runners, where the burst took 3.17 to 4.48 s, a burst 2.7 times slower than the slowest of them would still pass, and kind's bound would no longer be `compose-smoke`'s 8 s.
+- **Merge as it is and rerun a red run.** Nothing changes now. But one Azure run in nine failed on unchanged code and two more took 6.50 and 7.11 s, so red runs would come back, and a gate that turns green on a rerun teaches everyone to rerun it rather than read it.
+
+### Consequences
+
+- On kind the burst proves the last copy with 250 buyers for 10 copies; the 1,000-buyer burst is proved on Compose (`compose-smoke` and the Mac).
+- The gate's runs with 250 buyers are in Task 11's pull request (#259).
+- The interview question this answers: "Your latency gate fails now and then on the slower CI runners, on commits that change no code. Do you raise the bound, shrink the load or rerun until green, and what does each cost?"

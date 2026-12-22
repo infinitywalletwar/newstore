@@ -44,7 +44,12 @@ CI's `kind-smoke` runs the front door's first, then the Job, after the smoke che
 
 `LATENCY_BOUNDS` is `on` by default (`off` drops the two p99 bounds and `dropped_iterations` and keeps every correctness threshold; any other value stops the script). `tests/load/check-thresholds.sh` checks what each place gates on with `k6 inspect`, without a stack (CI's `charts` job runs it).
 
-**kind runs a lighter load under CI's bounds** (the owner, 2026-12-21): `deploy/kind/k6-job.yaml` sets `BUYERS=500` (500 buyers for the 10 copies) and `STEADY_RATE=100` (100 buys a second, 200 VUs). The script's defaults stay 1,000 buyers and 300 buys a second, so Compose and the Mac run the full load with every bound. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (490 on kind).
+**kind runs a lighter load under CI's bounds** (the owner, 2026-12-21): `deploy/kind/k6-job.yaml` sets `BUYERS=250` (250 buyers for the 10 copies, since 2026-12-23; 500 before) and `STEADY_RATE=100` (100 buys a second, 200 VUs). The script's defaults stay 1,000 buyers and 300 buys a second, so Compose and the Mac run the full load with every bound. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (240 on kind).
+
+**The burst went from 500 to 250 buyers** (the owner, 2026-12-23; ADR 0036, "kind's burst is 250 buyers"). With 500, the front door's burst p99 in 17 runs was 3.17 to 4.48 s on the AWS-hosted runners (8 runs) and 3.28 s once, then 5.17 to 8.02 s, on the Azure-hosted ones (9 runs). Run 51142346253 failed at 8.02 s against the 8 s bound on a commit that changed only documents, with every correctness threshold met, and passed at 7.11 s on its rerun.
+- Why: the bound must stay a real bound. On the slow runners it had become a coin toss on unchanged code; half the buyers is half the burst's arrival rate, and 240 losers still make the race real.
+- Alternatives: raise `BURST_P99_MS` to 12 s for kind (a burst 2.7 times slower than the slowest AWS run would pass, and kind's bound would differ from `compose-smoke`'s), or merge as it is and rerun each red run (a gate that turns green on a rerun stops being read).
+- Interview: "Your latency gate fails now and then on the slower CI runners, on commits that change no code. Do you raise the bound, shrink the load or rerun until green, and what does each cost?"
 
 Why: one 4-CPU CI runner hosts the whole cluster (about 40 pods). With the full load the runner read 0 % idle with up to 98 runnable threads, Postgres's sessions waited on the WAL flush, and the steady p99 was 4.6 to 11.6 s with up to 3,459 arrivals not started (ADR 0036 has the eight runs). Measured with the lighter load:
 
