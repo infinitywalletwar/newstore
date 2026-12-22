@@ -16,6 +16,8 @@ const INITIAL: SessionState = { user: SIGNED_OUT, ready: false, notice: null };
 
 let state = INITIAL;
 let loading: Promise<void> | undefined;
+/** An API call has answered 401 since the page loaded: whatever `/auth/user` says afterwards, nobody is signed in. */
+let heardUnauthorized = false;
 const listeners = new Set<() => void>();
 
 function set(change: Partial<SessionState>): void {
@@ -42,10 +44,16 @@ export const session = {
     return () => listeners.delete(listener);
   },
 
-  /** Loads `/auth/user` once; every later call returns the same promise. A failed load means signed out. */
+  /**
+   * Loads `/auth/user` once; every later call returns the same promise. A failed load means signed out.
+   *
+   * A page without a guard (an order) reads the API while this is still on its way, and the gateway can answer
+   * "authenticated" here and 401 there: the cookie is good, the token behind it could not be refreshed. Whichever
+   * comes last, the 401 wins: the answer must not sign back in someone the API has just refused.
+   */
   load(): Promise<void> {
     loading ??= http.get<SessionUser>('/auth/user').then(
-      (user) => set({ user, ready: true }),
+      (user) => set({ user: heardUnauthorized ? SIGNED_OUT : user, ready: true }),
       () => set({ user: SIGNED_OUT, ready: true }),
     );
     return loading;
@@ -64,6 +72,7 @@ export const session = {
 
   /** Any API 401 means there is no session. `session-expired` also tells the user why. */
   handleUnauthorized(problem: Problem | null): void {
+    heardUnauthorized = true;
     set({
       user: SIGNED_OUT,
       notice: problem?.type?.endsWith('session-expired') ? 'Your session ended. Sign in again.' : state.notice,
@@ -73,6 +82,7 @@ export const session = {
   /** Tests only: back to "nothing loaded yet". */
   reset(): void {
     loading = undefined;
+    heardUnauthorized = false;
     set(INITIAL);
   },
 };

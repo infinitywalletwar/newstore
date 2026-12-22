@@ -47,6 +47,30 @@ describe('auth', () => {
     expect(session.getState().notice).toBe('Your session ended. Sign in again.');
   });
 
+  it('A_401_heard_while_the_user_loads_is_not_undone_by_the_answer', async () => {
+    // A page that needs no guard (an order) reads the API while `/auth/user` is still on its way. The gateway can say
+    // "authenticated" there and still answer the API 401: the cookie is good, the token behind it is not.
+    const api = fakeApi();
+    const user = api.hold('GET /auth/user');
+    api.on(
+      'GET /api/orders/o1',
+      problem(401, { type: 'urn:newstore:problem:session-expired', title: 'Your session ended. Sign in again.' }),
+    );
+    const loading = session.load();
+    await user.request;
+
+    await expect(http.get('/api/orders/o1')).rejects.toThrow();
+    user.respond(json(ann));
+    await loading;
+
+    // The header and the notice agree: nobody is signed in.
+    expect(session.getState()).toMatchObject({
+      ready: true,
+      user: { isAuthenticated: false },
+      notice: 'Your session ended. Sign in again.',
+    });
+  });
+
   it('A_plain_401_signs_out_without_a_note', async () => {
     const api = fakeApi();
     api.on('GET /auth/user', json(ann));
