@@ -76,6 +76,18 @@ describe('mock api', () => {
     expect(answer.flags).toEqual([]);
   });
 
+  it('An_id_of_session_expired_answers_as_an_ended_session', () => {
+    const { call } = setup();
+
+    for (const route of [
+      'GET /api/orders/session-expired',
+      'GET /api/shipments/session-expired',
+      'POST /api/orders/session-expired/pay',
+    ]) {
+      expect(call(route), route).toMatchObject({ status: 401, body: { type: 'urn:newstore:problem:session-expired' } });
+    }
+  });
+
   it('Empty_and_error_flags_change_every_list', () => {
     const { call } = setup();
 

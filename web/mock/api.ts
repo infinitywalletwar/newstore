@@ -375,6 +375,11 @@ export function respond(world: World, request: MockRequest): MockResponse | null
   if (request.flags.has('error') && request.method === 'GET' && request.path.startsWith('/api/')) {
     return problem(503, 'unavailable', 'The service is not available. Try again in a moment.');
   }
+  // An id of `session-expired` (/orders/session-expired, /shipments/session-expired) is the gateway's answer for a
+  // session that ended on its own: the way to see what a page and the shell do then.
+  if (request.path.startsWith('/api/') && request.path.split('/').includes('session-expired')) {
+    return problem(401, 'session-expired', 'Your session ended. Sign in again.');
+  }
   for (const [route, handler] of ROUTES) {
     const params = match(route, request.method, request.path);
     if (params) {
