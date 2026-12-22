@@ -65,6 +65,17 @@ describe('mock api', () => {
     expect(call('GET /auth/logout').flags).toEqual(['signed-out']);
   });
 
+  it('Signing_in_from_an_address_with_the_signed_out_flag_does_not_come_back_signed_out', () => {
+    const { call } = setup();
+
+    const answer = call(`GET /auth/login?returnUrl=${encodeURIComponent('/studio?mock=signed-out&tab=1')}`, {
+      flags: ['signed-out'],
+    });
+
+    expect(answer.headers?.Location).toBe('/studio?tab=1');
+    expect(answer.flags).toEqual([]);
+  });
+
   it('Empty_and_error_flags_change_every_list', () => {
     const { call } = setup();
 

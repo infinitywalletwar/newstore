@@ -1,0 +1,89 @@
+# The web app
+
+newstore's browser app: React with TypeScript, built by Vite. ADR 0037 (`docs/adr/0037-the-web-app-in-react.md`) says why; `ARCHITECTURE.md` in this folder is the map for anyone who writes a page.
+
+Node 26.12.1 or later. Every command runs in `web/`.
+
+## Commands
+
+| Command                   | What it does                                                                                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm ci --ignore-scripts` | Installs exactly what `package-lock.json` lists. No package's install script runs (`.npmrc` says so as well).                                        |
+| `npm run start:mock`      | The app on http://localhost:4201 with every API call answered from fixtures. Nothing else has to run. See [the mock API](#the-mock-api).             |
+| `npm start`               | The app on https://localhost:4200 against the local stack: `/api`, `/auth` and the sign-in callbacks go to the front door on https://localhost:8443. |
+| `npm test`                | The unit tests: Vitest in jsdom, no browser. `npm run test:watch` reruns them on a change; `npx vitest run src/pages/home` runs one folder.          |
+| `npm run lint`            | ESLint.                                                                                                                                              |
+| `npm run format:check`    | Prettier's check; `npm run format` rewrites the files.                                                                                               |
+| `npm run build`           | Type-checks (`tsc -b`), then bundles into `dist/`. Fails when the first load passes 500 kB or contains Leaflet, hls.js or the SignalR client.        |
+
+CI's `web` job runs `npm ci --ignore-scripts`, the lint, the format check, the tests and the build. Run the last four before a commit.
+
+`npm start` needs the stack (`docker compose up -d --wait` in the repository's root). Its certificate is self-signed, so the browser warns once. The dev server answers on HTTPS because the session cookie has the `__Host-` prefix, which a browser accepts only from an HTTPS page (ADR 0024); it keeps port 4200 because the realm and the gateway list `https://localhost:4200`.
+
+## What the build prints
+
+```
+[plugin newstore:bundle-budget] first load: 419.2 kB of 500.0 kB (JavaScript and CSS, not compressed)
+  assets/index-<hash>.js                         378.4 kB
+  assets/index-<hash>.css                         40.8 kB
+```
+
+The first load is the entry chunk, every chunk it imports statically, and their style sheets (`build/bundle-budget.ts`). A page other than the home page is a chunk of its own and is not in it.
+
+## The mock API
+
+`npm run start:mock` is for looking at a page: its layout, its states, a click through a purchase. It is the Vite dev server with one more plugin (`mock/`), which answers `/api`, `/auth` and the tracking hub from data in memory. Restarting the server puts the data back. No build contains it, and it proves nothing: the proof that the app works is `tests/e2e` against the real stack.
+
+### Switching the visitor
+
+Add `?mock=` to any address of the app. The flags are kept in a cookie until you change them.
+
+| Address                  | The visitor                                                                         |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `/?mock=`                | Signed in as Ada Buyer, everything has data. The default.                           |
+| `/?mock=signed-out`      | Signed out. "Sign in" in the header signs in and comes back.                        |
+| `/?mock=empty`           | Every list is empty.                                                                |
+| `/?mock=error`           | Every read of the API answers 503, as the front door does when the gateway is down. |
+| `/?mock=slow`            | Every API call takes 1.2 s longer: the skeletons stay on screen.                    |
+| `/?mock=signed-out,slow` | Flags combine with commas.                                                          |
+
+### Addresses worth opening
+
+| Address                                                                                                                                | What it shows                                                                                                                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                                                                                                                    | 26 videos on two pages. `v5` and `v11` have no thumbnail; `v8`'s thumbnail is a broken link.                                                                                                              |
+| `/?q=zeppelin`                                                                                                                         | A search that finds nothing.                                                                                                                                                                              |
+| `/videos/v1`                                                                                                                           | Digital and DVD on sale, USB sold out. The player plays a public HLS test stream (it needs the internet).                                                                                                 |
+| `/videos/v2`                                                                                                                           | The last 2 DVD copies of 10.                                                                                                                                                                              |
+| `/videos/v3`, `/videos/v4`                                                                                                             | Digital only; nothing for sale.                                                                                                                                                                           |
+| `/videos/v5`, `/videos/v8`                                                                                                             | Still being processed (no player); a playlist that is missing (the player's error).                                                                                                                       |
+| `/videos/nope`                                                                                                                         | A 404.                                                                                                                                                                                                    |
+| `/orders/reserved`, `paying`, `completed-digital`, `completed-dvd`, `completed-dvd-late`, `expired`, `failed`, `refunding`, `refunded` | One order in every status. These never change. `completed-dvd` has a shipment; `completed-dvd-late` never gets one.                                                                                       |
+| Buy on a video's page                                                                                                                  | A new order: Pay opens a mock checkout with one button, and the order completes 3 s after it. A DVD's shipment appears 4 s later and drives for 40 s. Buying the USB edition of `v1` is a 409 "Sold out." |
+| `/shipments/moving`                                                                                                                    | A courier that drives the same trip about once a minute, pushed over the mock's SignalR hub. Reload to see it again.                                                                                      |
+| `/shipments/delivered`, `/shipments/nope`                                                                                              | A delivered shipment; a 404.                                                                                                                                                                              |
+| `/studio`                                                                                                                              | A row in every upload state. A new upload is "processed" 6 s after its last part; a file whose name contains `broken` fails as `unreadable`.                                                              |
+| `/me/copies`                                                                                                                           | Four copies: a DVD on its way, a digital one to download, a delivered DVD, a USB.                                                                                                                         |
+
+### A screenshot without opening a browser
+
+With the mock running, the installed Chrome takes one in headless mode. Use a throwaway profile, so your own Chrome is left alone:
+
+```sh
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+  --user-data-dir="$(mktemp -d)" --window-size=1440,900 --virtual-time-budget=6000 \
+  --screenshot=home.png "http://localhost:4201/?mock=signed-out"
+```
+
+Headless Chrome's window is never narrower than 500 px (measured on Chrome 159: `--window-size=390,844` gives `innerWidth` 500). For a phone, `/mock-frame` shows the app in a frame of the width you ask for, centred in the window:
+
+```sh
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+  --user-data-dir="$(mktemp -d)" --window-size=500,844 --virtual-time-budget=6000 \
+  --screenshot=phone.png "http://localhost:4201/mock-frame?width=390&height=844&src=%2F%3Fmock%3Dsigned-out"
+sips -c 844 390 phone.png   # cuts the middle 390 px out of the 500
+```
+
+## The Angular app
+
+`_angular/` is the app this one replaces, kept as the behaviour spec of each page until that page is ported. Nothing installs, builds, lints or tests it. It is deleted with the last ported page.

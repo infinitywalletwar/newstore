@@ -78,14 +78,18 @@ const list =
 const ROUTES: [string, Handler][] = [
   // --- The gateway's own: the session (ADR 0015). Signed out is a normal 200. ---
   ['GET /auth/user', (request) => json(request.flags.has('signed-out') ? { isAuthenticated: false } : USER)],
-  // The real sign-in goes through Keycloak; here it just flips the flag and comes back.
+  // The real sign-in goes through Keycloak; here it just flips the flag and comes back. `mock` is dropped from the
+  // address it returns to: `/studio?mock=signed-out` would sign the visitor out again, and the guard would loop.
   [
     'GET /auth/login',
-    (request) =>
-      redirect(
-        request.query.get('returnUrl') ?? '/',
+    (request) => {
+      const back = new URL(request.query.get('returnUrl') ?? '/', 'http://localhost');
+      back.searchParams.delete('mock');
+      return redirect(
+        back.pathname + back.search,
         [...request.flags].filter((f) => f !== 'signed-out'),
-      ),
+      );
+    },
   ],
   ['GET /auth/logout', (request) => redirect('/', [...request.flags, 'signed-out'])],
 
