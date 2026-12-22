@@ -3,7 +3,7 @@ import * as L from 'leaflet';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DeliveryDetails, GeoPoint } from '../api/models';
 import { queries } from '../api/queries';
-import { createMap, pinIcon } from '../maps/leaflet-map';
+import { createMap, pinOptions } from '../maps/leaflet-map';
 import { Button } from '../ui/Button';
 import { cx } from '../ui/cx';
 import { Field, Input } from '../ui/Field';
@@ -71,7 +71,7 @@ export function DeliveryForm({ busy, onConfirm, onCancel }: DeliveryFormProps) {
       if (marker) {
         marker.setLatLng([lat, lng]);
       } else {
-        marker = L.marker([lat, lng], { icon: pinIcon('destination') }).addTo(map);
+        marker = L.marker([lat, lng], pinOptions('destination')).addTo(map);
       }
     };
     map.on('click', (event: L.LeafletMouseEvent) => drop(event.latlng));

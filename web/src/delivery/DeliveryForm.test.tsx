@@ -62,6 +62,8 @@ describe('delivery form', () => {
     expect(pin()).toHaveTextContent('52.52190, 13.41320');
     expect(confirm()).toBeEnabled();
     expect(leaflet.markers[0]?.options.icon.options.className).toContain('map-pin-destination');
+    // The pin is no stop for the Tab key: it has no action and Leaflet would give it no name.
+    expect(leaflet.markers[0]?.options.keyboard).toBe(false);
 
     // A second click moves the one marker.
     clickMap(52.5, 13.4);

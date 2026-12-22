@@ -29,12 +29,23 @@ const PIN_SVG =
   '<svg viewBox="0 0 32 40" aria-hidden="true"><path d="M16 39C16 39 30 26.5 30 15A14 14 0 1 0 2 15C2 26.5 16 39 16 39Z"/><circle cx="16" cy="15" r="5"/></svg>';
 
 /**
- * The icon of a fixed place: `L.marker(latLng, { icon: pinIcon('destination') })`. It is an inline SVG coloured by
- * leaflet-map.css, so the map needs none of Leaflet's marker pictures. The destination is in the accent; the warehouse
- * is quiet. Its tip is on the point.
+ * The icon of a fixed place. It is an inline SVG coloured by leaflet-map.css, so the map needs none of Leaflet's
+ * marker pictures. The destination is in the accent; the warehouse is quiet. Its tip is on the point.
  */
 export function pinIcon(kind: PinKind): L.DivIcon {
   return L.divIcon({ className: `map-pin map-pin-${kind}`, html: PIN_SVG, iconSize: [32, 40], iconAnchor: [16, 39] });
+}
+
+/**
+ * A fixed place on the map: `L.marker(latLng, pinOptions('destination'))`.
+ *
+ * A pin does nothing when it is clicked, so it is neither a stop for the Tab key nor a target for the mouse. Leaflet's
+ * default (`keyboard: true`) gives every marker `tabindex="0"` and `role="button"`, and an icon that is not a picture
+ * has no name: a keyboard would stop on a button that says nothing and does nothing. With `interactive: false` a click
+ * on the pin reaches the map under it. The text beside the map says what each pin is.
+ */
+export function pinOptions(kind: PinKind): L.MarkerOptions {
+  return { icon: pinIcon(kind), keyboard: false, interactive: false };
 }
 
 /** The courier: `L.circleMarker(latLng, COURIER_OPTIONS)`. Coloured by leaflet-map.css. */

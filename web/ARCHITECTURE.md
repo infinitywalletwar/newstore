@@ -166,7 +166,7 @@ Every component passes unknown props (`data-testid`, `aria-*`, `onClick`) to its
 | `format.ts`                                                                    | `formatPrice`, `formatDate`, `formatDateTime`, `formatRelative`, `formatDuration`, `formatBytes` | Every number and date the app writes.                                                   |
 | `formatLabel` (`format.ts`)                                                    | an edition's `format`                                                                            | How a format reads: `Dvd` is "DVD", `Usb` is "USB". Every page that shows a format.     |
 
-Also shared: `maps/leaflet-map.ts` (`createMap`, `pinIcon`, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles) and `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`).
+Also shared: `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles) and `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`).
 
 The home page (`src/pages/home/`) is the reference for how a page is put together.
 

@@ -1,7 +1,7 @@
 import * as L from 'leaflet';
 import { useEffect, useRef } from 'react';
 import type { GeoPoint, Position } from '../../api/models';
-import { COURIER_OPTIONS, createMap, PATH_OPTIONS, pinIcon } from '../../maps/leaflet-map';
+import { COURIER_OPTIONS, createMap, PATH_OPTIONS, pinOptions } from '../../maps/leaflet-map';
 
 const START_ZOOM = 12;
 
@@ -36,8 +36,8 @@ export function TrackingMap({ warehouse, destination, path }: TrackingMapProps) 
       return;
     }
     const map = createMap(element.current, warehouse, START_ZOOM);
-    L.marker([warehouse.latitude, warehouse.longitude], { icon: pinIcon('warehouse') }).addTo(map);
-    L.marker([destination.latitude, destination.longitude], { icon: pinIcon('destination') }).addTo(map);
+    L.marker([warehouse.latitude, warehouse.longitude], pinOptions('warehouse')).addTo(map);
+    L.marker([destination.latitude, destination.longitude], pinOptions('destination')).addTo(map);
     map.fitBounds(
       [
         [warehouse.latitude, warehouse.longitude],

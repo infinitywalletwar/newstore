@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { leaflet } from '../test/fake-leaflet';
-import { createMap, pinIcon } from './leaflet-map';
+import { createMap, pinIcon, pinOptions } from './leaflet-map';
 
 vi.mock('leaflet', async () => (await import('../test/fake-leaflet')).fakeLeafletModule());
 
@@ -27,5 +27,16 @@ describe('map', () => {
 
     expect(icon.options.className).toContain('map-pin-destination');
     expect(icon.options.html).toContain('<svg');
+  });
+
+  it('A_pin_is_no_keyboard_stop_and_takes_no_clicks', () => {
+    const options = pinOptions('warehouse');
+
+    // Leaflet gives a marker tabindex="0" and role="button" unless `keyboard` is false; these pins do nothing.
+    expect(options.keyboard).toBe(false);
+    expect(options.interactive).toBe(false);
+    expect((options.icon as unknown as { options: { className: string } }).options.className).toContain(
+      'map-pin-warehouse',
+    );
   });
 });

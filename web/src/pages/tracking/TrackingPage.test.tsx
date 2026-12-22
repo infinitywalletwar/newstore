@@ -66,6 +66,8 @@ describe('tracking page', () => {
       [52.4836, 13.3897],
       [52.5219, 13.4132],
     ]);
+    // Neither pin is a stop for the Tab key: they have no action, and the legend under the map names them.
+    expect(leaflet.markers.map((m) => m.options.keyboard)).toEqual([false, false]);
     expect(leaflet.lines[0]?.points).toEqual([latLng(2)]);
     expect(leaflet.circles[0]?.latLng).toEqual(latLng(2));
   });
