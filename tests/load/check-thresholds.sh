@@ -15,6 +15,9 @@
 # runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
 # unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
 #
+# And apply_within_quota (deploy/kind/lib.sh), with which kind-smoke's check pods wait out newstore's quota: a pod that
+# the quota refuses is tried again until a bound, any other error fails at once. Checked against a stand-in for kubectl.
+#
 # Usage: tests/load/check-thresholds.sh   (needs Docker, jq and ruby)
 set -euo pipefail
 
@@ -118,6 +121,45 @@ expect_cloud "$setup/other.json" Elsewhere blocks
 expect_cloud "$setup/none.json" "" blocks
 expect_cloud "$setup/broken.json" "" blocks
 expect_cloud "$setup/missing.json" "" blocks
+
+echo "== apply_within_quota: a pod the quota refuses is tried again, until a bound"
+# A stand-in for kubectl: refuses with the quota's message while the count in $setup/refusals is above 0, then accepts;
+# with "other" in $setup/mode it fails with another error. It counts its calls in $setup/calls.
+k() {
+    local refusals
+    cat > /dev/null
+    echo $(( $(cat "$setup/calls") + 1 )) > "$setup/calls"
+    if [ "$(cat "$setup/mode")" = other ]; then
+        echo 'Error from server (Forbidden): pods "check-x" is forbidden: violates PodSecurity "restricted:latest"' >&2
+        return 1
+    fi
+    refusals="$(cat "$setup/refusals")"
+    if [ "$refusals" -gt 0 ]; then
+        echo $((refusals - 1)) > "$setup/refusals"
+        echo 'Error from server (Forbidden): error when creating "STDIN": pods "check-x" is forbidden: exceeded quota: memory, requested: requests.memory=128Mi, used: requests.memory=5Gi, limited: requests.memory=5Gi' >&2
+        return 1
+    fi
+    echo "pod/check-x created"
+}
+# <what> <mode> <refusals> <bound in s> <wanted: applied or failed> <wanted kubectl calls, n or n+> [<text the output must hold>]
+expect_apply() {
+    local got=applied calls
+    echo "$2" > "$setup/mode"; echo "$3" > "$setup/refusals"; echo 0 > "$setup/calls"
+    apply_within_quota "$4" <<< '{"kind": "Pod"}' > "$setup/out.txt" 2>&1 || got=failed
+    calls="$(cat "$setup/calls")"
+    # "2+" means at least 2: a bound in seconds allows one call more or less, as the clock falls.
+    if [ "$got" = "$5" ] && { [ "$calls" = "$6" ] || { [ "${6%+}" != "$6" ] && [ "$calls" -ge "${6%+}" ]; }; } \
+        && { [ -z "${7:-}" ] || grep -qF "$7" "$setup/out.txt"; }; then
+        echo "ok   $1: $got after $calls call(s)"
+    else
+        fail "$1: $got after $calls call(s), wanted $5 after $6; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+quota_retry_interval=1
+expect_apply "refused twice, then accepted" quota 2 30 applied 3 "the quota refuses it for now"
+expect_apply "refused until the bound" quota 1000 2 failed 2+ "the quota still refuses it after"
+expect_apply "another error" other 0 30 failed 1 "violates PodSecurity"
+unset -f k
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed" >&2

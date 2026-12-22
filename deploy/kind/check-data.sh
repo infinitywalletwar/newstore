@@ -49,8 +49,10 @@ once() {
     command="$(jq -cn '$ARGS.positional' --args -- "$@")"
     k -n "$ns" delete pod "$name" --ignore-not-found --wait=true > /dev/null
     started+=("$ns/$name")
-    # A refused pod (a full quota, a policy) fails here, not after three minutes of waiting for a pod that does not exist.
-    k apply -f - > /dev/null <<EOF || { echo "could not create the pod $ns/$name" >&2; return 1; }
+    # A pod refused by a policy fails here, not after three minutes of waiting for a pod that does not exist. One that
+    # the quota refuses is tried again for up to 6 minutes: an HPA can hold the quota's headroom with a copy it added
+    # for a service's start alone, until its 300 s window ends (apply_within_quota in lib.sh, ADR 0035).
+    apply_within_quota > /dev/null <<EOF || { echo "could not create the pod $ns/$name" >&2; return 1; }
 { "apiVersion": "v1", "kind": "Pod",
   "metadata": { "name": "$name", "namespace": "$ns", "labels": $labels },
   "spec": { $( [ -n "$node_name" ] && printf '"nodeName": "%s",' "$node_name" )
@@ -78,11 +80,6 @@ connects() {
     once "$1" "$2" "$BUSYBOX_IMAGE" "$3" '[]' sh -c \
         'for try in 1 2 3; do nc -w 3 "$0" "$1" < /dev/null && exit 0; sleep 1; done; exit 1' "$4" "$5" > /dev/null
 }
-
-# The pods below in newstore take from its quota, as an autoscaler's extra copy does: an HPA can add one for a
-# service's start alone and keep it for its 300 s window, and with orders at 3 the quota refused a policy probe (run
-# 50868801686). So the pods start once every autoscaler is at its minimum, as check-policies.sh's and k6.sh's do.
-wait_for_autoscalers_at_minimum 420 || fail "the pods need room in newstore's quota, which the autoscalers' extra copies still hold"
 
 echo "== the secret store"
 k wait --for=condition=Ready clustersecretstore/newstore --timeout=1m > /dev/null || fail "the store newstore is not valid"

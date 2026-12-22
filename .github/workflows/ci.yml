@@ -273,7 +273,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
     # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
-    timeout-minutes: 50
+    # The owner, 2026-12-22: 60 minutes. With the front door's run added, kind-smoke took 45.1, 45.8 and 49.6 minutes
+    # and was cancelled once at 50.3 (run 50920431357), with up.sh alone taking up to 842 s.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
@@ -347,13 +349,13 @@ jobs:
         # another pod from choosing the address the rate limiter counts. A throwaway pod in newstore opens gateway:8080
         # with no labels, with Catalog's name, and with every label of the proxy pods: the policy's namespace selector
         # refuses that one too. A refused connection is dropped, so each of three tries times out after 5 s.
-        # The pods start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
+        # A pod that newstore's quota refuses is tried again for up to 6 minutes (apply_within_quota): the autoscalers'
+        # extra copies share the quota, and an HPA can add one for a service's start alone.
         run: |
           . deploy/kind/lib.sh
-          wait_for_autoscalers_at_minimum 420
           probe() { # <pod name> <labels as JSON>: prints CONNECTED or REFUSED
             kubectl -n newstore delete pod "$1" --ignore-not-found --wait=true > /dev/null
-            kubectl apply -f - > /dev/null <<EOF
+            apply_within_quota > /dev/null <<EOF
           { "apiVersion": "v1", "kind": "Pod", "metadata": { "name": "$1", "namespace": "newstore", "labels": $2 },
             "spec": { "restartPolicy": "Never", "automountServiceAccountToken": false,
               "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "seccompProfile": { "type": "RuntimeDefault" } },

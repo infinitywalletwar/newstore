@@ -264,6 +264,34 @@ wait_for_autoscalers_at_minimum() { # <seconds>
     echo "every autoscaler of newstore is at its minimum ($((SECONDS - started)) s waited)"
 }
 
+# Applies the manifest on stdin, as `k apply -f -` does, and tries again while a namespace's quota refuses it
+# ("exceeded quota"), every quota_retry_interval seconds, for up to <seconds> (360 by default: a little over an HPA's
+# 300 s scale-down window, in which a copy it added for a service's start holds the quota's headroom). Each try it waits
+# for says why on stderr. Any other error fails at once, and so does a refusal after the bound. For the check pods of
+# check-data.sh and kind-smoke's gateway-fence step, which start one pod at a time (ADR 0035).
+quota_retry_interval=10
+apply_within_quota() { # [<seconds>] < manifest
+    local bound="${1:-360}" started=$SECONDS manifest out
+    manifest="$(cat)"
+    while :; do
+        if out="$(k apply -f - <<< "$manifest" 2>&1)"; then
+            echo "$out"
+            return 0
+        fi
+        if ! grep -q "exceeded quota" <<< "$out"; then
+            echo "$out" >&2
+            return 1
+        fi
+        if (( SECONDS - started >= bound )); then
+            echo "$out" >&2
+            echo "the quota still refuses it after $((SECONDS - started)) s; the autoscalers' extra copies hold its headroom" >&2
+            return 1
+        fi
+        echo "the quota refuses it for now, $((SECONDS - started)) s waited: $(grep -o 'exceeded quota.*' <<< "$out" | head -n 1)" >&2
+        sleep "$quota_retry_interval"
+    done
+}
+
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so
