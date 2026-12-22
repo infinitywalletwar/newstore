@@ -97,6 +97,7 @@ function FirstLoadFailed({ error, onRetry, retrying }: { error: Error; onRetry: 
       <>
         <title>Your order · newstore</title>
         <EmptyState
+          icon={<FilmIcon className="size-6" />}
           title="Sign in to see this order."
           description="An order is shown to the account that placed it."
           // When the session ended, the shell's notice says so and has its own Sign in; the page adds neither.
