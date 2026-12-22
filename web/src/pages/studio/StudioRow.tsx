@@ -36,7 +36,8 @@ export function StudioRow({ video, upload, run, onUpload, onResume, onCancel }: 
   const { tone, live } = UPLOAD_STATUS[status];
   const takesFile = !busy && (!upload || upload.status === 'Failed' || upload.status === 'Expired');
   const resumable = !busy && upload?.status === 'Uploading' ? upload : undefined;
-  // Also while a run is on its way: cancel stops it first, then ends the upload.
+  // Also while a run is on its way: cancel stops it first, then ends the upload. A new upload is listed as soon as
+  // Media has created it (useUploadRuns reads the list again then), so it can be cancelled while it runs too.
   const cancellable = upload?.status === 'Uploading' ? upload : undefined;
 
   return (

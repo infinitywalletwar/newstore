@@ -275,6 +275,50 @@ describe('studio', () => {
     expect(screen.queryByTestId('upload-error')).toBeNull();
   });
 
+  it('A_new_upload_can_be_cancelled_while_it_runs', async () => {
+    vi.mocked(upload).mockImplementation((_id, _file, progress, s) => {
+      // The uploader's first report: Media has created the upload, so its list has it now.
+      progress(0, 25);
+      return new Promise((_, reject) =>
+        s?.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError'))),
+      );
+    });
+    const { api } = await open([myVideo()], []);
+    api.on(UPLOADS, json([summary()]));
+
+    choose('upload-file', file());
+    await advance(0);
+
+    // The list was read again when the run started, so the row knows the upload it can cancel.
+    expect(api.calls(UPLOADS)).toHaveLength(2);
+    expect(screen.getByTestId('upload-progress')).toBeInTheDocument();
+    expect(screen.queryByTestId('resume-file')).toBeNull();
+    api.on(CANCEL, noContent());
+    api.on(UPLOADS, json([summary({ status: 'Expired', failureReason: 'cancelled' })]));
+
+    click('cancel-upload');
+    await advance(0);
+
+    expect(api.calls(CANCEL)).toHaveLength(1);
+    expect(screen.getByTestId('upload-status')).toHaveTextContent(/^Expired$/);
+    expect(screen.queryByTestId('upload-progress')).toBeNull();
+    expect(screen.queryByTestId('upload-error')).toBeNull();
+  });
+
+  it('A_resumed_upload_is_already_listed_so_the_list_is_not_read_when_it_starts', async () => {
+    vi.mocked(resume).mockImplementation((_upload, _file, progress) => {
+      progress(10, 25);
+      return new Promise(() => {});
+    });
+    const { api } = await open([myVideo()], [summary()]);
+
+    choose('resume-file', file());
+    await advance(0);
+
+    expect(screen.getByTestId('upload-progress')).toHaveAttribute('value', '10');
+    expect(api.calls(UPLOADS)).toHaveLength(1);
+  });
+
   it('Studio_shows_resume_and_the_error_after_a_part_fails_for_good', async () => {
     vi.mocked(resume).mockRejectedValue(new PartError(400));
     const { api } = await open([myVideo()], [summary()]);

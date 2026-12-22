@@ -43,12 +43,23 @@ export function useUploadRuns() {
     setRows((all) => ({ ...all, [videoId]: { ...all[videoId], ...change } }));
   const reloadUploads = () => queryClient.invalidateQueries({ queryKey: queries.myUploads().queryKey });
 
-  async function run(videoId: string, total: number, send: Send): Promise<void> {
+  /**
+   * `listed` says whether the list already has this run's upload. A resumed one is there. A new one is not: Media
+   * creates it when the run starts, and the uploader's first report comes right after that. The list is read again
+   * then, so the row learns the upload's id and offers Cancel while the file is still going up.
+   */
+  async function run(videoId: string, total: number, listed: boolean, send: Send): Promise<void> {
     const own = new AbortController();
     controllers.current.set(videoId, own);
     patch(videoId, { progress: { sent: 0, total }, error: undefined });
     try {
-      await send((sent, size) => patch(videoId, { progress: { sent, total: size } }), own.signal);
+      await send((sent, size) => {
+        if (!listed) {
+          listed = true;
+          void reloadUploads();
+        }
+        patch(videoId, { progress: { sent, total: size } });
+      }, own.signal);
     } catch (error) {
       // A cancel or leaving the page is the creator's own choice, not a failure to show.
       if (!own.signal.aborted) {
@@ -86,9 +97,9 @@ export function useUploadRuns() {
   return {
     rows,
     upload: (videoId: string, file: File) =>
-      void run(videoId, file.size, (progress, signal) => upload(videoId, file, progress, signal)),
+      void run(videoId, file.size, false, (progress, signal) => upload(videoId, file, progress, signal)),
     resume: (current: UploadSummary, file: File) =>
-      void run(current.videoId, file.size, (progress, signal) => resume(current, file, progress, signal)),
+      void run(current.videoId, file.size, true, (progress, signal) => resume(current, file, progress, signal)),
     cancel: (current: UploadSummary) => void cancel(current),
   };
 }
