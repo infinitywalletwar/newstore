@@ -18,7 +18,7 @@ Node 26.12.1 or later. Every command runs in `web/`.
 
 CI's `web` job runs `npm ci --ignore-scripts`, the lint, the format check, the tests and the build. Run the last four before a commit.
 
-`npm start` needs the stack (`docker compose up -d --wait` in the repository's root). Its certificate is self-signed, so the browser warns once. The dev server answers on HTTPS because the session cookie has the `__Host-` prefix, which a browser accepts only from an HTTPS page (ADR 0024); it keeps port 4200 because the realm and the gateway list `https://localhost:4200`.
+`npm start` needs the stack (`docker compose up -d --wait` in the repository's root). Its certificate is self-signed, made by `@vitejs/plugin-basic-ssl` ("untrusted certificates which still allows to access the page after proceeding a wall with warning", the plugin's README), so the browser asks before it opens the page. The dev server answers on HTTPS because the session cookie has the `__Host-` prefix, which a browser accepts only from an HTTPS page (ADR 0024); it keeps port 4200 because the realm and the gateway list `https://localhost:4200`.
 
 ## What the build prints
 
