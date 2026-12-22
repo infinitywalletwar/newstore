@@ -105,6 +105,9 @@ export function DeliveryForm({ busy, onConfirm, onCancel }: DeliveryFormProps) {
           <Input
             {...control}
             data-testid="delivery-address"
+            // The form starts here. The dialog focuses its first field when it opens (src/ui/Dialog.tsx), but the first
+            // time this form's code is still loading then, and the focus would stay on the dialog's Close button.
+            autoFocus
             maxLength={MAX_ADDRESS_LENGTH}
             autoComplete="street-address"
             value={address}

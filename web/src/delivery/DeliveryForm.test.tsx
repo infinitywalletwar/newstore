@@ -1,10 +1,12 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
+import { lazy, Suspense } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Warehouse } from '../api/models';
 import { fakeApi, json, problem } from '../test/fake-api';
 import { leaflet } from '../test/fake-leaflet';
 import { renderPage } from '../test/render';
+import { Dialog } from '../ui/Dialog';
 import { DeliveryForm } from './DeliveryForm';
 
 vi.mock('leaflet', async () => (await import('../test/fake-leaflet')).fakeLeafletModule());
@@ -41,6 +43,29 @@ const focusAndPress = async (user: UserEvent, name: string) => {
 const pin = () => screen.getByTestId('delivery-pin');
 
 describe('delivery form', () => {
+  it('The_address_takes_the_focus_when_the_form_arrives_in_an_open_dialog', async () => {
+    fakeApi().on(WAREHOUSE, json(warehouse));
+    // The video page loads the form lazily, so the first time the dialog opens the form's code is still on its way.
+    let arrive = () => {};
+    const LateForm = lazy(
+      () =>
+        new Promise<{ default: typeof DeliveryForm }>((resolve) => (arrive = () => resolve({ default: DeliveryForm }))),
+    );
+    renderPage(
+      <Dialog open onOpenChange={() => {}} title="Where should we send it?">
+        <Suspense fallback={<p>Loading the form</p>}>
+          <LateForm busy={false} onConfirm={vi.fn()} onCancel={vi.fn()} />
+        </Suspense>
+      </Dialog>,
+    );
+    // Nothing to type in yet: the dialog put the focus on the first thing that takes it.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus());
+
+    await act(async () => arrive());
+
+    expect(await screen.findByTestId('delivery-address')).toHaveFocus();
+  });
+
   it('Checkout_map_starts_on_the_warehouse', async () => {
     fakeApi().on(WAREHOUSE, json(warehouse));
     renderForm();

@@ -34,7 +34,8 @@ export function Dialog({ open, onOpenChange, title, description, size = 'md', fo
           // Without a description Radix warns unless told there is none on purpose.
           {...(description ? {} : { 'aria-describedby': undefined })}
           // Radix focuses the first thing that can take focus, which is the close button. A dialog with a form starts in
-          // its first field instead, so the user can type at once.
+          // its first field instead, so the user can type at once. A form that is loaded lazily is not here yet the first
+          // time: its first field takes the focus itself when it mounts (`autoFocus`, as the delivery form's address).
           onOpenAutoFocus={(event) => {
             const field =
               event.currentTarget instanceof HTMLElement
