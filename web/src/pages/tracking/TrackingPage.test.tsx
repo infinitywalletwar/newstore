@@ -220,6 +220,7 @@ describe('tracking page', () => {
     await tick(60_000);
 
     expect(byTestId('tracking-not-found')).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'No such shipment.' })).toBeInTheDocument();
     expect(hub.connections).toHaveLength(0);
     expect(api.calls(SHIPMENT)).toHaveLength(1); // final: no retry
   });
@@ -234,6 +235,9 @@ describe('tracking page', () => {
     first?.respond(problem(502));
     await tick();
     expect(byTestId('tracking-load-error')).not.toBeNull();
+    // While it loads and retries, the page already has its heading and the way back.
+    expect(screen.getByRole('heading', { level: 1, name: 'Tracking your DVD' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'My copies' })).toHaveAttribute('href', '/me/copies');
     expect(api.calls(SHIPMENT)).toHaveLength(2); // the first retry: at once
     second?.respond(problem(502));
     await tick(999);

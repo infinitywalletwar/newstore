@@ -156,7 +156,7 @@ Every component passes unknown props (`data-testid`, `aria-*`, `onClick`) to its
 | `Dialog`                                                                       | `open`, `onOpenChange`, `title`, `description`, `size`, `footer`                                 | A task that takes over the page. A sheet on a phone. Focus starts in its first field.   |
 | `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuLabel`, `MenuSeparator` | Radix DropdownMenu's                                                                             | Actions behind a button.                                                                |
 | `PageHeader`                                                                   | `title`, `description`, `back`, `actions`                                                        | The page's `<h1>` and what you can do here.                                             |
-| `EmptyState`, `ErrorState` (`States`)                                          | `icon`, `title`, `description`, `action`; `onRetry`, `retrying`                                  | A list with nothing in it; a page or list that could not load.                          |
+| `EmptyState`, `ErrorState` (`States`)                                          | `icon`, `title`, `titleAs`, `description`, `action`; `onRetry`, `retrying`                       | A list with nothing in it; a page or list that could not load.                          |
 | `Price`                                                                        | `value`                                                                                          | A price: two decimals, tabular digits. The services send no currency, so none is shown. |
 | `CopiesLeft`                                                                   | `left`, `total`                                                                                  | "4 left of 10" in the accent with a bar; "Sold out" at zero.                            |
 | `VideoCover`                                                                   | `src`, `seed`, `durationSeconds`, `imageTestId`                                                  | A 16:9 cover with a fallback when there is no picture.                                  |
@@ -191,7 +191,7 @@ The home page (`src/pages/home/`) is the reference for how a page is put togethe
 - **Announcements:** `role="alert"` for a failure the user must know now, `role="status"` for the rest. `Notice` and `ErrorState` set them.
 - **Contrast:** WCAG AA on the dark theme: 4.5:1 for text, 3:1 for the edge of a control. Use the tokens; the test holds the numbers.
 - **Reduced motion:** `prefers-reduced-motion: reduce` switches every animation and transition off globally. Never signal something by motion alone.
-- **One `<h1>` per page** (`PageHeader`), then `<h2>` for sections.
+- **One `<h1>` per page** (`PageHeader`), then `<h2>` for sections. A state that is the whole page (a 404, a page that did not load) has no header above it, so its title is the `<h1>`: `titleAs="h1"` on `EmptyState` or `ErrorState`.
 
 ## Responsive
 

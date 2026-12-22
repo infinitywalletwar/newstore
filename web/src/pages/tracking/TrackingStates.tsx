@@ -4,11 +4,18 @@ import { Button, buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { TruckIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
+import { PageHeader } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState } from '../../ui/States';
 
 // The states the page shows instead of the shipment, or above it. Two of them can come from either the first read or
 // the hub (not found, signed out), so each is drawn here once.
+
+/** Where the tracking page hangs from: the header's link back, in every state that has a header. */
+export const MY_COPIES = { to: '/me/copies', label: 'My copies' };
+
+/** Under the title until the DVD is delivered, and while the shipment loads: the same line, so nothing jumps. */
+export const LIVE_DESCRIPTION = 'Follow the courier live, from the warehouse to your door.';
 
 /** A 404 from the read, or `not-found` from the hub: missing, or not this buyer's. */
 export function ShipmentNotFound() {
@@ -18,6 +25,7 @@ export function ShipmentNotFound() {
       <EmptyState
         icon={<TruckIcon className="size-6" />}
         title="No such shipment."
+        titleAs="h1"
         description="There is no shipment at this address, or it isn't one of yours. Your DVDs and their deliveries are in My copies."
         action={
           <Link to="/me/copies" className={buttonClass()}>
@@ -48,7 +56,11 @@ export function SignedOutNotice({ className }: { className?: string }) {
   );
 }
 
-/** The shape of the page while the shipment loads, and the notice while the read is being retried. */
+/**
+ * The shape of the page while the shipment loads, and the notice while the read is being retried. The header is the
+ * real one, without the copy number: the read can be retried for a long time (a stopped Delivery instance), and the
+ * page has its heading and its way back meanwhile.
+ */
 export function TrackingSkeleton({ retrying }: { retrying: boolean }) {
   return (
     <>
@@ -58,14 +70,13 @@ export function TrackingSkeleton({ retrying }: { retrying: boolean }) {
           The shipment didn't load. Trying again…
         </Notice>
       )}
+      <PageHeader
+        back={MY_COPIES}
+        title="Tracking your DVD"
+        description={LIVE_DESCRIPTION}
+        actions={<Skeleton shape="full" className="h-6 w-24" />}
+      />
       <div role="status" aria-label="Loading the shipment">
-        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex flex-col gap-3">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-8 w-64 sm:w-96" />
-          </div>
-          <Skeleton shape="full" className="h-6 w-24" />
-        </div>
         <Card padding="lg">
           <div className="grid gap-7 sm:grid-cols-4 sm:gap-6">
             {[1, 2, 3, 4].map((step) => (

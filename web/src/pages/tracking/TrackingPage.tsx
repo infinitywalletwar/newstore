@@ -5,7 +5,7 @@ import { queries } from '../../api/queries';
 import { PageHeader } from '../../ui/PageHeader';
 import { TrackedShipment } from './TrackedShipment';
 import { nextRetryDelay } from './tracking-client';
-import { ShipmentNotFound, SignedOutNotice, TrackingSkeleton } from './TrackingStates';
+import { MY_COPIES, ShipmentNotFound, SignedOutNotice, TrackingSkeleton } from './TrackingStates';
 
 /** A missing (or someone else's) shipment, or no session: asking again gives the same answer. */
 const isFinal = (error: unknown) => isStatus(error, 404) || isStatus(error, 401);
@@ -38,7 +38,7 @@ export function TrackingPage() {
     return (
       <>
         <title>Tracking · newstore</title>
-        <PageHeader back={{ to: '/me/copies', label: 'My copies' }} title="Tracking your DVD" />
+        <PageHeader back={MY_COPIES} title="Tracking your DVD" />
         <SignedOutNotice />
       </>
     );

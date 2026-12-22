@@ -8,7 +8,7 @@ import { Notice } from '../../ui/Notice';
 import { PageHeader } from '../../ui/PageHeader';
 import { SHIPMENT_STATUS, StatusChip } from '../../ui/StatusChip';
 import { TrackingMap } from './TrackingMap';
-import { ShipmentNotFound, SignedOutNotice } from './TrackingStates';
+import { LIVE_DESCRIPTION, MY_COPIES, ShipmentNotFound, SignedOutNotice } from './TrackingStates';
 import { TrackingSteps } from './TrackingSteps';
 import { useTracking } from './useTracking';
 
@@ -41,13 +41,9 @@ export function TrackedShipment({ shipment }: { shipment: ShipmentDetails }) {
       <title>{`Tracking DVD #${shipment.copyNumber} · newstore`}</title>
       {ended === 'signed-out' && <SignedOutNotice className="mb-6" />}
       <PageHeader
-        back={{ to: '/me/copies', label: 'My copies' }}
+        back={MY_COPIES}
         title={`Tracking your DVD #${shipment.copyNumber}`}
-        description={
-          delivered && times.Delivered
-            ? `Delivered ${formatDateTime(times.Delivered)}.`
-            : 'Follow the courier live, from the warehouse to your door.'
-        }
+        description={delivered && times.Delivered ? `Delivered ${formatDateTime(times.Delivered)}.` : LIVE_DESCRIPTION}
         actions={
           <StatusChip
             data-testid="tracking-status"

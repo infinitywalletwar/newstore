@@ -11,6 +11,7 @@ export function NotFoundPage() {
       <EmptyState
         icon={<FilmIcon className="size-6" />}
         title="There is no such page."
+        titleAs="h1"
         description="The address may be mistyped, or the page was moved."
         action={
           <Link to="/" className={buttonClass()}>

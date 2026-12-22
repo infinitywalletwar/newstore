@@ -87,6 +87,7 @@ export function VideoPage() {
         <EmptyState
           icon={<FilmIcon className="size-6" />}
           title="No such video."
+          titleAs="h1"
           description="There is no video at this address. Check the link, or find it among all videos."
           action={
             <Link to="/" className={buttonClass()}>
@@ -103,6 +104,7 @@ export function VideoPage() {
         <title>newstore</title>
         <ErrorState
           title="Could not load this video."
+          titleAs="h1"
           description="The catalog did not answer. It is usually back in a moment."
           onRetry={() => void video.refetch()}
           retrying={video.isFetching}

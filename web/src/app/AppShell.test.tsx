@@ -145,6 +145,7 @@ describe('app shell', () => {
     api({ isAuthenticated: false });
     renderApp('/nowhere');
 
-    expect(await screen.findByText('There is no such page.')).toBeInTheDocument();
+    // The message is the whole page, so it is the page's heading.
+    expect(await screen.findByRole('heading', { level: 1, name: 'There is no such page.' })).toBeInTheDocument();
   });
 });

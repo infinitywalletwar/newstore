@@ -264,7 +264,7 @@ describe('video page', () => {
     api.on('GET /api/videos/v1/editions', json([]));
     renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
 
-    expect(await screen.findByText('No such video.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'No such video.' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'See all videos' })).toHaveAttribute('href', '/');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByTestId('edition')).toBeNull();
@@ -278,6 +278,7 @@ describe('video page', () => {
     const { user } = renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load this video.');
+    expect(screen.getByRole('heading', { level: 1, name: 'Could not load this video.' })).toBeInTheDocument();
 
     api.on('GET /api/videos/v1', json(video()));
     await user.click(screen.getByRole('button', { name: 'Try again' }));
