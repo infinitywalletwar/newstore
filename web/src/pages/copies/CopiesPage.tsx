@@ -1,6 +1,142 @@
-import { PagePlaceholder } from '../PagePlaceholder';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import { browserLocation } from '../../api/browser-location';
+import { api } from '../../api/endpoints';
+import { isStatus } from '../../api/http';
+import type { MyCopy, ShipmentSummary } from '../../api/models';
+import { problemTitle } from '../../api/problem';
+import { queries } from '../../api/queries';
+import { session, useSession } from '../../auth/session';
+import { Button, buttonClass } from '../../ui/Button';
+import { DiscIcon } from '../../ui/icons';
+import { PageHeader } from '../../ui/PageHeader';
+import { EmptyState, ErrorState } from '../../ui/States';
+import { CopyColumns, CopyRow, CopyRowSkeleton, type Delivery } from './CopyRow';
 
-/** Not ported yet. Its behaviour spec is web/_angular/src/app/copies/my-copies.component.ts. */
+/** The page's column: a list of rows reads better narrower than the grid of videos. Every state uses it. */
+const COLUMN = 'mx-auto w-full max-w-5xl';
+
+/**
+ * The buyer's collection: every numbered copy they own, newest first, with where each DVD is and a download for each
+ * digital copy.
+ *
+ * The copies and the shipments load side by side; only the copies decide what the page shows. The shipments fill in
+ * the DVDs' delivery cells when they arrive, and a failed shipments call is no error: each DVD shows a dash, as one
+ * without a shipment does.
+ */
 export function CopiesPage() {
-  return <PagePlaceholder title="My copies" angularFile="_angular/src/app/copies/my-copies.component.ts" />;
+  const copies = useQuery(queries.myCopies());
+  const shipments = useQuery(queries.myShipments());
+
+  // One download at a time on the page: a new attempt, in any row, replaces the last one and clears its error.
+  const download = useMutation({
+    mutationFn: (copy: MyCopy) => api.downloads.create(copy.videoId),
+    // A full-page navigation to the presigned link: the browser downloads the original and stays on this page.
+    onSuccess: (link) => {
+      browserLocation().href = link.url;
+    },
+  });
+  // A 401 needs no message here: the shell already says that the session ended.
+  const downloadError = download.isError && !isStatus(download.error, 401) ? problemTitle(download.error) : null;
+
+  const byOrder = new Map((shipments.data ?? []).map((s): [string, ShipmentSummary] => [s.orderId, s]));
+  const deliveryOf = (copy: MyCopy): Delivery => {
+    if (shipments.isPending) {
+      return { state: 'loading' };
+    }
+    const shipment = byOrder.get(copy.orderId);
+    return shipment ? { state: 'found', shipment } : { state: 'none' };
+  };
+
+  return (
+    <div className={COLUMN}>
+      <title>My copies · newstore</title>
+      <PageHeader
+        title="My copies"
+        description="Every copy you bought, with its number. Follow a DVD on its way, or download a digital copy."
+        actions={
+          copies.data &&
+          copies.data.length > 0 && (
+            <p className="tabular text-sm text-ink-muted">
+              {copies.data.length} {copies.data.length === 1 ? 'copy' : 'copies'}
+            </p>
+          )
+        }
+      />
+
+      {copies.isPending ? (
+        <div role="status" aria-label="Loading your copies">
+          <CopyColumns />
+          <ul className="flex flex-col gap-3">
+            {[1, 2, 3].map((i) => (
+              <CopyRowSkeleton key={i} />
+            ))}
+          </ul>
+        </div>
+      ) : copies.isError ? (
+        <NotLoaded
+          error={copies.error}
+          onRetry={() => {
+            void copies.refetch();
+            void shipments.refetch();
+          }}
+          retrying={copies.isFetching}
+        />
+      ) : copies.data.length === 0 ? (
+        <EmptyState
+          icon={<DiscIcon className="size-6" />}
+          title="You have no copies yet."
+          description="Every video is free to watch. Buy a numbered copy of one you love, on DVD, on USB or as a download, and it is listed here."
+          action={
+            <Link to="/" className={buttonClass({ variant: 'primary' })}>
+              Browse videos
+            </Link>
+          }
+        />
+      ) : (
+        <>
+          <CopyColumns />
+          <ul className="flex animate-fade-in flex-col gap-3">
+            {copies.data.map((copy) => {
+              const mine = download.variables?.orderId === copy.orderId;
+              return (
+                <CopyRow
+                  key={copy.orderId}
+                  copy={copy}
+                  delivery={deliveryOf(copy)}
+                  downloading={mine && download.isPending}
+                  downloadError={mine ? downloadError : null}
+                  onDownload={() => download.mutate(copy)}
+                />
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Why there is no list: the session is gone, or the read failed. */
+function NotLoaded({ error, onRetry, retrying }: { error: Error; onRetry: () => void; retrying: boolean }) {
+  const { notice } = useSession();
+  if (isStatus(error, 401)) {
+    return (
+      <EmptyState
+        icon={<DiscIcon className="size-6" />}
+        title="Sign in to see your copies."
+        description="Your copies are listed for the account that bought them."
+        // When the session ended, the shell's notice says so and has its own Sign in; the page adds neither.
+        action={notice ? undefined : <Button onClick={() => session.signIn()}>Sign in</Button>}
+      />
+    );
+  }
+  return (
+    <ErrorState
+      title="Could not load your copies."
+      description={problemTitle(error)}
+      onRetry={onRetry}
+      retrying={retrying}
+    />
+  );
 }
