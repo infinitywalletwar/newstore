@@ -29,9 +29,11 @@ flowchart TB
         tracking[TrackingPage: Leaflet, SignalR]
         studio[StudioPage + uploader]
         copies[CopiesPage]
+        manage[ManageVideoPage: a creator's editions]
+        channel[ChannelPage]
         menu[UserMenu, ToastList, Dialog: Radix]
     end
-    router -.->|lazy| video & order & tracking & studio & copies
+    router -.->|lazy| video & order & tracking & studio & copies & manage & channel
     video -.->|lazy| delivery
     shell -.->|lazy| menu
     http -->|"fetch, X-CSRF: 1"| gateway[(front door, then the gateway: /api, /auth)]
@@ -56,10 +58,12 @@ web/
     ui/               the shared components and the format helpers (the design system)
     maps/             the Leaflet helper shared by the delivery form and the tracking page (lazy only)
     shipments/        shipment statuses: labels, steps (shared by tracking and my copies)
+    editions/         an edition's state as its creator sees it (the management page; StatusChip's tones)
     delivery/         the delivery form (lazy; shown by the video page)
     pages/<page>/     one folder per page: the page, its own components and hooks, its tests
     styles/index.css  the design tokens and the base styles
     test/             test setup and helpers
+  docs/               design notes of a slice: creator-tools.md
 ```
 
 Rules:
@@ -73,15 +77,17 @@ Rules:
 
 `src/app/routes.tsx` is the whole table (React Router in Data mode: `createBrowserRouter`).
 
-| Path             | Page           | Guard             | Loaded |
-| ---------------- | -------------- | ----------------- | ------ |
-| `/`              | `HomePage`     | none              | first  |
-| `/videos/:id`    | `VideoPage`    | none              | lazy   |
-| `/orders/:id`    | `OrderPage`    | none              | lazy   |
-| `/shipments/:id` | `TrackingPage` | `requireSignedIn` | lazy   |
-| `/studio`        | `StudioPage`   | `requireSignedIn` | lazy   |
-| `/me/copies`     | `CopiesPage`   | `requireSignedIn` | lazy   |
-| anything else    | `NotFoundPage` | none              | first  |
+| Path                 | Page              | Guard             | Loaded |
+| -------------------- | ----------------- | ----------------- | ------ |
+| `/`                  | `HomePage`        | none              | first  |
+| `/videos/:id`        | `VideoPage`       | none              | lazy   |
+| `/channels/:slug`    | `ChannelPage`     | none              | lazy   |
+| `/orders/:id`        | `OrderPage`       | none              | lazy   |
+| `/shipments/:id`     | `TrackingPage`    | `requireSignedIn` | lazy   |
+| `/studio`            | `StudioPage`      | `requireSignedIn` | lazy   |
+| `/studio/videos/:id` | `ManageVideoPage` | `requireSignedIn` | lazy   |
+| `/me/copies`         | `CopiesPage`      | `requireSignedIn` | lazy   |
+| anything else        | `NotFoundPage`    | none              | first  |
 
 - No path may start with `api`, `auth` or `health`: the front door and the gateway send those to the services.
 - A page exports a named component (`export function VideoPage()`); the route's `lazy` imports it.
@@ -94,7 +100,7 @@ Rules:
 | File                      | What it is                                                                                                                                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `api/models.ts`           | The JSON the services send, as types.                                                                                                                                                                        |
-| `api/http.ts`             | `http.get/post/delete`, `ApiError`, `isStatus(error, 404)`. Adds `X-CSRF: 1`, parses JSON, reports a 401.                                                                                                    |
+| `api/http.ts`             | `http.get/post/patch/delete`, `ApiError`, `isStatus(error, 404)`. Adds `X-CSRF: 1`, parses JSON, reports a 401.                                                                                              |
 | `api/endpoints.ts`        | `api.orders.create(editionId, delivery)`: one function per call, so a URL is written once.                                                                                                                   |
 | `api/queries.ts`          | `queries.order(id)`: the cache key and the read of every GET, for `useQuery`.                                                                                                                                |
 | `api/problem.ts`          | `problemTitle(error)`: the problem's title, or "Something went wrong. Try again." `isProblem(error, 'no-channel')`: the problem's type. `fieldErrors(error)`: a validation problem's message for each field. |
@@ -142,32 +148,37 @@ One theme: dark. The tokens are in `src/styles/index.css` (`@theme`); Tailwind m
 
 Every component passes unknown props (`data-testid`, `aria-*`, `onClick`) to its main element. `className` on a shared component is for layout only (margin, width, grid placement): two classes for one property do not override each other by order, so restyling through `className` fails silently. Ask for a variant instead.
 
-| Component                                                                      | Props                                                                                            | For                                                                                          |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `Button`, `buttonClass()`                                                      | `variant` primary/secondary/ghost/danger, `size` sm/md/lg, `loading`, `block`, `leading`         | Actions. `buttonClass()` styles a `<Link>` as a button. One `primary` per view.              |
-| `Field`, `Input`, `Textarea`, `Select`, `SearchInput` (`Field`)                | `Field`: `label`, `hint`, `error`, child is a function of the control's ARIA props               | Form controls with a visible label, a hint and an announced error.                           |
-| `Card`                                                                         | `padding` none/md/lg                                                                             | A surface that groups what belongs together.                                                 |
-| `Badge`                                                                        | `tone`                                                                                           | A short fixed label: a format, "New".                                                        |
-| `StatusChip`, `ORDER_STATUS`, `SHIPMENT_STATUS`, `UPLOAD_STATUS`               | `tone`, `live`                                                                                   | A status that changes. The maps give each status its tone, the same on every page.           |
-| `Skeleton`                                                                     | `shape` md/lg/full (the radius, never a class); size by `className`                              | The shape of what is loading.                                                                |
-| `Notice`                                                                       | `tone` info/success/warning/danger, `action`, `role`                                             | A message that stays in the page: a failed action, a slow status.                            |
-| `ToastProvider`, `useToast()` (`Toast`)                                        | `toast({ title, description, tone })`                                                            | "It happened" that needs no answer. Never for an error the user must act on.                 |
-| `Dialog`                                                                       | `open`, `onOpenChange`, `title`, `description`, `size`, `footer`                                 | A task that takes over the page. A sheet on a phone. Focus starts in its first field.        |
-| `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuLabel`, `MenuSeparator` | Radix DropdownMenu's                                                                             | Actions behind a button.                                                                     |
-| `PageHeader`, `BackLink`                                                       | `title`, `description`, `back`, `actions`                                                        | The page's `<h1>` and what you can do here; the link back, for a page whose `<h1>` is lower. |
-| `EmptyState`, `ErrorState` (`States`)                                          | `icon`, `title`, `titleAs`, `description`, `action`; `onRetry`, `retrying`                       | A list with nothing in it; a page or list that could not load.                               |
-| `Price`                                                                        | `value`                                                                                          | A price: two decimals, tabular digits. The services send no currency, so none is shown.      |
-| `CopiesLeft`                                                                   | `left`, `total`                                                                                  | "4 left of 10" in the accent with a bar; "Sold out" at zero.                                 |
-| `VideoCover`                                                                   | `src`, `seed`, `durationSeconds`, `imageTestId`                                                  | A 16:9 cover with a fallback when there is no picture.                                       |
-| `Avatar`                                                                       | `name`, `size`                                                                                   | Initials in a circle, for a channel or a user.                                               |
-| `ProgressBar`                                                                  | a native `<progress>`'s                                                                          | An upload.                                                                                   |
-| icons (`icons.tsx`), `Spinner`, `LogoMark`                                     | `className` for the size                                                                         | Decoration; the control names itself.                                                        |
-| `format.ts`                                                                    | `formatPrice`, `formatDate`, `formatDateTime`, `formatRelative`, `formatDuration`, `formatBytes` | Every number and date the app writes.                                                        |
-| `formatLabel` (`format.ts`)                                                    | an edition's `format`                                                                            | How a format reads: `Dvd` is "DVD", `Usb` is "USB". Every page that shows a format.          |
+| Component                                                                         | Props                                                                                            | For                                                                                                                                      |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`, `buttonClass()`                                                         | `variant` primary/secondary/ghost/danger, `size` sm/md/lg, `loading`, `block`, `leading`         | Actions. `buttonClass()` styles a `<Link>` as a button. One `primary` per view.                                                          |
+| `Field`, `Input`, `Textarea`, `Select`, `SearchInput` (`Field`)                   | `Field`: `label`, `hint`, `error`, child is a function of the control's ARIA props               | Form controls with a visible label, a hint and an announced error.                                                                       |
+| `Card`                                                                            | `padding` none/md/lg                                                                             | A surface that groups what belongs together.                                                                                             |
+| `Badge`                                                                           | `tone`                                                                                           | A short fixed label: a format, "New".                                                                                                    |
+| `StatusChip`, `ORDER_STATUS`, `SHIPMENT_STATUS`, `UPLOAD_STATUS`, `EDITION_STATE` | `tone`, `live`                                                                                   | A status that changes. The maps give each status its tone, the same on every page.                                                       |
+| `Skeleton`                                                                        | `shape` md/lg/full (the radius, never a class); size by `className`                              | The shape of what is loading.                                                                                                            |
+| `Notice`                                                                          | `tone` info/success/warning/danger, `action`, `role`                                             | A message that stays in the page: a failed action, a slow status.                                                                        |
+| `ToastProvider`, `useToast()` (`Toast`)                                           | `toast({ title, description, tone })`                                                            | "It happened" that needs no answer. Never for an error the user must act on.                                                             |
+| `Dialog`                                                                          | `open`, `onOpenChange`, `title`, `description`, `size`, `footer`                                 | A task that takes over the page. A sheet on a phone. Focus starts in its first field.                                                    |
+| `ConfirmDialog`                                                                   | `title`, `description`, `confirmLabel`, `onConfirm`, `loading`, `error`, the three test ids      | A question before what cannot be undone. The focus starts on Cancel; it stays open until the caller closes it. Lazy pages only (Radix).  |
+| `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuLabel`, `MenuSeparator`    | Radix DropdownMenu's                                                                             | Actions behind a button.                                                                                                                 |
+| `PageHeader`, `BackLink`                                                          | `title`, `description`, `back`, `actions`                                                        | The page's `<h1>` and what you can do here; the link back, for a page whose `<h1>` is lower.                                             |
+| `EmptyState`, `ErrorState` (`States`)                                             | `icon`, `title`, `titleAs`, `description`, `action`; `onRetry`, `retrying`                       | A list with nothing in it; a page or list that could not load.                                                                           |
+| `Price`                                                                           | `value`                                                                                          | A price: two decimals, tabular digits. The services send no currency, so none is shown.                                                  |
+| `CopiesLeft`                                                                      | `left`, `total`                                                                                  | "4 left of 10" in the accent with a bar; "Sold out" at zero.                                                                             |
+| `VideoCover`                                                                      | `src`, `seed`, `durationSeconds`, `imageTestId`                                                  | A 16:9 cover with a fallback when there is no picture.                                                                                   |
+| `VideoCard`, `VideoCardSkeleton`, `VIDEO_GRID`                                    | `video`, `channelLink` (false on the channel's own page)                                         | One video of a grid: the home page, a channel's page. Its title is the card's link; the channel's name is a second link, `channel-link`. |
+| `Pager`, `pageCountOf()`                                                          | `page`, `pageCount`, `onPage`                                                                    | Previous, "Page 2 of 3", Next under a list the API pages. Nothing for one page.                                                          |
+| `SegmentedControl`                                                                | `label`, `options` (`value`, `label`, `count`), `value`, `onValueChange`                         | One choice of a few, all visible: a filter by status with a count on each. A group of native radios.                                     |
+| `StatTile`                                                                        | `label`, `value`, `hint`                                                                         | One figure with its name ("Sold 37 of 100"), inside a `<dl>`. Only figures the API sent.                                                 |
+| `Avatar`                                                                          | `name`, `size`                                                                                   | Initials in a circle, for a channel or a user.                                                                                           |
+| `ProgressBar`                                                                     | a native `<progress>`'s                                                                          | An upload.                                                                                                                               |
+| icons (`icons.tsx`), `Spinner`, `LogoMark`                                        | `className` for the size                                                                         | Decoration; the control names itself.                                                                                                    |
+| `format.ts`                                                                       | `formatPrice`, `formatDate`, `formatDateTime`, `formatRelative`, `formatDuration`, `formatBytes` | Every number and date the app writes.                                                                                                    |
+| `formatLabel` (`format.ts`)                                                       | an edition's `format`                                                                            | How a format reads: `Dvd` is "DVD", `Usb` is "USB". Every page that shows a format.                                                      |
 
-Also shared: `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles) and `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`).
+Also shared: `editions/edition-state.ts` (`editionState`, `canEdit`, `canEndSale`, `copiesHeld`, `EDITION_STATE_LABELS`), `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles) and `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`).
 
-The home page (`src/pages/home/`) is the reference for how a page is put together.
+The home page (`src/pages/home/`) is the reference for how a page is put together. `docs/creator-tools.md` is the design of the creator's pages (a video's editions, the studio's filters, a channel's page): their routes, their reads and writes, an edition's states and their `data-testid`s.
 
 ## The states every page handles
 
@@ -238,11 +249,12 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 ### Home (`src/pages/home/`)
 
-| Id                | Element              | Notes                                                                                                                |
-| ----------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `search`          | the search `<input>` | **e2e** `fill`s it.                                                                                                  |
-| `video-card`      | each video's `<li>`  | **e2e**: `getByTestId('video-card').getByRole('link', { name: <title> })`, so one link per card, named by the title. |
-| `video-thumbnail` | the cover's `<img>`  | Only when the video has a thumbnail.                                                                                 |
+| Id                | Element                                                    | Notes                                                                                                                                           |
+| ----------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search`          | the search `<input>`                                       | **e2e** `fill`s it.                                                                                                                             |
+| `video-card`      | each video's `<li>`                                        | **e2e**: `getByTestId('video-card').getByRole('link', { name: <title> })`, so one link per card, named by the title.                            |
+| `video-thumbnail` | the cover's `<img>`                                        | Only when the video has a thumbnail.                                                                                                            |
+| `channel-link`    | the channel's name on a card: a link to `/channels/{slug}` | Not named by the video's title, so the card still has exactly one link that is. On a channel's own page the name is text and this id is absent. |
 
 ### Video (`src/pages/video/`)
 
@@ -319,6 +331,10 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 | `open-channel`          | Open channel and create video (submit)    | Disabled while the title, the name or the slug is blank.                                                       |
 | `cancel-channel`        | Not now                                   | Back to the video form, which then shows the problem's title.                                                  |
 | `channel-error`         | the step's error                          | `role="alert"`: a 4xx's title, or "Could not open the channel. Try again."                                     |
+
+### The creator's pages and a channel's page
+
+`docs/creator-tools.md` has the ids of `/studio/videos/:id` (`src/pages/manage/`), of the studio's filters and of `/channels/:slug` (`src/pages/channel/`). None of them is used by `tests/e2e`.
 
 ### My copies (`src/pages/copies/`)
 
