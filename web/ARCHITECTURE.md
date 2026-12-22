@@ -91,19 +91,19 @@ Rules:
 
 ## The data layer
 
-| File                      | What it is                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `api/models.ts`           | The JSON the services send, as types.                                                                     |
-| `api/http.ts`             | `http.get/post/delete`, `ApiError`, `isStatus(error, 404)`. Adds `X-CSRF: 1`, parses JSON, reports a 401. |
-| `api/endpoints.ts`        | `api.orders.create(editionId, delivery)`: one function per call, so a URL is written once.                |
-| `api/queries.ts`          | `queries.order(id)`: the cache key and the read of every GET, for `useQuery`.                             |
-| `api/problem.ts`          | `problemTitle(error)`: the problem's title, or "Something went wrong. Try again."                         |
-| `api/browser-location.ts` | `browserLocation()`: `window.location` behind a function tests can replace.                               |
-| `app/query-client.ts`     | The cache's defaults: no retry, no refetch on focus. A page that wants either says so on its own query.   |
+| File                      | What it is                                                                                                                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `api/models.ts`           | The JSON the services send, as types.                                                                                                                                                                        |
+| `api/http.ts`             | `http.get/post/delete`, `ApiError`, `isStatus(error, 404)`. Adds `X-CSRF: 1`, parses JSON, reports a 401.                                                                                                    |
+| `api/endpoints.ts`        | `api.orders.create(editionId, delivery)`: one function per call, so a URL is written once.                                                                                                                   |
+| `api/queries.ts`          | `queries.order(id)`: the cache key and the read of every GET, for `useQuery`.                                                                                                                                |
+| `api/problem.ts`          | `problemTitle(error)`: the problem's title, or "Something went wrong. Try again." `isProblem(error, 'no-channel')`: the problem's type. `fieldErrors(error)`: a validation problem's message for each field. |
+| `api/browser-location.ts` | `browserLocation()`: `window.location` behind a function tests can replace.                                                                                                                                  |
+| `app/query-client.ts`     | The cache's defaults: no retry, no refetch on focus. A page that wants either says so on its own query.                                                                                                      |
 
 - **Reads** are `useQuery({ ...queries.x(), /* the page's own options */ })`. Polling is `refetchInterval` on the page's query, with the page's own stop rule; a limit in time is measured from `answeredAt(query.state)` (`api/queries.ts`), the latest answer good or bad, so a failed poll keeps the cadence.
 - **Writes** are `useMutation({ mutationFn: () => api.x.y(...) })`. After a write, invalidate what it changed by the same key: `queryClient.invalidateQueries({ queryKey: queries.myUploads().queryKey })`.
-- **Errors** are `application/problem+json` (ADR 0006). Show `problemTitle(error)` for an action that failed; decide by `isStatus(error, 404)` or `error.problem?.type` (`urn:newstore:problem:<slug>`), never by the title's text. A 401 needs no message from the page: see below.
+- **Errors** are `application/problem+json` (ADR 0006). Show `problemTitle(error)` for an action that failed; decide by `isStatus(error, 404)` or `isProblem(error, '<slug>')` (the type `urn:newstore:problem:<slug>`), never by the title's text. A validation problem (400, `errors` by field) is shown at its fields: `fieldErrors(error)` into each `Field`'s `error`. A 401 needs no message from the page: see below.
 - **CSRF**: the gateway refuses a cookie-authenticated call without `X-CSRF: 1` (ADR 0015). `http.ts` adds it to this origin's `/api` and `/auth` calls and to nothing else. A call that must not carry it (a part PUT to S3's presigned URL) does not go through `http.ts`.
 - A call outside React (the uploader, the tracking client) uses `api.*` directly, so it still goes through `http.ts`.
 

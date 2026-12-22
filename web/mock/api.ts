@@ -13,8 +13,8 @@ import {
 } from './world.ts';
 
 /** What a visitor can switch with `?mock=` in the address (README.md, "The mock API"). */
-export type Flag = 'signed-out' | 'empty' | 'error' | 'slow';
-export const FLAGS: readonly Flag[] = ['signed-out', 'empty', 'error', 'slow'];
+export type Flag = 'signed-out' | 'empty' | 'error' | 'slow' | 'no-channel';
+export const FLAGS: readonly Flag[] = ['signed-out', 'empty', 'error', 'slow', 'no-channel'];
 
 export interface MockRequest {
   method: string;
@@ -49,6 +49,30 @@ const problem = (status: number, slug: string, title: string): MockResponse => (
   body: { type: `urn:newstore:problem:${slug}`, title, status },
 });
 const notFound = () => problem(404, 'not-found', 'Not found.');
+/** ASP.NET Core's `ValidationProblem` with Catalog's type (`Problems.Validation`): a 400 with messages by field. */
+const validation = (errors: Record<string, string[]>): MockResponse => ({
+  status: 400,
+  headers: { 'Content-Type': 'application/problem+json' },
+  body: {
+    type: 'urn:newstore:problem:validation',
+    title: 'One or more validation errors occurred.',
+    status: 400,
+    errors,
+  },
+});
+
+/** Catalog's `ChannelEndpoints.Validate`. JavaScript's `$` is the end of the text, as .NET's `\z` is. */
+function channelErrors(body: { name?: unknown; slug?: unknown }): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (name.length === 0 || name.length > 80) {
+    errors['name'] = ['name must be 1 to 80 characters.'];
+  }
+  if (typeof body.slug !== 'string' || !/^[a-z0-9-]{3,40}$/.test(body.slug)) {
+    errors['slug'] = ['slug must be 3 to 40 characters: lower-case letters, digits and hyphens.'];
+  }
+  return errors;
+}
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
   status: 302,
   headers: { Location: location },
@@ -109,8 +133,42 @@ const ROUTES: [string, Handler][] = [
     },
   ],
   [
+    'POST /api/channels',
+    signedIn((request, _params, world) => {
+      const body = (request.body ?? {}) as { name?: unknown; slug?: unknown; description?: unknown };
+      const errors = channelErrors(body);
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      // Only the `no-channel` visitor has none; everybody else already opened theirs. Catalog's unique indexes decide.
+      if (!request.flags.has('no-channel')) {
+        return problem(409, 'channel-exists', 'You already have a channel.');
+      }
+      const slug = body.slug as string;
+      if (world.channels.some((c) => c.slug === slug)) {
+        return problem(409, 'slug-taken', 'This slug is taken.');
+      }
+      const channel = {
+        id: `c-new-${world.nextId++}`,
+        name: (body.name as string).trim(),
+        slug,
+        description: typeof body.description === 'string' ? body.description : '',
+      };
+      world.channels.push(channel);
+      // The visitor has a channel now: the flag goes, so the next video is created.
+      return {
+        ...json(channel, 201),
+        headers: { Location: `/channels/${slug}` },
+        flags: [...request.flags].filter((f) => f !== 'no-channel'),
+      };
+    }),
+  ],
+  [
     'POST /api/videos',
     signedIn((request, _params, world) => {
+      if (request.flags.has('no-channel')) {
+        return problem(409, 'no-channel', 'Open a channel before you add a video.');
+      }
       const { title } = request.body as { title: string };
       const video = {
         id: `s-new-${world.nextId++}`,

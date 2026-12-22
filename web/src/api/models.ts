@@ -9,12 +9,26 @@ export interface Problem {
   type?: string;
   title?: string;
   status?: number;
+  /** A validation problem's messages, by field (ASP.NET Core's `HttpValidationProblemDetails.Errors`). */
+  errors?: Record<string, string[]>;
 }
 
 export interface Channel {
   id: string;
   name: string;
   slug: string;
+}
+
+/** `POST /api/channels` (Catalog's `CreateChannelRequest`): any signed-in user may open one channel. */
+export interface NewChannel {
+  name: string;
+  slug: string;
+  description: string | null;
+}
+
+/** Catalog's `ChannelResponse`: the channel just opened. */
+export interface OpenedChannel extends Channel {
+  description: string;
 }
 
 export interface VideoSummary {

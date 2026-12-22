@@ -28,8 +28,8 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
  * pages can be looked at and developed with no service running. vite.config.ts adds this plugin only in mode `mock`,
  * and `apply: 'serve'` keeps it out of any build.
  *
- * `?mock=` on any page of the app sets the visitor's flags in a cookie: `signed-out`, `empty`, `error`, `slow`, joined
- * with commas. `?mock=` alone clears them. README.md ("The mock API") lists the addresses worth opening.
+ * `?mock=` on any page of the app sets the visitor's flags in a cookie: `signed-out`, `empty`, `error`, `slow`,
+ * `no-channel`, joined with commas. `?mock=` alone clears them. README.md ("The mock API") lists the addresses worth opening.
  */
 export function mockApi(): Plugin {
   return {

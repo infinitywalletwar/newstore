@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { Problem } from '../api/models';
 
 /** One call the code under test made through `fetch`. */
 export interface RecordedRequest {
@@ -37,7 +38,7 @@ export const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 /** An RFC 9457 problem, as the services and the front door send one. */
-export const problem = (status: number, body: { type?: string; title?: string } = {}): Response =>
+export const problem = (status: number, body: Omit<Problem, 'status'> = {}): Response =>
   new Response(JSON.stringify({ ...body, status }), {
     status,
     headers: { 'Content-Type': 'application/problem+json' },

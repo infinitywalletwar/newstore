@@ -42,14 +42,15 @@ The first load is the entry chunk, every chunk it imports statically, and their 
 
 Add `?mock=` to any address of the app. The flags are kept in a cookie until you change them.
 
-| Address                  | The visitor                                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `/?mock=`                | Signed in as Ada Buyer, everything has data. The default.                           |
-| `/?mock=signed-out`      | Signed out. "Sign in" in the header signs in and comes back.                        |
-| `/?mock=empty`           | Every list is empty.                                                                |
-| `/?mock=error`           | Every read of the API answers 503, as the front door does when the gateway is down. |
-| `/?mock=slow`            | Every API call takes 1.2 s longer: the skeletons stay on screen.                    |
-| `/?mock=signed-out,slow` | Flags combine with commas.                                                          |
+| Address                   | The visitor                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/?mock=`                 | Signed in as Ada Buyer, everything has data. The default.                                                                                                                                                                                                                                                                                       |
+| `/?mock=signed-out`       | Signed out. "Sign in" in the header signs in and comes back.                                                                                                                                                                                                                                                                                    |
+| `/?mock=empty`            | Every list is empty.                                                                                                                                                                                                                                                                                                                            |
+| `/?mock=error`            | Every read of the API answers 503, as the front door does when the gateway is down.                                                                                                                                                                                                                                                             |
+| `/?mock=slow`             | Every API call takes 1.2 s longer: the skeletons stay on screen.                                                                                                                                                                                                                                                                                |
+| `/studio?mock=no-channel` | Signed in, but with no channel yet, as a new account: Catalog refuses the first Create video with `no-channel`, and the studio asks to open a channel. Opening one drops the flag; its slug stays taken until the server restarts (the four fixture channels' slugs, such as `orbital-kitchen`, are taken from the start). The lists are Ada's. |
+| `/?mock=signed-out,slow`  | Flags combine with commas.                                                                                                                                                                                                                                                                                                                      |
 
 ### Addresses worth opening
 

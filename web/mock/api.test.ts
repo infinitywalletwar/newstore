@@ -191,4 +191,70 @@ describe('mock api', () => {
     expect(call(`DELETE /api/uploads/upload-s-uploading`).status).toBe(204);
     expect((call('GET /api/uploads/upload-s-uploading').body as UploadState).status).toBe('Expired');
   });
+
+  it('A_visitor_with_no_channel_opens_one_then_creates_videos', () => {
+    const { call, world } = setup();
+    const video = { title: 'Pottery', description: '' };
+
+    // Catalog's answer to a creator without a channel (VideoEndpoints.cs).
+    expect(call('POST /api/videos', { flags: ['no-channel', 'slow'], body: video })).toMatchObject({
+      status: 409,
+      body: { type: 'urn:newstore:problem:no-channel', title: 'Open a channel before you add a video.' },
+    });
+
+    // Opening it drops the flag, so the next create goes through; the other flags stay.
+    const opened = call('POST /api/channels', {
+      flags: ['no-channel', 'slow'],
+      body: { name: '  Pottery Hour ', slug: 'pottery-hour', description: null },
+    });
+    expect(opened).toMatchObject({
+      status: 201,
+      headers: { Location: '/channels/pottery-hour' },
+      body: { name: 'Pottery Hour', slug: 'pottery-hour', description: '' },
+      flags: ['slow'],
+    });
+    expect(call('POST /api/videos', { flags: ['slow'], body: video }).status).toBe(201);
+    expect(world.myVideos[0]?.title).toBe('Pottery');
+
+    // The slug is taken now, for the next visitor who tries it.
+    expect(
+      call('POST /api/channels', { flags: ['no-channel'], body: { name: 'Pots', slug: 'pottery-hour' } }),
+    ).toMatchObject({
+      status: 409,
+      body: { type: 'urn:newstore:problem:slug-taken', title: 'This slug is taken.' },
+    });
+  });
+
+  it('Opening_a_channel_follows_catalogs_rules', () => {
+    const { call } = setup();
+    const open = (body: unknown, flags: Flag[] = ['no-channel']) => call('POST /api/channels', { flags, body });
+
+    // ChannelEndpoints.Validate: the name 1 to 80 characters once trimmed, the slug ^[a-z0-9-]{3,40}$.
+    expect(open({ name: ' ', slug: 'Has Space' })).toMatchObject({
+      status: 400,
+      body: {
+        type: 'urn:newstore:problem:validation',
+        title: 'One or more validation errors occurred.',
+        errors: {
+          name: ['name must be 1 to 80 characters.'],
+          slug: ['slug must be 3 to 40 characters: lower-case letters, digits and hyphens.'],
+        },
+      },
+    });
+    expect(open({ name: 'x'.repeat(81), slug: 'ok-slug' }).body).toMatchObject({ errors: { name: expect.any(Array) } });
+    for (const slug of ['ab', 'Upper-Case', 'abc\n', 'a'.repeat(41), '']) {
+      expect(open({ name: 'Pots', slug }).status, slug).toBe(400);
+    }
+    expect(open({ name: 'Pots', slug: 'a'.repeat(40) }).status).toBe(201);
+    // A fixture channel's slug is taken.
+    expect(open({ name: 'Kitchen', slug: 'orbital-kitchen' }).body).toMatchObject({
+      type: 'urn:newstore:problem:slug-taken',
+    });
+    // The default visitor already has a channel.
+    expect(open({ name: 'Second', slug: 'second-channel' }, []).body).toMatchObject({
+      type: 'urn:newstore:problem:channel-exists',
+      title: 'You already have a channel.',
+    });
+    expect(open({ name: 'Second', slug: 'second-channel' }, ['signed-out']).status).toBe(401);
+  });
 });

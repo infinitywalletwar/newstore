@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeApi, json, noContent, problem } from '../test/fake-api';
 import { replaceBrowserLocation } from './browser-location';
 import { ApiError, http, isStatus } from './http';
-import { problemTitle } from './problem';
+import { fieldErrors, isProblem, problemTitle } from './problem';
 
 describe('http', () => {
   it('Adds_the_csrf_header_to_api_and_auth_calls_only', async () => {
@@ -78,6 +78,38 @@ describe('http', () => {
     expect((error as ApiError).problem).toBeNull();
     expect(problemTitle(error)).toBe('Something went wrong. Try again.');
     expect(problemTitle(new TypeError('Failed to fetch'))).toBe('Something went wrong. Try again.');
+  });
+
+  it('Names_a_problem_by_the_slug_of_its_type', async () => {
+    const api = fakeApi();
+    api.on('POST /api/videos', problem(409, { type: 'urn:newstore:problem:no-channel', title: 'Open a channel.' }));
+
+    const error = await http.post('/api/videos', {}).catch((e: unknown) => e);
+
+    expect(isProblem(error, 'no-channel')).toBe(true);
+    expect(isProblem(error, 'channel')).toBe(false);
+    expect(isProblem(new TypeError('Failed to fetch'), 'no-channel')).toBe(false);
+  });
+
+  it('Reads_the_first_message_of_each_field_of_a_validation_problem', async () => {
+    const api = fakeApi();
+    api.on(
+      'POST /api/channels',
+      problem(400, {
+        type: 'urn:newstore:problem:validation',
+        title: 'One or more validation errors occurred.',
+        errors: { name: ['name must be 1 to 80 characters.'], slug: ['slug must be 3 to 40 characters.', 'second'] },
+      }),
+    );
+
+    const error = await http.post('/api/channels', {}).catch((e: unknown) => e);
+
+    expect(fieldErrors(error)).toEqual({
+      name: 'name must be 1 to 80 characters.',
+      slug: 'slug must be 3 to 40 characters.',
+    });
+    expect(fieldErrors(new ApiError(409, { title: 'Taken.' }))).toEqual({});
+    expect(fieldErrors(new TypeError('Failed to fetch'))).toEqual({});
   });
 
   it('Passes_the_abort_signal_on', async () => {

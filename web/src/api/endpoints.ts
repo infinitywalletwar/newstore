@@ -5,6 +5,8 @@ import type {
   Edition,
   MyCopy,
   MyVideo,
+  NewChannel,
+  OpenedChannel,
   Order,
   PagedResult,
   ShipmentDetails,
@@ -32,6 +34,10 @@ export const api = {
     get: (id: string, signal?: Signal) => http.get<VideoDetails>(`/api/videos/${id}`, { signal }),
     editions: (videoId: string, signal?: Signal) => http.get<Edition[]>(`/api/videos/${videoId}/editions`, { signal }),
     create: (video: { title: string; description: string }) => http.post<unknown>('/api/videos', video),
+  },
+  channels: {
+    /** Opens the signed-in user's channel. Catalog allows one per user (409 `channel-exists`) and one per slug (409 `slug-taken`). */
+    create: (channel: NewChannel) => http.post<OpenedChannel>('/api/channels', channel),
   },
   orders: {
     get: (id: string, signal?: Signal) => http.get<Order>(`/api/orders/${id}`, { signal }),

@@ -76,6 +76,8 @@ export interface MockOrder extends Order {
 
 export interface World {
   now: () => number;
+  /** Every channel, the fixtures' and those opened since the start: a slug is taken once. */
+  channels: { id: string; name: string; slug: string; description: string }[];
   videos: VideoDetails[];
   editions: Map<string, Edition[]>;
   orders: Map<string, MockOrder>;
@@ -252,6 +254,7 @@ export function createWorld(now: () => number = Date.now): World {
   const videos = videoFixtures(start);
   return {
     now,
+    channels: CHANNELS.map((c) => ({ ...c, description: '' })),
     videos,
     editions: editionFixtures(videos),
     orders: orderFixtures(start),
