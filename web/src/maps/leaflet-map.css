@@ -1,0 +1,80 @@
+/*
+ * Leaflet in the app's dark theme. Loaded with src/maps/leaflet-map.ts, so only with a page that shows a map.
+ * Leaflet writes its own colours as attributes and inline styles, which is why some rules here need !important.
+ */
+
+.leaflet-container {
+  background: var(--color-surface);
+  font-family: inherit;
+  /* Leaflet's panes go up to z-index 1000; this keeps them under the app's header, dialogs and menus. */
+  isolation: isolate;
+}
+
+/* OpenStreetMap's tiles are light. Inverted and turned back to their hue, the map is dark and water is still blue. */
+.leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.6);
+}
+
+.map-pin {
+  filter: drop-shadow(0 3px 6px rgb(0 0 0 / 0.6));
+}
+.map-pin svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.map-pin path {
+  stroke: var(--color-canvas);
+  stroke-width: 2;
+}
+.map-pin circle {
+  fill: var(--color-canvas);
+}
+.map-pin-destination path {
+  fill: var(--color-accent);
+}
+.map-pin-warehouse path {
+  fill: var(--color-ink-muted);
+}
+
+.map-courier {
+  fill: var(--color-accent) !important;
+  fill-opacity: 1 !important;
+  stroke: var(--color-canvas) !important;
+  stroke-width: 3 !important;
+}
+
+.map-path {
+  stroke: var(--color-accent) !important;
+  stroke-width: 4 !important;
+  stroke-opacity: 0.9 !important;
+}
+
+.leaflet-bar {
+  border: 1px solid var(--color-line) !important;
+  border-radius: var(--radius-md) !important;
+  overflow: hidden;
+  box-shadow: var(--shadow-card) !important;
+}
+.leaflet-bar a,
+.leaflet-bar a:hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+  border-bottom-color: var(--color-line);
+}
+.leaflet-bar a:hover {
+  background: var(--color-hover);
+}
+.leaflet-bar a.leaflet-disabled {
+  background: var(--color-raised);
+  color: var(--color-ink-faint);
+}
+
+.leaflet-container .leaflet-control-attribution {
+  background: rgb(10 11 14 / 0.8);
+  color: var(--color-ink-muted);
+  border-top-left-radius: var(--radius-sm);
+}
+.leaflet-container .leaflet-control-attribution a {
+  color: var(--color-ink);
+}

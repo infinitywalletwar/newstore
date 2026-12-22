@@ -1,3 +1,4 @@
 node_modules
 dist
-.angular
+# The Angular app, kept as the behaviour spec until every page is ported; the build never reads it.
+_angular
