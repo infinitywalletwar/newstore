@@ -363,6 +363,31 @@ describe('studio', () => {
     expect(screen.getByTestId('new-video-title')).toHaveValue('Sourdough');
   });
 
+  it('Create_shows_the_title_of_a_problem_the_request_caused', async () => {
+    const { api } = await open([], []);
+    type('new-video-title', 'Sourdough');
+    const refusedWith = async (answer: Response) => {
+      api.on(CREATE, answer);
+      click('create-video');
+      await advance(0);
+      return screen.getByRole('alert').textContent;
+    };
+
+    // A 4xx says what was wrong with this request: its title is shown.
+    expect(await refusedWith(problem(403, { title: 'Only a creator may add videos.' }))).toBe(
+      'Only a creator may add videos.',
+    );
+    expect(await refusedWith(problem(409, { type: 'urn:newstore:problem:other', title: 'Something else.' }))).toBe(
+      'Something else.',
+    );
+    // No title, a 401 (the shell already says the session ended), a 5xx or no answer: the studio's own sentence.
+    expect(await refusedWith(problem(400))).toBe('Could not create the video. Try again.');
+    expect(await refusedWith(problem(401, { type: 'urn:newstore:problem:session-expired', title: 'Ended.' }))).toBe(
+      'Could not create the video. Try again.',
+    );
+    expect(await refusedWith(problem(502, { title: 'Bad gateway' }))).toBe('Could not create the video. Try again.');
+  });
+
   it('Studio_says_when_there_are_no_videos', async () => {
     await open([], []);
 

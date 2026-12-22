@@ -7,6 +7,7 @@ import { Card } from '../../ui/Card';
 import { Field, Input, Textarea } from '../../ui/Field';
 import { Notice } from '../../ui/Notice';
 import { useToast } from '../../ui/Toast';
+import { createVideoErrorMessage } from './messages';
 
 /**
  * A new video: a title and a description, posted as a draft. Its file is uploaded from its row in the list.
@@ -72,7 +73,7 @@ export function CreateVideoForm({ className }: { className?: string }) {
             />
           )}
         </Field>
-        {create.isError && <Notice tone="danger">Could not create the video. Try again.</Notice>}
+        {create.isError && <Notice tone="danger">{createVideoErrorMessage(create.error)}</Notice>}
         <Button
           type="submit"
           variant="primary"
