@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatDuration, formatPrice, formatRelative, hueOf, initials } from './format';
+import { formatBytes, formatDuration, formatLabel, formatPrice, formatRelative, hueOf, initials } from './format';
 
 describe('format', () => {
   it('A_price_has_two_decimals', () => {
@@ -25,6 +25,14 @@ describe('format', () => {
     expect(formatBytes(900)).toBe('900 B');
     expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(64 * 1024 * 1024)).toBe('64 MB');
+  });
+
+  it('A_format_reads_as_its_label', () => {
+    expect(formatLabel('Dvd')).toBe('DVD');
+    expect(formatLabel('Usb')).toBe('USB');
+    expect(formatLabel('Digital')).toBe('Digital');
+    // A format the app does not know yet is shown as the API sent it.
+    expect(formatLabel('BluRay')).toBe('BluRay');
   });
 
   it('Initials_and_hues_are_stable', () => {

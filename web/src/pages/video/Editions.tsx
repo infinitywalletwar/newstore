@@ -5,15 +5,12 @@ import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { CopiesLeft } from '../../ui/CopiesLeft';
+import { formatLabel } from '../../ui/format';
 import { DiscIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { Price } from '../../ui/Price';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
-
-/** How a format reads; the API sends `Dvd` and `Usb`. */
-const FORMAT_LABELS: Record<string, string> = { Digital: 'Digital', Dvd: 'DVD', Usb: 'USB' };
-const formatLabel = (format: string) => FORMAT_LABELS[format] ?? format;
 
 /** What the page knows about buying, which every edition's control depends on. */
 export interface BuyState {

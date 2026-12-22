@@ -164,6 +164,7 @@ Every component passes unknown props (`data-testid`, `aria-*`, `onClick`) to its
 | `ProgressBar`                                                                  | a native `<progress>`'s                                                                          | An upload.                                                                              |
 | icons (`icons.tsx`), `Spinner`, `LogoMark`                                     | `className` for the size                                                                         | Decoration; the control names itself.                                                   |
 | `format.ts`                                                                    | `formatPrice`, `formatDate`, `formatDateTime`, `formatRelative`, `formatDuration`, `formatBytes` | Every number and date the app writes.                                                   |
+| `formatLabel` (`format.ts`)                                                    | an edition's `format`                                                                            | How a format reads: `Dvd` is "DVD", `Usb` is "USB". Every page that shows a format.     |
 
 Also shared: `maps/leaflet-map.ts` (`createMap`, `pinIcon`, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles) and `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`).
 

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { Order } from '../../api/models';
 import { Badge } from '../../ui/Badge';
 import { Card } from '../../ui/Card';
-import { formatDateTime } from '../../ui/format';
+import { formatDateTime, formatLabel } from '../../ui/format';
 import { Notice } from '../../ui/Notice';
 import { PageHeader } from '../../ui/PageHeader';
 import { Price } from '../../ui/Price';
@@ -16,8 +16,6 @@ import { TextLink } from './TextLink';
 export const ORDER_COLUMN = 'mx-auto w-full max-w-5xl';
 /** The two columns of the page from `lg` up: the order's status, and its summary. The skeleton uses the same. */
 export const ORDER_GRID = 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]';
-
-const FORMAT_LABELS: Record<string, string> = { Dvd: 'DVD', Usb: 'USB' };
 
 export interface OrderDetailsProps {
   order: Order;
@@ -55,7 +53,7 @@ export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsPro
           <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 text-sm">
             <dt className="text-ink-muted">Edition</dt>
             <dd className="justify-self-end">
-              <Badge>{FORMAT_LABELS[order.format] ?? order.format}</Badge>
+              <Badge>{formatLabel(order.format)}</Badge>
             </dd>
             <dt className="text-ink-muted">Price</dt>
             <dd className="justify-self-end">

@@ -8,6 +8,11 @@ const RELATIVE = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' });
 /** `9.5` is "9.50". The services send a price as a number with no currency, so none is shown. */
 export const formatPrice = (price: number): string => PRICE.format(price);
 
+const FORMAT_LABELS: Record<string, string> = { Dvd: 'DVD', Usb: 'USB' };
+
+/** How an edition's format reads: the API sends `Dvd` and `Usb`, a person reads "DVD" and "USB". Unknown ones as sent. */
+export const formatLabel = (format: string): string => FORMAT_LABELS[format] ?? format;
+
 /** "Dec 22, 2026". */
 export const formatDate = (iso: string): string => DATE.format(new Date(iso));
 
