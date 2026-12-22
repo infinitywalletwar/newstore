@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
 using NewStore.Messaging;
@@ -22,6 +24,14 @@ public static partial class EditionEndpoints
         group.MapGet("/{id:guid}/copies", GetCopiesAsync).RequireAuthorization(Policies.SignedIn);
         group.MapPatch("/{id:guid}", UpdateAsync).RequireAuthorization(Policies.SignedIn);
         group.MapPost("/{id:guid}/end-sale", EndSaleAsync).RequireAuthorization(Policies.SignedIn);
+
+        // The creator is the token's subject, never a parameter: the query starts from it, so there is no one else's id to try.
+        routes.MapGet("/me/editions", ListMineAsync)
+            .RequireAuthorization(Policies.SignedIn)
+            .WithSummary("Every edition the caller created, across their videos, with its sales figures.")
+            .WithDescription(
+                "Newest first, not paged. Figures are Inventory's, read now: a copy is sold when its reservation is confirmed "
+                + "after the payment succeeded, and revenue is copiesSold × price.");
         return routes;
     }
 
@@ -107,6 +117,17 @@ public static partial class EditionEndpoints
         await db.Editions.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct) is { } edition
             ? Results.Ok(EditionResponse.From(edition))
             : Problems.NotFound("Edition");
+
+    /// <summary>Returns <see cref="Ok{TValue}"/> rather than <see cref="IResult"/>, so the OpenAPI document gets the response's schema.</summary>
+    private static async Task<Ok<MyEditionsResponse>> ListMineAsync(
+        ClaimsPrincipal user, InventoryDbContext db, CancellationToken ct,
+        [Description("Only the editions of this video. A video that is not the caller's matches nothing.")] Guid? videoId = null)
+    {
+        var rows = await EditionQueries.OfCreator(db, user.UserId(), videoId).ToListAsync(ct);
+        var editions = rows.Select(r => MyEditionResponse.From(r.Edition, r.CopiesHeld)).ToList();
+        var totals = new MyEditionsTotals(editions.Sum(e => e.CopiesSold), editions.Sum(e => e.Revenue));
+        return TypedResults.Ok(new MyEditionsResponse(editions, totals));
+    }
 
     private static async Task<IResult> GetCopiesAsync(
         Guid id, ClaimsPrincipal user, IAuthorizationService authorization, InventoryDbContext db, CancellationToken ct)

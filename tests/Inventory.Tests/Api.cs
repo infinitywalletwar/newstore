@@ -15,6 +15,14 @@ public sealed record CopyDto(int Number, Guid OwnerId, DateTimeOffset AssignedAt
 
 public sealed record ProblemDto(string? Type, int Status, string? Title);
 
+public sealed record MyEditionDto(
+    Guid Id, Guid VideoId, string Format, decimal Price, int CopiesTotal, int CopiesLeft, int CopiesHeld, int CopiesSold,
+    decimal Revenue, string State, bool CanChange, DateTimeOffset CreatedAt, DateTimeOffset? LockedAt, DateTimeOffset? EndedAt);
+
+public sealed record MyEditionsTotalsDto(int CopiesSold, decimal Revenue);
+
+public sealed record MyEditionsDto(MyEditionDto[] Editions, MyEditionsTotalsDto Totals);
+
 /// <summary>The service's endpoints as the tests use them.</summary>
 internal static class Api
 {
@@ -133,6 +141,19 @@ internal static class Api
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<CopyDto[]>(Ct))!;
     }
+
+    /// <summary><c>GET /me/editions</c> as <paramref name="creatorId"/>, optionally for one video; asserts a 200.</summary>
+    public static async Task<MyEditionsDto> GetMyEditionsAsync(this HttpClient client, Guid creatorId, Guid? videoId = null)
+    {
+        var response = await client.SendAsUserAsync(
+            creatorId, HttpMethod.Get, videoId is null ? "/me/editions" : $"/me/editions?videoId={videoId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<MyEditionsDto>(Ct))!;
+    }
+
+    /// <summary>The one edition of <paramref name="editionId"/> in its creator's <c>GET /me/editions</c>.</summary>
+    public static async Task<MyEditionDto> GetMyEditionAsync(this HttpClient client, Guid creatorId, Guid editionId) =>
+        Assert.Single((await client.GetMyEditionsAsync(creatorId)).Editions, e => e.Id == editionId);
 
     public static async Task<ProblemDto> ReadProblemAsync(this HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<ProblemDto>(Ct))!;
