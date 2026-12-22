@@ -22,7 +22,8 @@ namespaces:
     keda: {}
 
 # A ResourceQuota on memory per namespace: its pods at rest plus headroom (the Phase 5 plan's Global Constraints).
-# newstore's 1,248 MiB of headroom is for the k6 Job, a surge pod and the autoscalers' extra copies. Its limits were
+# newstore's 1,120 MiB of headroom (5,120 less 4,000 at rest; 1,248 until catalog went to 256 MiB on 2026-12-17) is for
+# the k6 Job, a surge pod and the autoscalers' extra copies. Its limits were
 # 6,912 until wave C put Media's worker (a 1,536 MiB limit, for FFmpeg) beside the k6 Job: at rest 4,896 + that surge
 # pod + the Job's 1,024 = 7,456, rounded up to 7,488; and 7,616 since catalog went from 192 to 256 MiB on 2026-12-17
 # (two copies, +128; ADR 0035): 5,024 + 1,536 + 1,024 = 7,584. A quota admits pods; the fence still caps the memory. Each

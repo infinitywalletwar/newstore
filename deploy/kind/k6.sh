@@ -36,7 +36,7 @@ done
 k -n newstore create configmap k6-scripts "${from_files[@]}" --dry-run=client -o yaml | k apply -f - > /dev/null
 
 k -n newstore delete job k6 --ignore-not-found --wait=true > /dev/null
-# The Job asks for 512 MiB of newstore's 1,248 MiB of headroom, and an autoscaler's extra copies take from the same
+# The Job asks for 512 MiB of newstore's 1,120 MiB of headroom (5,120 less 4,000 at rest), and an autoscaler's extra copies take from the same
 # headroom: with the four HTTP services at 3, the quota refused the Job's pod (run 50060905130). So it starts only when
 # every autoscaler is back at its minimum (ADR 0035).
 wait_for_autoscalers_at_minimum 420 \

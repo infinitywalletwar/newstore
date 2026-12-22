@@ -185,7 +185,7 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 | `observability` | the collectors, Prometheus, Loki, Tempo, Grafana | `privileged` (the agent's host path) | 1,408 / 2,688 (2,560 until Tempo's 512 MiB, Task 11) |
 | one per operator | `envoy-gateway-system`, `cert-manager`, `external-secrets`, `cnpg-system`, `strimzi`, `keda` | the chart's own | none |
 
-Each quota is the namespace's pods at rest plus its headroom; `newstore` has 1,248 of requests for the k6 Job, a surge pod and autoscalers. Each namespace with a quota has a `LimitRange` whose defaults are 64 / 128 MiB and a 50m CPU request. `newstore` and `identity` carry the label `newstore/routes=allowed`, which lets their routes attach to the Gateway. `newstore`, `data`, `identity` and `stubs` have a default-deny policy for ingress from Task 1 on; every task adds the allow rules its pods need.
+Each quota is the namespace's pods at rest plus its headroom; `newstore` has 1,120 of requests for the k6 Job, a surge pod and autoscalers (1,248 until catalog went to 256 MiB on 2026-12-17, Task 11). Each namespace with a quota has a `LimitRange` whose defaults are 64 / 128 MiB and a 50m CPU request. `newstore` and `identity` carry the label `newstore/routes=allowed`, which lets their routes attach to the Gateway. `newstore`, `data`, `identity` and `stubs` have a default-deny policy for ingress from Task 1 on; every task adds the allow rules its pods need.
 
 **Addresses inside the cluster:**
 
@@ -1015,9 +1015,13 @@ As built (the owner, 2026-12-21; ADR 0036): kind keeps CI's bounds with a lighte
 
 Scale the four HPA workloads and Delivery to 3 by hand, start a rollout of `orders` so a surge pod exists, and run the steady load. Expected: `SELECT count(*) FROM pg_stat_activity` stays under 250 and each database under its budget row; no service logs a pool timeout. The counts go into ADR 0035.
 
+As done (Task 11, ADR 0035): that state cannot exist under `newstore`'s quota. At rest `newstore` asks 4,000 MiB of requests; the five third copies add 1,408 (gateway, catalog and delivery 256 each, inventory and orders 320 each) and the surge pod of `orders` 320: 5,728 against 5,120 (`check-budget.sh`: "at its autoscalers' maximum newstore asks 5408 MiB; the quota refuses 288 of it"). So the step was measured where the connections are, and the rest is arithmetic. Measured in CI (run 50039001678, catalog then at 192 MiB): orders at 3 plus a paused surge pod, inventory at 3, the last-copy load from the runner: `pg_stat_activity` 125 of 250 at the busiest sample (orders 44 of its 48, inventory 33 of 48; catalog 6 and delivery 7, both at 2 copies), no pool timeout. The rest at their maximum plus a surge pod is `check-budget.sh`'s sum of (pool + 2) × pods: catalog (5 + 2) × 4 = 28, delivery 28 plus the courier's 12, 246 of 250 in all; the gateway has no database.
+
 - [x] **Step 5: The autoscalers act, and a refusal shows (Review Focus 5)**
 
 `deploy/kind/autoscaling-proof.sh`. Expected: an HPA goes from 2 to 3 under `rollout.js` at a higher rate, and back; Delivery goes from 2 to 3 while lag on `delivery.positions` is above the threshold, and back. The backlog is made with Kafka's own producer tool in the Kafka pod; no setting of Delivery changes (call 7). If the handler drains it too fast to see, stop and ask the main session before changing any value. Then, on the Mac only, lower `newstore`'s quota by hand below the third pod's request and repeat the HTTP half. Expected: the HPA wants 3, the ReplicaSet's events say `exceeded quota`, the cluster dashboard shows wanted above ready; restore the quota.
+
+As done (Task 11): the Mac's Docker stayed off, so the refusal was proven in CI instead, by a TEMP step reverted afterwards: run 50699295946 (head 1b13860), step "TEMP a quota refuses the third pod, from the minimum": "newstore requests: used 4000Mi of 5Gi, every autoscaler at its minimum; lowered to 4064Mi", then catalog's HPA wanted 3 with 2 ready, the ReplicaSet's event "catalog-79c645df46 … Error creating: pods "catalog-79c645df46-dqsql" is forbidden: exceeded quota: memory, requested: requests.memory=256Mi", and the dashboard's two queries 3 and 2; "quota restored to 5Gi". It has not been repeated on the Mac.
 
 - [x] **Step 6: CI, ADRs, pull request**
 
