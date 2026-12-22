@@ -29,7 +29,7 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
  * and `apply: 'serve'` keeps it out of any build.
  *
  * `?mock=` on any page of the app sets the visitor's flags in a cookie: `signed-out`, `empty`, `error`, `slow`,
- * `no-channel`, joined with commas. `?mock=` alone clears them. README.md ("The mock API") lists the addresses worth opening.
+ * `no-channel`, `reserved`, `catalog-down`, joined with commas. `?mock=` alone clears them. README.md ("The mock API") lists the addresses worth opening.
  */
 export function mockApi(): Plugin {
   return {

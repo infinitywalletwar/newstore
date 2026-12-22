@@ -1,5 +1,8 @@
 import type {
+  Channel,
+  CreatorEdition,
   Edition,
+  EditionCopy,
   MyCopy,
   MyVideo,
   Order,
@@ -10,6 +13,7 @@ import type {
   UploadState,
   UploadSummary,
   VideoDetails,
+  VideoSummary,
   Warehouse,
 } from '../src/api/models';
 
@@ -26,12 +30,50 @@ const DESTINATION = { latitude: 52.5219, longitude: 13.4132 };
 /** A public HLS test stream (it needs the internet), so the player has something real to play. */
 const TEST_STREAM = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
 
-const CHANNELS = [
-  { id: 'c-orbital', name: 'Orbital Kitchen', slug: 'orbital-kitchen' },
-  { id: 'c-tape', name: 'Tape Garden', slug: 'tape-garden' },
-  { id: 'c-north', name: 'North Window', slug: 'north-window' },
-  { id: 'c-slow', name: 'Slow Machines', slug: 'slow-machines' },
+/** The signed-in visitor's user id: the creator of their own editions (Inventory's `creatorId`). */
+export const MOCK_USER_ID = 'mock-user';
+
+export interface MockChannel extends Channel {
+  description: string;
+}
+
+const CHANNELS: MockChannel[] = [
+  {
+    id: 'c-orbital',
+    name: 'Orbital Kitchen',
+    slug: 'orbital-kitchen',
+    description: 'Cooking experiments for people who float.',
+  },
+  {
+    id: 'c-tape',
+    name: 'Tape Garden',
+    slug: 'tape-garden',
+    description: 'Tape machines, lathes and what they sound like.',
+  },
+  { id: 'c-north', name: 'North Window', slug: 'north-window', description: 'Slow films from cold places.' },
+  // No description: Catalog stores an empty one when the creator gave none.
+  { id: 'c-slow', name: 'Slow Machines', slug: 'slow-machines', description: '' },
 ];
+/** A channel with more videos than one page holds (Catalog's page is 20): `/channels/long-take`. */
+const ARCHIVE: MockChannel = {
+  id: 'c-long',
+  name: 'Long Take Archive',
+  slug: 'long-take',
+  description:
+    'Single takes, uncut and unnumbered until now. Every reel in the archive is one camera, one room and no edit, published in the order they were found.',
+};
+const ARCHIVE_SIZE = 24;
+/** A channel that has published nothing: `/channels/quiet-room`. */
+const QUIET: MockChannel = { id: 'c-quiet', name: 'Quiet Room', slug: 'quiet-room', description: 'Opening soon.' };
+/** The signed-in visitor's own channel: what they publish in the studio is listed at `/channels/ada-workshop`. */
+const OWN_CHANNEL: MockChannel = {
+  id: 'c-ada',
+  name: 'Ada’s Workshop',
+  slug: 'ada-workshop',
+  description: 'Bread, benches and things that take all night.',
+};
+
+const channelRef = ({ id, name, slug }: Channel): Channel => ({ id, name, slug });
 
 const TITLES = [
   'Sourdough in Zero Gravity',
@@ -77,9 +119,13 @@ export interface MockOrder extends Order {
 export interface World {
   now: () => number;
   /** Every channel, the fixtures' and those opened since the start: a slug is taken once. */
-  channels: { id: string; name: string; slug: string; description: string }[];
+  channels: MockChannel[];
+  /** Other creators' published videos. The visitor's own are `myVideos`; `catalogVideos` is both. */
   videos: VideoDetails[];
+  /** Catalog's copy of the editions of `videos`, by video. The visitor's own editions are in `inventory`. */
   editions: Map<string, Edition[]>;
+  /** Inventory's rows of the visitor's own editions, by edition id: what the creator pages read and change. */
+  inventory: Map<string, CreatorEdition>;
   orders: Map<string, MockOrder>;
   copies: MyCopy[];
   myVideos: MyVideo[];
@@ -90,7 +136,8 @@ export interface World {
 const iso = (time: number) => new Date(time).toISOString();
 
 function videoFixtures(now: number): VideoDetails[] {
-  return TITLES.map((title, index) => {
+  const titles = [...TITLES, ...Array.from({ length: ARCHIVE_SIZE }, (_, i) => `Long Take No. ${i + 1}`)];
+  return titles.map((title, index) => {
     const id = `v${index + 1}`;
     return {
       id,
@@ -100,7 +147,7 @@ function videoFixtures(now: number): VideoDetails[] {
         'Numbered copies come with a printed insert signed by the crew.',
       durationSeconds: 95 + ((index * 337) % 2400),
       publishedAt: iso(now - (index * 1.7 + 0.2) * DAY),
-      channel: CHANNELS[index % CHANNELS.length]!,
+      channel: channelRef(index < TITLES.length ? CHANNELS[index % CHANNELS.length]! : ARCHIVE),
       // v5 and v11 are still without a picture; v8's picture is a broken link. The rest get a generated cover.
       thumbnailUrl:
         id === 'v5' || id === 'v11' ? null : id === 'v8' ? '/mock-media/missing.jpg' : `/mock-media/covers/${id}.svg`,
@@ -205,12 +252,13 @@ function copyFixtures(now: number): MyCopy[] {
 }
 
 function studioFixtures(now: number): { myVideos: MyVideo[]; uploads: Map<string, MockUpload> } {
-  const video = (id: string, title: string, status: string, published: boolean): MyVideo => ({
+  // `daysAgo`: when it was created. Each row has its own day, so sorting the studio by date has something to do.
+  const video = (id: string, title: string, status: string, published: boolean, daysAgo: number): MyVideo => ({
     id,
     title,
     status,
-    createdAt: iso(now - 3 * DAY),
-    publishedAt: published ? iso(now - 2 * DAY) : null,
+    createdAt: iso(now - daysAgo * DAY),
+    publishedAt: published ? iso(now - (daysAgo - 0.5) * DAY) : null,
     thumbnailUrl: published ? `/mock-media/covers/${id}.svg` : null,
   });
   const upload = (videoId: string, status: UploadState['status'], over: Partial<MockUpload> = {}): MockUpload => ({
@@ -229,24 +277,64 @@ function studioFixtures(now: number): { myVideos: MyVideo[]; uploads: Map<string
     updatedAt: iso(now - DAY),
     ...over,
   });
-  // One row in every state the studio shows.
+  // One row in every state the studio shows, newest first as Catalog lists them, and two published ones: `s-published`
+  // sells an edition in every state (inventoryFixtures), `s-unsold` has none yet.
   const myVideos = [
-    video('s-draft', 'A Draft Without a File', 'Draft', false),
-    video('s-uploading', 'Half an Upload (resume it with any 15 MB file named s-uploading.mp4)', 'Draft', false),
-    video('s-processing', 'Being Converted Forever', 'Draft', false),
-    video('s-published', 'Sourdough in Zero Gravity', 'Published', true),
-    video('s-failed', 'Not Really a Video', 'Draft', false),
-    video('s-expired', 'An Upload That Was Cancelled', 'Draft', false),
+    video('s-draft', 'A Draft Without a File', 'Draft', false, 1),
+    video('s-uploading', 'Half an Upload (resume it with any 15 MB file named s-uploading.mp4)', 'Draft', false, 2),
+    video('s-processing', 'Being Converted Forever', 'Draft', false, 3),
+    video('s-published', 'Bread Proofing on the Night Shift', 'Published', true, 4),
+    video('s-failed', 'Not Really a Video', 'Draft', false, 5),
+    video('s-expired', 'An Upload That Was Cancelled', 'Draft', false, 6),
+    video('s-unsold', 'A Workbench Built in One Take', 'Published', true, 9),
   ];
   const uploads = [
     upload('s-uploading', 'Uploading', { uploadedParts: [{ partNumber: 1, eTag: '"mock-1"', size: PART_SIZE }] }),
     // No completedAt, so it never leaves Processing: the studio's polling can be watched.
     upload('s-processing', 'Processing'),
     upload('s-published', 'Published'),
+    upload('s-unsold', 'Published'),
     upload('s-failed', 'Failed', { failureReason: 'unsupported-format' }),
     upload('s-expired', 'Expired'),
   ];
   return { myVideos, uploads: new Map(uploads.map((u) => [u.id, u])) };
+}
+
+/** The visitor's own editions of `s-published`: one in every state of src/editions/edition-state.ts. */
+function inventoryFixtures(now: number): Map<string, CreatorEdition> {
+  const edition = (
+    suffix: string,
+    format: string,
+    price: number,
+    copiesTotal: number,
+    copiesLeft: number,
+    copiesSold: number,
+    endedAt: string | null = null,
+  ): CreatorEdition => ({
+    id: `s-published-${suffix}`,
+    videoId: 's-published',
+    creatorId: MOCK_USER_ID,
+    format,
+    price,
+    copiesTotal,
+    copiesLeft,
+    copiesSold,
+    // Locked by the first reserve: any edition that has sold or holds a copy.
+    lockedAt: copiesSold > 0 || copiesLeft < copiesTotal ? iso(now - 3 * DAY) : null,
+    endedAt,
+  });
+  return new Map(
+    [
+      // Open: nobody reserved a copy, so the price and the copies can change.
+      edition('digital', 'Digital', 4.99, 1000, 1000, 0),
+      // Locked: 37 sold and 3 held by buyers who have not paid yet.
+      edition('dvd', 'Dvd', 19.99, 100, 60, 37),
+      // Sold out while the sale still runs.
+      edition('box', 'Dvd', 49, 10, 0, 10),
+      // Ended by the creator after 12 of 50: the other 38 were withdrawn.
+      edition('early', 'Digital', 2.5, 50, 0, 12, iso(now - DAY)),
+    ].map((e) => [e.id, e]),
+  );
 }
 
 export function createWorld(now: () => number = Date.now): World {
@@ -254,14 +342,114 @@ export function createWorld(now: () => number = Date.now): World {
   const videos = videoFixtures(start);
   return {
     now,
-    channels: CHANNELS.map((c) => ({ ...c, description: '' })),
+    channels: [...CHANNELS, ARCHIVE, QUIET, OWN_CHANNEL].map((c) => ({ ...c })),
     videos,
     editions: editionFixtures(videos),
+    inventory: inventoryFixtures(start),
     orders: orderFixtures(start),
     copies: copyFixtures(start),
     ...studioFixtures(start),
     nextId: 1,
   };
+}
+
+// --- Catalog: the public side. What the visitor published in the studio is part of it. ---
+
+/** Every published video, newest first: the other creators' and the visitor's own published ones. */
+export function catalogVideos(world: World): VideoDetails[] {
+  const own = world.myVideos.flatMap((video): VideoDetails[] =>
+    video.status === 'Published' && video.publishedAt
+      ? [
+          {
+            id: video.id,
+            title: video.title,
+            description: 'One of your own videos, as viewers see it.',
+            durationSeconds: 754,
+            publishedAt: video.publishedAt,
+            channel: channelRef(OWN_CHANNEL),
+            thumbnailUrl: video.thumbnailUrl,
+            playbackUrl: TEST_STREAM,
+          },
+        ]
+      : [],
+  );
+  return [...world.videos, ...own].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+}
+
+export const videoSummary = ({
+  description: _description,
+  playbackUrl: _playbackUrl,
+  ...summary
+}: VideoDetails): VideoSummary => summary;
+
+/** Catalog's copy of an Inventory edition (`EditionView`): on sale while the sale has not ended and a copy is left. */
+const catalogEdition = (e: CreatorEdition): Edition => ({
+  id: e.id,
+  format: e.format,
+  price: e.price,
+  copiesTotal: e.copiesTotal,
+  copiesLeft: e.copiesLeft,
+  onSale: e.endedAt === null && e.copiesLeft > 0,
+});
+
+/**
+ * `GET /api/videos/{id}/editions`: Catalog's list, cheapest first, or undefined for a video that is not published (a
+ * 404, the creator's own draft included). In the mock Catalog's copy never lags behind Inventory.
+ */
+export function catalogEditions(world: World, videoId: string): Edition[] | undefined {
+  if (!catalogVideos(world).some((v) => v.id === videoId)) {
+    return undefined;
+  }
+  const own = [...world.inventory.values()].filter((e) => e.videoId === videoId).map(catalogEdition);
+  return [...(world.editions.get(videoId) ?? []), ...own].sort((a, b) => a.price - b.price || a.id.localeCompare(b.id));
+}
+
+// --- Inventory: the creator's side of an edition. ---
+
+/**
+ * `GET /api/editions/{id}`: Inventory's row. The visitor's own editions are stored; another creator's is made from
+ * Catalog's copy, so that a write to it can be refused with `not-your-edition`.
+ */
+export function inventoryEdition(world: World, id: string): CreatorEdition | undefined {
+  const own = world.inventory.get(id);
+  if (own) {
+    return own;
+  }
+  for (const [videoId, editions] of world.editions) {
+    const edition = editions.find((e) => e.id === id);
+    if (edition) {
+      const copiesSold = edition.copiesTotal - edition.copiesLeft;
+      return {
+        id,
+        videoId,
+        creatorId: 'another-creator',
+        format: edition.format,
+        price: edition.price,
+        copiesTotal: edition.copiesTotal,
+        copiesLeft: edition.copiesLeft,
+        copiesSold,
+        lockedAt: copiesSold > 0 ? iso(world.now() - 3 * DAY) : null,
+        endedAt: null,
+      };
+    }
+  }
+  return undefined;
+}
+
+/** `GET /api/editions/{id}/copies`: one row per sold copy, by number, the first sold three days ago and one every hour. */
+export function editionCopies(world: World, edition: CreatorEdition): EditionCopy[] {
+  const first = Date.parse(edition.lockedAt ?? iso(world.now()));
+  return Array.from({ length: edition.copiesSold }, (_, i) => ({
+    number: i + 1,
+    ownerId: `buyer-${String(i + 1).padStart(4, '0')}`,
+    assignedAt: iso(first + i * 3600 * 1000),
+  }));
+}
+
+/** A buyer reserves one copy, as Inventory's reserve does: one copy fewer, and the first reserve locks the edition. */
+export function reserveCopy(world: World, edition: CreatorEdition): void {
+  edition.copiesLeft--;
+  edition.lockedAt ??= iso(world.now());
 }
 
 // --- Orders: a paid order completes by itself, as the saga would complete it. ---
@@ -281,6 +469,11 @@ export function currentOrder(world: World, id: string): MockOrder | undefined {
   ) {
     order.status = 'Completed';
     order.copyNumber = 100 + world.nextId++;
+    // A copy of the visitor's own edition: Inventory's confirm counts it as sold.
+    const own = world.inventory.get(order.editionId);
+    if (own) {
+      own.copiesSold++;
+    }
     world.copies.unshift({
       orderId: order.id,
       editionId: order.editionId,
