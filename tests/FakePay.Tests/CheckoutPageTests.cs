@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 using NewStore.FakePay.Sessions;
 
@@ -120,6 +121,43 @@ public class CheckoutPageTests
         Assert.DoesNotContain("<link", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("http://", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("https://", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public void Page_fits_a_phone_and_its_title_names_the_merchant(string page)
+    {
+        var html = Render(page);
+
+        var viewport = Assert.Single(Regex.Matches(html, @"<meta\s[^>]*name=""viewport""[^>]*>")).Value;
+        Assert.Contains("width=device-width", Markup.Attribute(viewport, "content"), StringComparison.Ordinal);
+        var title = Regex.Match(html, "<title>([^<]+)</title>").Groups[1].Value;
+        Assert.Contains("newstore", title, StringComparison.Ordinal);
+        Assert.Contains("FakePay", title, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public void Page_says_it_is_in_test_mode(string page) =>
+        Assert.Contains("Test mode", Render(page), StringComparison.Ordinal);
+
+    [Fact]
+    public void Open_page_names_the_order_and_when_the_session_expires()
+    {
+        var html = CheckoutPage.Render(Session());
+
+        Assert.Contains(">Order<", html, StringComparison.Ordinal);
+        Assert.Contains("o-1", html, StringComparison.Ordinal);
+        Assert.Contains("""<time datetime="2026-12-22T14:32:00Z">""", html, StringComparison.Ordinal);
+        Assert.Contains("14:32 UTC", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Open_page_leaves_the_order_out_when_the_metadata_has_none()
+    {
+        var html = CheckoutPage.Render(Session(metadata: new Dictionary<string, string>()));
+
+        Assert.DoesNotContain(">Order<", html, StringComparison.Ordinal);
     }
 
     /// <summary>A submit button with this test id, inside a form that posts to <paramref name="action"/>.</summary>
