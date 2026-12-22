@@ -22,6 +22,8 @@ CI's `web` job runs `npm ci --ignore-scripts`, the lint, the format check, the t
 
 ## What the build prints
 
+The numbers are those of commit 9bf2274; yours follow the code.
+
 ```
 [plugin newstore:bundle-budget] first load: 418.4 kB of 500.0 kB (JavaScript and CSS, not compressed)
   assets/index-<hash>.js                         378.4 kB

@@ -18,6 +18,11 @@ export function Textarea({ className, rows = 3, ...rest }: ComponentProps<'texta
   return <textarea rows={rows} className={cx(CONTROL, 'resize-y rounded-md px-3 py-2', className)} {...rest} />;
 }
 
+/** A native `<select>` in the app's colours. Every prop goes to the `<select>`; the options are its children. */
+export function Select({ className, ...rest }: ComponentProps<'select'>) {
+  return <select className={cx(CONTROL, 'h-10 rounded-md pr-8 pl-3', className)} {...rest} />;
+}
+
 /** What `Field` hands its control, so the label, the hint and the error are tied to it. */
 export interface FieldControlProps {
   id: string;
