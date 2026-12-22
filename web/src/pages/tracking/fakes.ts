@@ -160,3 +160,9 @@ export const details = (path: Position[] = [], status: ShipmentStatus = 'InTrans
 
 /** The gateway's 401 problem. */
 export const unauthorized = { type: 'urn:newstore:problem:unauthorized', title: 'Sign in to use this.' };
+
+/** The gateway's 401 for a session that ended by itself (`Problems.SessionExpired` in src/Gateway/Auth/Problems.cs). */
+export const sessionExpired = {
+  type: 'urn:newstore:problem:session-expired',
+  title: 'Your session ended. Sign in again.',
+};

@@ -114,7 +114,7 @@ The app never sees a token. The gateway keeps the session; the browser has an Ht
 
 - `auth/session.ts` is the one store: `user`, `ready` (false until `/auth/user` answered), `notice`. Components read it with `useSession()`; code outside React with `session.getState()`.
 - `session.signIn(returnUrl?)` and `session.signOut()` are full-page navigations to the gateway.
-- **A 401 from any call** signs the user out in the store (the header shows "Sign in"). When the problem's type ends with `session-expired`, the shell also shows the notice "Your session ended. Sign in again." The page still gets the error and decides what to show in its own place; it never shows a second "session ended" banner, except the tracking page, whose spec has its own (`tracking-signed-out`).
+- **A 401 from any call** signs the user out in the store (the header shows "Sign in"). When the problem's type ends with `session-expired`, the shell also shows the notice "Your session ended. Sign in again." The page still gets the error and decides what to show in its own place; it never shows a second "session ended" banner. The tracking page has a notice of its own for a session that ends while it tracks (`tracking-signed-out`), and shows it only when the shell's notice is not there.
 - **Until `ready`**, show neither a signed-in nor a signed-out control (the video page's Buy and "Sign in to buy" are both absent until then).
 - **The guard** is `loader: requireSignedIn` on the route. It runs when the route is entered: a signed-out viewer is sent to the sign-in and comes back to the same address. It does not run again while the page is shown, so a session that ends later leaves the page where it is.
 
@@ -285,18 +285,18 @@ From the Angular templates and `tests/e2e`. **e2e** marks what the Playwright sp
 
 ### Tracking (`src/pages/tracking/`, brief `page-tracking.md`)
 
-| Id                    | Element                                                    | Notes                                                                      |
-| --------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `tracking-status`     | the status, with `data-status`                             | **e2e** reads `data-status` (`InTransit`, `Delivered`). Text is the label. |
-| `tracking-step`       | each of the four steps, with `data-step` and `data-state`  | **e2e**: four of them, all `data-state="done"` at the end.                 |
-| `courier-position`    | the position line, with `data-seq`, `data-lat`, `data-lng` | **e2e** reads `data-lat` and `data-lng` while InTransit.                   |
-| `tracking-map`        | the map's element                                          |                                                                            |
-| `tracking-address`    | the delivery address                                       |                                                                            |
-| `tracking-connection` | "Reconnecting…"                                            | While the hub connection is down.                                          |
-| `tracking-signed-out` | "Your session ended. … to keep tracking."                  | `role="alert"`.                                                            |
-| `tracking-sign-in`    | the Sign in button inside it                               |                                                                            |
-| `tracking-not-found`  | "No such shipment."                                        |                                                                            |
-| `tracking-load-error` | "The shipment didn't load. Trying again…"                  | `role="alert"`.                                                            |
+| Id                    | Element                                                    | Notes                                                                                                                                                                                            |
+| --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tracking-status`     | the status, with `data-status`                             | **e2e** reads `data-status` (`InTransit`, `Delivered`). Text is the label.                                                                                                                       |
+| `tracking-step`       | each of the four steps, with `data-step` and `data-state`  | **e2e**: four of them, all `data-state="done"` at the end.                                                                                                                                       |
+| `courier-position`    | the position line, with `data-seq`, `data-lat`, `data-lng` | **e2e** reads `data-lat` and `data-lng` while InTransit.                                                                                                                                         |
+| `tracking-map`        | the map's element                                          |                                                                                                                                                                                                  |
+| `tracking-address`    | the delivery address                                       |                                                                                                                                                                                                  |
+| `tracking-connection` | "Reconnecting…"                                            | While the hub connection is down.                                                                                                                                                                |
+| `tracking-signed-out` | the signed-out message                                     | A 401 at the first read: "Sign in to follow this delivery." While tracking: the notice "Your session ended. … to keep tracking." (`role="alert"`), absent when the shell's session notice shows. |
+| `tracking-sign-in`    | the Sign in button inside it                               | Absent when the shell's session notice has the Sign in.                                                                                                                                          |
+| `tracking-not-found`  | "No such shipment."                                        |                                                                                                                                                                                                  |
+| `tracking-load-error` | "The shipment didn't load. Trying again…"                  | `role="alert"`.                                                                                                                                                                                  |
 
 ### Studio (`src/pages/studio/`, brief `page-studio.md`)
 

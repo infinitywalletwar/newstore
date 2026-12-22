@@ -7,7 +7,7 @@ import { session } from '../../auth/session';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { leaflet } from '../../test/fake-leaflet';
 import { renderPage } from '../../test/render';
-import { details, hub, message, position, unauthorized } from './fakes';
+import { details, hub, message, position, sessionExpired, unauthorized } from './fakes';
 import { TrackingPage } from './TrackingPage';
 
 vi.mock('@microsoft/signalr', async () => (await import('./fakes')).fakeSignalRModule());
@@ -281,6 +281,36 @@ describe('tracking page', () => {
     expect(byTestId('tracking-sign-in')).not.toBeNull();
     expect(api.calls(SHIPMENT)).toHaveLength(1); // final: retrying can't sign anyone in
     expect(hub.connections).toHaveLength(0);
+  });
+
+  it('Tracking_page_leaves_the_session_notice_to_the_shell_when_the_load_says_the_session_ended', async () => {
+    const api = fakeApi();
+    api.on(SHIPMENT, problem(401, sessionExpired));
+    renderTracking();
+    await tick(60_000);
+
+    // The shell shows this notice with its own Sign in (src/app/AppShell.tsx); the page repeats neither.
+    expect(session.getState().notice).toBe('Your session ended. Sign in again.');
+    expect(byTestId('tracking-signed-out')).toHaveTextContent('Sign in to follow this delivery.');
+    expect(byTestId('tracking-sign-in')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Tracking your DVD' })).toBeInTheDocument();
+  });
+
+  it('Tracking_page_leaves_the_session_notice_to_the_shell_when_the_session_ends_while_tracking', async () => {
+    hub.startFails = 1000;
+    const api = fakeApi();
+    // The page's read works; the client's check after the failed connect is the gateway's 401 for an ended session.
+    const answers = [json(details()), problem(401, sessionExpired)];
+    api.on(SHIPMENT, () => answers.shift() ?? problem(401, sessionExpired));
+    renderTracking();
+    await tick();
+    await tick(60_000);
+
+    expect(session.getState().notice).toBe('Your session ended. Sign in again.');
+    expect(byTestId('tracking-signed-out')).toBeNull();
+    expect(byTestId('tracking-connection')).toBeNull();
+    // What was loaded stays on the page.
+    expect(byTestId('tracking-address')).not.toBeNull();
   });
 
   it('Tracking_page_drops_the_retry_notice_when_a_retry_ends_in_401', async () => {

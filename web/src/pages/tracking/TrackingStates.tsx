@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { session } from '../../auth/session';
+import { session, useSession } from '../../auth/session';
 import { Button, buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { TruckIcon } from '../../ui/icons';
@@ -37,8 +37,41 @@ export function ShipmentNotFound() {
   );
 }
 
-/** A 401: tracking has stopped. The sign-in comes back to this page. */
+/**
+ * A 401 from the first read: there is no shipment to show, only why, as on the order page and on My copies. When the
+ * gateway said the session ended, the shell's notice says so and has its own Sign in (src/app/AppShell.tsx); the page
+ * repeats neither. The sign-in comes back to this page.
+ */
+export function SignedOut() {
+  const { notice } = useSession();
+  return (
+    <div data-testid="tracking-signed-out">
+      <EmptyState
+        icon={<TruckIcon className="size-6" />}
+        title="Sign in to follow this delivery."
+        description="A delivery is shown to the account that bought the DVD."
+        action={
+          notice ? undefined : (
+            <Button data-testid="tracking-sign-in" onClick={() => session.signIn()}>
+              Sign in
+            </Button>
+          )
+        }
+      />
+    </div>
+  );
+}
+
+/**
+ * A 401 while the page was tracking: tracking has stopped, and what was loaded stays on the page. Nothing when the
+ * shell's notice already says that the session ended: two banners with the same words and two Sign in buttons, one
+ * under the other, say it no better. The sign-in comes back to this page.
+ */
 export function SignedOutNotice({ className }: { className?: string }) {
+  const { notice } = useSession();
+  if (notice) {
+    return null;
+  }
   return (
     <Notice
       tone="warning"
