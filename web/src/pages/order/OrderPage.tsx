@@ -3,16 +3,17 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { isStatus } from '../../api/http';
 import { problemTitle } from '../../api/problem';
-import { queries } from '../../api/queries';
+import { answeredAt, queries } from '../../api/queries';
 import { session, useSession } from '../../auth/session';
 import { Button, buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { FilmIcon } from '../../ui/icons';
+import { NARROW_PAGE } from '../../ui/layout';
 import { PageHeader } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
-import { ORDER_COLUMN, ORDER_GRID, OrderDetails } from './OrderDetails';
-import { POLL_INTERVAL_MS, POLL_LIMIT_MS, answeredAt, movesByItself } from './polling';
+import { ORDER_GRID, OrderDetails } from './OrderDetails';
+import { POLL_INTERVAL_MS, POLL_LIMIT_MS, movesByItself } from './polling';
 
 /**
  * One order, from the hold to the copy number. Pay sends the browser to the payment provider, which sends it back
@@ -47,7 +48,7 @@ export function OrderPage() {
   // The first read failed: there is nothing to show but why. (A failed poll after the first answer keeps `data`.)
   if (order.data === undefined) {
     return (
-      <div className={ORDER_COLUMN}>
+      <div className={NARROW_PAGE}>
         <PageHeader title="Your order" />
         <FirstLoadFailed
           error={order.error}
@@ -120,7 +121,7 @@ function FirstLoadFailed({ error, onRetry, retrying }: { error: Error; onRetry: 
 /** The shape of `OrderDetails`, so the page does not jump when the order arrives. */
 function OrderSkeleton() {
   return (
-    <div role="status" aria-label="Loading the order" className={ORDER_COLUMN}>
+    <div role="status" aria-label="Loading the order" className={NARROW_PAGE}>
       <title>Your order · newstore</title>
       <div className="mb-8 flex flex-col gap-4">
         <Skeleton className="h-4 w-32" />

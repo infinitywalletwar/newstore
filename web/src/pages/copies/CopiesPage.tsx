@@ -9,12 +9,10 @@ import { queries } from '../../api/queries';
 import { session, useSession } from '../../auth/session';
 import { Button, buttonClass } from '../../ui/Button';
 import { DiscIcon } from '../../ui/icons';
+import { NARROW_PAGE } from '../../ui/layout';
 import { PageHeader } from '../../ui/PageHeader';
 import { EmptyState, ErrorState } from '../../ui/States';
 import { CopyColumns, CopyRow, CopyRowSkeleton, type CopyVideo, type Delivery } from './CopyRow';
-
-/** The page's column: a list of rows reads better narrower than the grid of videos. Every state uses it. */
-const COLUMN = 'mx-auto w-full max-w-5xl';
 
 /**
  * The buyer's collection: every numbered copy they own, newest first, with its video, where each DVD is and a
@@ -65,7 +63,7 @@ export function CopiesPage() {
   };
 
   return (
-    <div className={COLUMN}>
+    <div className={NARROW_PAGE}>
       <title>My copies · newstore</title>
       <PageHeader
         title="My copies"

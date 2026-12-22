@@ -2,10 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { ShipmentSummary } from '../../api/models';
-import { queries } from '../../api/queries';
+import { answeredAt, queries } from '../../api/queries';
 import { buttonClass } from '../../ui/Button';
 import { ArrowRightIcon, Spinner, TruckIcon } from '../../ui/icons';
-import { SHIPMENT_POLL_INTERVAL_MS, SHIPMENT_POLL_LIMIT_MS, answeredAt } from './polling';
+import { SHIPMENT_POLL_INTERVAL_MS, SHIPMENT_POLL_LIMIT_MS } from './polling';
 import { TextLink } from './TextLink';
 
 const shipmentOf = (shipments: ShipmentSummary[] | undefined, orderId: string) =>

@@ -12,8 +12,9 @@ import { buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Dialog } from '../../ui/Dialog';
 import { formatDate, formatDuration, formatPrice } from '../../ui/format';
-import { ChevronLeftIcon, FilmIcon } from '../../ui/icons';
+import { FilmIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
+import { BackLink } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
 import { Editions } from './Editions';
@@ -116,13 +117,7 @@ export function VideoPage() {
   return (
     <>
       <title>{video.data ? `${video.data.title} · newstore` : 'newstore'}</title>
-      <Link
-        to="/"
-        className="mb-5 inline-flex items-center gap-1 rounded-sm text-sm font-medium text-ink-muted transition-colors duration-(--duration-fast) hover:text-ink"
-      >
-        <ChevronLeftIcon className="size-4" />
-        All videos
-      </Link>
+      <BackLink to="/" label="All videos" className="mb-5" />
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-10">
         {video.data ? <About video={video.data} /> : <AboutSkeleton />}
         <Editions

@@ -16,12 +16,3 @@ export const SHIPMENT_POLL_LIMIT_MS = 60 * 1000;
 export function movesByItself(status: OrderStatus): boolean {
   return status !== 'Reserved' && !FINAL_STATUSES.includes(status);
 }
-
-/**
- * When a query last got an answer, good or bad. TanStack Query stamps a success with `dataUpdatedAt` and a failure
- * with `errorUpdatedAt` (both `Date.now()` when the answer arrived), so the larger one is the latest answer. A query
- * that has never been answered has both at 0.
- */
-export function answeredAt(state: { dataUpdatedAt: number; errorUpdatedAt: number }): number {
-  return Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
-}

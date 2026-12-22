@@ -3,6 +3,7 @@ import type { Order } from '../../api/models';
 import { Badge } from '../../ui/Badge';
 import { Card } from '../../ui/Card';
 import { formatDateTime, formatLabel } from '../../ui/format';
+import { NARROW_PAGE } from '../../ui/layout';
 import { Notice } from '../../ui/Notice';
 import { PageHeader } from '../../ui/PageHeader';
 import { Price } from '../../ui/Price';
@@ -12,8 +13,6 @@ import { PayAction } from './PayAction';
 import { ShipmentLine } from './ShipmentLine';
 import { TextLink } from './TextLink';
 
-/** The page's column: an order is a few lines, so it is narrower than a grid of videos. Every state uses it. */
-export const ORDER_COLUMN = 'mx-auto w-full max-w-5xl';
 /** The two columns of the page from `lg` up: the order's status, and its summary. The skeleton uses the same. */
 export const ORDER_GRID = 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]';
 
@@ -29,7 +28,7 @@ export interface OrderDetailsProps {
 export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsProps) {
   const { tone, live } = ORDER_STATUS[order.status];
   return (
-    <div className={ORDER_COLUMN}>
+    <div className={NARROW_PAGE}>
       <PageHeader back={{ to: `/videos/${order.videoId}`, label: 'Back to the video' }} title="Your order" />
       <div className={ORDER_GRID}>
         <Card padding="lg" className="flex flex-col gap-6">

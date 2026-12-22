@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { api } from '../../api/endpoints';
-import { queries } from '../../api/queries';
+import { answeredAt, queries } from '../../api/queries';
 import { anyProcessing, leftProcessing, pollDelay } from './polling';
 
 /**
@@ -33,10 +33,10 @@ export function useMyUploads() {
         waitingSince.current = undefined;
         return false;
       }
-      // A success stamps `dataUpdatedAt` and a failure `errorUpdatedAt`: the larger one is the latest answer.
-      const answeredAt = Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt);
-      waitingSince.current ??= answeredAt;
-      return pollDelay(answeredAt - waitingSince.current);
+      // The latest answer, good or bad: a failed poll keeps the cadence.
+      const answered = answeredAt(query.state);
+      waitingSince.current ??= answered;
+      return pollDelay(answered - waitingSince.current);
     },
     // The Angular page polled whatever the tab's visibility, and a creator often waits on another tab.
     refetchIntervalInBackground: true,

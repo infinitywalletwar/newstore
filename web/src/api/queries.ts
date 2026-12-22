@@ -34,3 +34,13 @@ export const queries = {
       staleTime: Infinity,
     }),
 };
+
+/**
+ * When a query last got an answer, good or bad: what a page's polling measures its limits from, so a failed poll moves
+ * the clock as a good one does. TanStack Query stamps a success with `dataUpdatedAt` and a failure with
+ * `errorUpdatedAt` (both `Date.now()` when the answer arrived), so the larger one is the latest answer. A query that
+ * has never been answered has both at 0.
+ */
+export function answeredAt(state: { dataUpdatedAt: number; errorUpdatedAt: number }): number {
+  return Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
+}

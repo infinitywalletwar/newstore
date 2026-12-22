@@ -14,20 +14,31 @@ export interface PageHeaderProps {
   className?: string;
 }
 
+/**
+ * The quiet link back to where a page hangs from. `PageHeader` puts it above the title; a page whose `<h1>` is not at
+ * the top (a video's is under the player) renders it by itself. `className` is for the margin under it.
+ */
+export function BackLink({ to, label, className }: { to: string; label: string; className?: string }) {
+  return (
+    <Link
+      to={to}
+      className={cx(
+        'inline-flex items-center gap-1 rounded-sm text-sm font-medium text-ink-muted transition-colors duration-(--duration-fast) hover:text-ink',
+        className,
+      )}
+    >
+      <ChevronLeftIcon className="size-4" />
+      {label}
+    </Link>
+  );
+}
+
 /** The top of a page: where you are, and what you can do here. */
 export function PageHeader({ title, description, back, actions, className }: PageHeaderProps) {
   return (
     <header className={cx('mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between', className)}>
       <div className="min-w-0">
-        {back && (
-          <Link
-            to={back.to}
-            className="mb-3 inline-flex items-center gap-1 rounded-sm text-sm font-medium text-ink-muted transition-colors duration-(--duration-fast) hover:text-ink"
-          >
-            <ChevronLeftIcon className="size-4" />
-            {back.label}
-          </Link>
-        )}
+        {back && <BackLink to={back.to} label={back.label} className="mb-3" />}
         <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">{title}</h1>
         {description && <p className="mt-2 max-w-2xl text-base text-ink-muted">{description}</p>}
       </div>
