@@ -469,6 +469,12 @@ jobs:
           # A missing dashboard, a name of cluster.json or a failed request is any other line. (Not "! grep": bash's
           # set -e ignores a command whose status ! inverts.)
           if grep -v -E '^(checkout|kafka)\.json, panel ' dashboards.txt; then exit 1; fi
+      - name: Tempo runs with its GOMEMLIMIT
+        # Go's soft memory limit, 90 % of Tempo's 512 MiB limit (deploy/helm/addons/tempo.yaml, ADR 0035's note of
+        # 2026-12-22): the value in the running pod's spec and in its Go runtime (go_gc_gomemlimit_bytes).
+        run: |
+          . deploy/kind/lib.sh
+          check_tempo_memory
       - name: Inventory, Orders and Payments run on the cluster
         # Their three migration hooks completed, and at least two pods of Inventory and of Orders (their HPAs' minimum) and
         # one of Payments are ready.
@@ -602,6 +608,16 @@ jobs:
         # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
         # only reads the stores.
         run: tests/smoke/telemetry.sh http://localhost:3000
+      - name: Tempo's memory over the run
+        # Whatever happened before: Tempo's restarts, why it last stopped, and its working set's peak as Prometheus
+        # sampled it (cAdvisor, every scrape), against its 512 MiB limit and its GOMEMLIMIT (ADR 0035).
+        if: always()
+        run: |
+          kubectl -n observability get pod tempo-0 -o json | jq -r '.status.containerStatuses[] | select(.name == "tempo")
+            | "tempo: \(.restartCount) restarts, last stop \(.lastState.terminated.reason // "none")"' || true
+          curl -fsS --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
+            --data-urlencode 'query=max_over_time(container_memory_working_set_bytes{namespace="observability", pod="tempo-0", container="tempo"}[2h])' \
+            | jq -r '.data.result[] | "tempo: peak working set \((.value[1] | tonumber) / 1048576 | floor) MiB (limit 512, GOMEMLIMIT 460)"' || true
       - name: Show the cluster
         if: failure()
         run: |

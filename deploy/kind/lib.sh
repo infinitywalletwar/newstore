@@ -292,6 +292,62 @@ apply_within_quota() { # [<seconds>] < manifest
     done
 }
 
+# KEDA's HPA for delivery as JSON on stdin: prints the copies its kafka metric alone asks for, by the HPA's own rule,
+# desiredReplicas = ceil[currentReplicas * (currentMetricValue / desiredMetricValue)]
+# (https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#algorithm-details), capped at its
+# maximum. The values are Kubernetes quantities ("25", "500m"). 0 while KEDA has no lag reading yet. Whatever CPU asks.
+lag_wants() {
+    jq -r '
+        def number: capture("^(?<n>[0-9.]+)(?<u>[mkMG]?)$") | (.n | tonumber) * ({"": 1, m: 0.001, k: 1000, M: 1000000, G: 1000000000}[.u]);
+        ([.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue | number] | first // 0) as $now
+        | ([.spec.metrics[] | select(.type == "External") | .external.target.averageValue | number] | first) as $target
+        | ((.status.currentReplicas // 0) * $now / $target | ceil) as $wants
+        | [$wants, .spec.maxReplicas] | min'
+}
+# Waits up to <seconds> until Delivery's lag alone asks for <copies> (lag_wants, read every lag_poll_interval seconds
+# from keda-hpa-delivery); fails when it never does, even if CPU has already brought the copies. The autoscalers' proof
+# judges the lag trigger with it, so the order in which the two triggers move does not matter (ADR 0035).
+lag_poll_interval=5
+wait_for_lag_to_want() { # <copies> <seconds>
+    local copies="$1" bound="$2" started=$SECONDS hpa wants most=0
+    while :; do
+        hpa="$(k -n newstore get hpa keda-hpa-delivery -o json)"
+        wants="$(lag_wants <<< "$hpa")"
+        (( wants > most )) && most=$wants
+        if (( wants >= copies )); then
+            echo "the lag asks for $copies copies after $((SECONDS - started)) s ($(jq -r '[.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue] | first' <<< "$hpa") a copy with $(jq -r '.status.currentReplicas' <<< "$hpa") copies)"
+            return 0
+        fi
+        if (( SECONDS - started >= bound )); then
+            echo "the lag never asked for $copies copies within $bound s (at most $most), whatever CPU did" >&2
+            return 1
+        fi
+        sleep "$lag_poll_interval"
+    done
+}
+
+# Tempo's GOMEMLIMIT, as check_the_api_server_memory checks the API server's: the value deploy/helm/addons/tempo.yaml
+# gives, in the running pod's spec and in its Go runtime (go_gc_gomemlimit_bytes on its /metrics, through a
+# port-forward). Fails when any of the three differs.
+check_tempo_memory() {
+    local want got runtime="" pf
+    want="$(awk '/name: GOMEMLIMIT/ { getline; print $2 }' "$repo_root/deploy/helm/addons/tempo.yaml")"
+    got="$(k -n observability get pod tempo-0 -o jsonpath='{.spec.containers[?(@.name=="tempo")].env[?(@.name=="GOMEMLIMIT")].value}')"
+    k -n observability port-forward pod/tempo-0 13200:3200 > /dev/null 2>&1 &
+    pf=$!
+    for _ in $(seq 1 30); do
+        runtime="$(curl -fsS http://127.0.0.1:13200/metrics 2> /dev/null | awk '$1 == "go_gc_gomemlimit_bytes" { printf "%d", $2 }')" \
+            && [ -n "$runtime" ] && break
+        sleep 1
+    done
+    kill "$pf" 2> /dev/null || true
+    echo "tempo: GOMEMLIMIT '$got' in its pod, ${runtime:-no} bytes in its runtime; tempo.yaml says '$want'"
+    if [ -z "$want" ] || [ "$got" != "$want" ] || [ "$runtime" != "$(( ${want%MiB} * 1024 * 1024 ))" ]; then
+        echo "Tempo does not run with the GOMEMLIMIT of $want" >&2
+        return 1
+    fi
+}
+
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so

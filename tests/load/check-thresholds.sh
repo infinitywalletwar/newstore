@@ -18,6 +18,10 @@
 # And apply_within_quota (deploy/kind/lib.sh), with which kind-smoke's check pods wait out newstore's quota: a pod that
 # the quota refuses is tried again until a bound, any other error fails at once. Checked against a stand-in for kubectl.
 #
+# And how the autoscalers' proof judges Delivery's lag trigger (lib.sh, lag_wants and wait_for_lag_to_want): the copies
+# KEDA's kafka metric alone asks for, from the HPA's own status, whichever trigger moved first; a proof whose lag never
+# asks for 3 fails at its bound even when CPU brought the third copy. Checked on HPA objects written here.
+#
 # Usage: tests/load/check-thresholds.sh   (needs Docker, jq and ruby)
 set -euo pipefail
 
@@ -159,6 +163,58 @@ quota_retry_interval=1
 expect_apply "refused twice, then accepted" quota 2 30 applied 3 "the quota refuses it for now"
 expect_apply "refused until the bound" quota 1000 2 failed 2+ "the quota still refuses it after"
 expect_apply "another error" other 0 30 failed 1 "violates PodSecurity"
+unset -f k
+
+echo "== lag_wants: the copies Delivery's lag alone asks for, from the HPA's status"
+# KEDA's HPA for delivery as kubectl prints it: <copies now> <lag a copy now> [<cpu % now>]; target 25 a copy, max 3.
+hpa_json() {
+    jq -n --argjson n "$1" --arg lag "$2" --argjson cpu "${3:-10}" '{
+        spec: { maxReplicas: 3, metrics: [
+            { type: "External", external: { metric: { name: "s0-kafka-delivery-positions" }, target: { type: "AverageValue", averageValue: "25" } } },
+            { type: "Resource", resource: { name: "cpu", target: { type: "Utilization", averageUtilization: 70 } } } ] },
+        status: { currentReplicas: $n, desiredReplicas: $n, currentMetrics: [
+            { type: "External", external: { metric: { name: "s0-kafka-delivery-positions" }, current: { averageValue: $lag } } },
+            { type: "Resource", resource: { name: "cpu", current: { averageUtilization: $cpu } } } ] } }'
+}
+# <what> <copies now> <lag a copy> <wanted copies>
+expect_lag_wants() {
+    local got
+    got="$(hpa_json "$2" "$3" | lag_wants)"
+    if [ "$got" = "$4" ]; then echo "ok   $1: the lag asks for $got"; else fail "$1: the lag asks for '$got', wanted $4"; fi
+}
+expect_lag_wants "2 copies, idle (500m a copy)" 2 500m 1
+expect_lag_wants "2 copies, 30 a copy" 2 30 3
+expect_lag_wants "2 copies, at the target (25 a copy)" 2 25 2
+expect_lag_wants "3 copies after CPU, 20 a copy" 3 20 3
+expect_lag_wants "3 copies after CPU, no lag read yet" 3 0 0
+expect_lag_wants "2 copies, 59500m a copy (capped at the maximum)" 2 59500m 3
+
+echo "== wait_for_lag_to_want: bounded, and blind to which trigger moved first"
+# A stand-in for kubectl that answers each call with the next HPA of $setup/hpas (one JSON per line), then the last.
+k() {
+    local n
+    n=$(( $(cat "$setup/calls") + 1 )); echo "$n" > "$setup/calls"
+    sed -n "${n}p" "$setup/hpas" | grep . || tail -n 1 "$setup/hpas"
+}
+lag_poll_interval=1
+# <what> <bound in s> <wanted: passed or failed> <text the output must hold> <HPA JSON lines…>
+expect_lag_wait() {
+    local what="$1" bound="$2" want="$3" text="$4" got=passed
+    shift 4
+    printf '%s\n' "$@" > "$setup/hpas"; echo 0 > "$setup/calls"
+    wait_for_lag_to_want 3 "$bound" > "$setup/out.txt" 2>&1 || got=failed
+    if [ "$got" = "$want" ] && grep -qF "$text" "$setup/out.txt"; then
+        echo "ok   $what: $got"
+    else
+        fail "$what: $got (wanted $want); its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+expect_lag_wait "the lag rises past its target" 10 passed "the lag asks for 3 copies" \
+    "$(hpa_json 2 0 | jq -c .)" "$(hpa_json 2 500m | jq -c .)" "$(hpa_json 2 40 | jq -c .)"
+expect_lag_wait "CPU brought the third copy first, then the lag" 10 passed "the lag asks for 3 copies" \
+    "$(hpa_json 3 0 95 | jq -c .)" "$(hpa_json 3 21 40 | jq -c .)"
+expect_lag_wait "CPU alone brought the third copy; the lag never passes" 2 failed "the lag never asked for 3 copies" \
+    "$(hpa_json 3 0 95 | jq -c .)" "$(hpa_json 3 1 95 | jq -c .)"
 unset -f k
 
 if [ "$failures" -gt 0 ]; then

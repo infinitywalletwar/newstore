@@ -7,9 +7,10 @@
 #   2. the HTTP half: tests/load/rollout.js at RATE searches a second (default 200) through the front door, until an HPA
 #      of the four HTTP services wants 3 copies and its third pod is ready; meanwhile it records Delivery's lag a copy,
 #      which must stay under the kafka trigger's target while nothing makes a backlog;
-#   3. the Kafka half: a backlog on delivery.positions, made with Kafka's own producer tool, until Delivery's HPA wants 3
-#      copies and its third pod is ready, and fails unless the lag asked for it (KEDA's kafka metric above its target,
-#      and the HPA's event names the external metric); then the backlog drains, and the lag every 10 s shows it;
+#   3. the Kafka half: a backlog on delivery.positions, made with Kafka's own producer tool; then, from the HPA's own
+#      status, Delivery's lag alone must ask for 3 copies (lib.sh, wait_for_lag_to_want), whichever of its two triggers
+#      moved first, and its third pod must be ready; it fails when the lag never asks for 3, even if CPU brought the
+#      third copy; then the backlog drains, and the lag every 10 s shows it;
 #   4. both back: every autoscaled Deployment returns to its minimum of 2 ready copies.
 # Each of the waits in 2 and 3 fails after 5 minutes. The waits for 2 copies (in 1 and 4) fail after 8 minutes: an HPA
 # scales down only after its highest wish of the last 300 s has fallen (the default stabilization window,
@@ -161,29 +162,19 @@ k -n newstore exec "$tools" -- sh -c '
     done' > "$work/producer.txt" 2>&1 &
 producer_pid=$!
 backlog_started=$SECONDS
-lag_above_target=false
-delivery_scaled=false
-while [[ "$delivery_scaled" == false ]]; do
-    (( SECONDS - backlog_started < wait_limit )) || { cat "$work/producer.txt"; hpa_lines; fail "delivery did not reach 3 ready copies within ${wait_limit} s of the backlog"; }
+# The lag trigger, judged on its own: the copies KEDA's kafka metric alone asks for, by the HPA's rule, from its status.
+# CPU may bring the third copy first (run 51059019346: CPU at +27 s, the lag still unread at +16 s); the proof then
+# still waits for the lag to ask for 3, and fails if it never does.
+wait_for_lag_to_want 3 "$wait_limit" || { cat "$work/producer.txt"; hpa_lines; fail "the lag did not ask for Delivery's third copy within ${wait_limit} s of the backlog"; }
+while [[ "$(wants delivery)" -lt 3 || "$(ready delivery)" -lt 3 ]]; do
+    (( SECONDS - backlog_started < wait_limit )) || { hpa_lines; fail "delivery did not reach 3 ready copies within ${wait_limit} s of the backlog"; }
     sleep 5
-    read -r lag_now lag_target <<< "$(lag_and_target)"
-    if awk -v n="$lag_now" -v t="$lag_target" 'BEGIN { exit !(n > t) }'; then
-        lag_above_target=true
-    fi
-    if [[ "$(wants delivery)" -ge 3 && "$(ready delivery)" -ge 3 ]]; then
-        delivery_scaled=true
-    fi
-    (( (SECONDS - backlog_started) % 15 < 5 )) && echo "+$((SECONDS - backlog_started)) s: $(hpa_lines | grep '^keda-hpa')"
 done
-echo "delivery has 3 ready copies, $((SECONDS - backlog_started)) s after the backlog started"
-# The lag, not CPU, must have asked for the third copy: KEDA's kafka metric above its target, and the HPA's event names
-# the external metric as the reason ("the largest of the desired replica counts is chosen", and the event names it).
+echo "delivery has 3 ready copies, $((SECONDS - backlog_started)) s after the backlog started: $(hpa_lines | grep '^keda-hpa')"
+# Which trigger moved first, for the log only: the HPA's events name the metric of each rescale.
 k -n newstore get events --field-selector involvedObject.name=keda-hpa-delivery,reason=SuccessfulRescale \
-    --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,MESSAGE:.message' | tee "$work/delivery-events.txt"
-[[ "$lag_above_target" == true ]] || fail "KEDA's kafka metric never passed its target ($lag_target) while delivery scaled: the lag did not ask for the copy"
-grep 'New size: 3' "$work/delivery-events.txt" | tail -n 1 | grep -q 'external metric' \
-    || fail "the HPA's last scale-up to 3 names another metric than the lag: $(grep 'New size: 3' "$work/delivery-events.txt" | tail -n 1)"
-echo "the lag asked for the third copy: KEDA's kafka metric passed its target of $lag_target a copy"
+    --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,MESSAGE:.message'
+echo "the lag asked for the third copy (KEDA's kafka metric, from the HPA's status), and the third copy is ready"
 k -n newstore exec "$tools" -- touch /tmp/stop
 wait "$producer_pid" || true
 producer_pid=""

@@ -7,6 +7,14 @@ tempo:
   resources:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 512Mi }
+  # Go's soft memory limit, 90 % of the 512Mi limit above (460MiB): near it the runtime collects garbage harder instead
+  # of growing past the cgroup's limit, as kube-apiserver's does (deploy/kind/kubeadm-patches). Without it Tempo was
+  # OOM-killed at 512 MiB on an AWS runner (CI runs 50786688077, 51059019346; ADR 0035's note of 2026-12-22). The
+  # chart cannot derive it from the limit and Go takes no percentage, so it is a number: change both together
+  # (observability.assert.jq checks the 90 %).
+  extraEnv:
+    - name: GOMEMLIMIT
+      value: 460MiB
   reportingEnabled: false
   # Ingestion limits (the owner's choice, 2026-12-21; ADR 0035; kept with the 512 MiB limit): the load test's traces
   # OOM-killed Tempo at its 384 MiB limit on kind (CI runs 50699295946, 50707314995). Tempo's defaults are 30 MB a second, a 30 MB burst and
