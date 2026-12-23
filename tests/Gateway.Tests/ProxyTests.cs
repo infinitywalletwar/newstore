@@ -15,6 +15,7 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
 {
     private static readonly Guid EditionId = Guid.Parse("00000000-0000-7000-8000-0000000000e1");
     private static readonly Guid UploadId = Guid.Parse("00000000-0000-7000-8000-0000000000a1");
+    private static readonly Guid VideoId = Guid.Parse("00000000-0000-7000-8001-000000000011");
 
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
@@ -146,6 +147,10 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
     {
         { "POST", "/api/videos", "catalog.test" },
         { "GET", "/api/me/videos", "catalog.test" },
+        { "GET", "/api/me/channel", "catalog.test" },
+        { "PATCH", "/api/me/channel", "catalog.test" },
+        { "GET", $"/api/me/videos/{VideoId}", "catalog.test" },
+        { "PATCH", $"/api/videos/{VideoId}", "catalog.test" },
         { "POST", "/api/uploads", "media.test" },
         { "GET", $"/api/uploads/{UploadId}", "media.test" },
         { "POST", $"/api/uploads/{UploadId}/complete", "media.test" },
