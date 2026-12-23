@@ -54,6 +54,13 @@ public static partial class ChannelEndpoints
         // Any signed-in user may open a channel; the creator is the token's subject, never a field of the request.
         app.MapPost("/channels", CreateAsync).RequireAuthorization(Policies.SignedIn);
 
+        // The caller's own channel, found by the token's subject. The studio asks first, so it knows whether to offer
+        // the channel step. Read straight from the database: the creator must see their own edit at once.
+        app.MapGet("/me/channel", async (ClaimsPrincipal user, CatalogDbContext db, CancellationToken ct) =>
+            await FindMineAsync(db, user.UserId(), ct) is { } channel ? Results.Ok(channel) : Problems.NoChannel())
+            .RequireAuthorization(Policies.SignedIn);
+        app.MapPatch("/me/channel", UpdateAsync).RequireAuthorization(Policies.SignedIn);
+
         return app;
     }
 
@@ -91,20 +98,95 @@ public static partial class ChannelEndpoints
             $"/channels/{channel.Slug}", new ChannelResponse(channel.Id, channel.Name, channel.Slug, channel.Description));
     }
 
+    private static async Task<IResult> UpdateAsync(
+        UpdateChannelRequest request, ClaimsPrincipal user, CatalogDbContext db, HybridCache cache, CancellationToken ct)
+    {
+        if (Validate(request) is { Count: > 0 } errors)
+        {
+            return Problems.Validation(errors);
+        }
+
+        // One UPDATE that sets only the fields the request names, so two edits at once keep each other's field; on the same
+        // field the last one wins. The slug is not settable: it is the channel's public address and its cache key (ADR 0009).
+        var creatorId = user.UserId();
+        var name = request.Name?.Trim();
+        var changed = await db.Channels
+            .Where(c => c.CreatorId == creatorId)
+            .ExecuteUpdateAsync(set =>
+            {
+                if (name is not null)
+                {
+                    set.SetProperty(c => c.Name, name);
+                }
+
+                if (request.Description is not null)
+                {
+                    set.SetProperty(c => c.Description, request.Description);
+                }
+            }, ct);
+        if (changed == 0 || await FindMineAsync(db, creatorId, ct) is not { } channel)
+        {
+            return Problems.NoChannel();
+        }
+
+        // After the UPDATE has committed, not before: a read between a drop and the commit would cache the old text again.
+        // The channel's pages show its name and description, and each video page shows its channel's name (ADR 0009).
+        var videoIds = await db.Videos.Where(v => v.ChannelId == channel.Id).Select(v => v.Id).ToListAsync(ct);
+        await cache.RemoveByTagAsync([$"channel:{channel.Slug}", .. videoIds.Select(id => $"video:{id}")], ct);
+        return Results.Ok(channel);
+    }
+
+    private static Task<MyChannel?> FindMineAsync(CatalogDbContext db, Guid creatorId, CancellationToken ct) =>
+        db.Channels
+            .Where(c => c.CreatorId == creatorId)
+            .Select(c => new MyChannel(c.Id, c.Name, c.Slug, c.Description, c.CreatedAt))
+            .FirstOrDefaultAsync(ct);
+
     private static Dictionary<string, string[]> Validate(CreateChannelRequest request)
     {
         var errors = new Dictionary<string, string[]>();
-        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > Channel.NameMaxLength)
-        {
-            errors["name"] = [$"name must be 1 to {Channel.NameMaxLength} characters."];
-        }
-
+        CheckName(request.Name, errors);
+        CheckDescription(request.Description, errors);
         if (request.Slug is null || !SlugPattern().IsMatch(request.Slug))
         {
             errors["slug"] = ["slug must be 3 to 40 characters: lower-case letters, digits and hyphens."];
         }
 
         return errors;
+    }
+
+    /// <summary>The rules of create for each field the edit names, and at least one field.</summary>
+    private static Dictionary<string, string[]> Validate(UpdateChannelRequest request)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (request.Name is null && request.Description is null)
+        {
+            errors["request"] = ["name or description is required."];
+        }
+
+        if (request.Name is not null)
+        {
+            CheckName(request.Name, errors);
+        }
+
+        CheckDescription(request.Description, errors);
+        return errors;
+    }
+
+    private static void CheckName(string? name, Dictionary<string, string[]> errors)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > Channel.NameMaxLength)
+        {
+            errors["name"] = [$"name must be 1 to {Channel.NameMaxLength} characters."];
+        }
+    }
+
+    private static void CheckDescription(string? description, Dictionary<string, string[]> errors)
+    {
+        if (description?.Length > Channel.DescriptionMaxLength)
+        {
+            errors["description"] = [$"description must be at most {Channel.DescriptionMaxLength} characters."];
+        }
     }
 
     private static async Task<ChannelPage?> LoadAsync(CatalogDbContext db, string mediaBaseUrl, string slug, int page, int pageSize, CancellationToken ct)
