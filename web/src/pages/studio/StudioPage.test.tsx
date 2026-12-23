@@ -728,6 +728,20 @@ describe('studio list', () => {
     expect(sell).toHaveAttribute('href', '/studio/videos/v4');
   });
 
+  it('A_published_row_links_to_its_public_page', async () => {
+    await openSeven();
+
+    const watch = screen.getAllByRole('link', { name: /^Watch / });
+    expect(watch.map((link) => link.closest('[data-testid="studio-row"]')?.getAttribute('data-video-id'))).toEqual([
+      'v4',
+      'v1',
+    ]);
+    expect(screen.getByRole('link', { name: 'Watch Bread Proofing on the Night Shift' })).toHaveAttribute(
+      'href',
+      '/videos/v4',
+    );
+  });
+
   it('A_new_video_is_listed_at_once_when_no_filter_is_on', async () => {
     const { api } = await openSeven();
     type('new-video-title', 'Rye');

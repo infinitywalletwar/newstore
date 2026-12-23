@@ -5,7 +5,7 @@ import { Button, buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { cx } from '../../ui/cx';
 import { formatBytes, formatDate, formatRelative } from '../../ui/format';
-import { DiscIcon, RefreshIcon, UploadIcon } from '../../ui/icons';
+import { DiscIcon, PlayIcon, RefreshIcon, UploadIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { ProgressBar } from '../../ui/ProgressBar';
 import { Skeleton } from '../../ui/Skeleton';
@@ -34,8 +34,8 @@ export interface StudioRowProps {
  * now. While a run is on its way here, the row offers no file at all: a second upload cannot start.
  *
  * The title leads to the video's own page in the studio, `/studio/videos/{id}`, where its editions are sold; a published
- * row says so with "Sell copies", to the same page. Both are plain links beside the row's controls: a link around the
- * whole row would hold the file inputs and the buttons.
+ * row says so with "Sell copies", to the same page, and offers "Watch", its public page `/videos/{id}`. All are plain
+ * links beside the row's controls: a link around the whole row would hold the file inputs and the buttons.
  */
 export function StudioRow({ video, upload, status, run, onUpload, onResume, onCancel }: StudioRowProps) {
   const progress = run?.progress;
@@ -114,6 +114,16 @@ export function StudioRow({ video, upload, status, run, onUpload, onResume, onCa
               >
                 <DiscIcon className="size-4" />
                 Sell copies
+              </Link>
+            )}
+            {published && (
+              <Link
+                to={`/videos/${video.id}`}
+                aria-label={`Watch ${video.title}`}
+                className={buttonClass({ variant: 'ghost' })}
+              >
+                <PlayIcon className="size-4" />
+                Watch
               </Link>
             )}
           </div>
