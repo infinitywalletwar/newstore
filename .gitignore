@@ -496,7 +496,7 @@ tests/e2e/node_modules/
 tests/e2e/test-results/
 tests/e2e/playwright-report/
 
-# Made in CI by the e2e job (a sample video and a broken file)
+# Made in CI by the browser jobs, kind-e2e and the nightly e2e (a sample video and a broken file)
 tests/e2e/fixtures/
 
 # Helm copies a chart's file:// dependency (the library chart) here on `helm dependency update`
