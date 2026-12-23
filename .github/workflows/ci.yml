@@ -578,7 +578,7 @@ jobs:
           code=0
           deploy/kind/k6-front-door.sh --summary "$RUNNER_TEMP/last-copy.json" last-copy.js \
             -e LATENCY_BOUNDS=steady -e P99_MS=3500 || code=$?
-          report_burst_p99 "$RUNNER_TEMP/last-copy.json" 8000 "$(runner_cloud)" "$(lscpu | sed -n 's/^Model name: *//p')"
+          report_burst_p99 "$RUNNER_TEMP/last-copy.json" 1000 "$(runner_cloud)" "$(lscpu | sed -n 's/^Model name: *//p')"
           exit "$code"
       - name: The last copy sells once with two copies of Orders and Inventory, from a pod
         # The same script and load as the Job k6 (deploy/kind/k6-job.yaml), inside the cluster: the Job's quota share and
