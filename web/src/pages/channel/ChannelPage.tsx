@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { isStatus } from '../../api/http';
 import { queries } from '../../api/queries';
+import { useSession } from '../../auth/session';
 import { buttonClass } from '../../ui/Button';
 import { FilmIcon } from '../../ui/icons';
 import { BackLink } from '../../ui/PageHeader';
@@ -17,6 +18,9 @@ import { ChannelVideos } from './ChannelVideos';
  *
  * The page number is in the address (`/channels/long-take?page=2`), absent for the first page, so a page can be
  * reloaded, shared and reached again with the back button. Keep the exported name: src/app/routes.tsx imports it.
+ *
+ * A signed-in visitor's own channel (`GET /api/me/channel`, the same read as the account menu's) says it is theirs and
+ * offers Edit channel. A signed-out visitor asks nothing: the call needs a session.
  */
 export function ChannelPage() {
   const { slug = '' } = useParams();
@@ -33,6 +37,10 @@ export function ChannelPage() {
     ...queries.channel({ slug, page }),
     placeholderData: (previous) => (previous?.slug === slug ? previous : undefined),
   });
+  const { isSignedIn } = useSession();
+  const mine = useQuery({ ...queries.myChannel(), enabled: isSignedIn });
+  // By id, which never changes; the slug would do as well (Catalog never changes it).
+  const owner = mine.data && mine.data.id === channel.data?.id ? mine.data : undefined;
 
   if (isStatus(channel.error, 404)) {
     return (
@@ -69,13 +77,13 @@ export function ChannelPage() {
 
   return (
     <>
-      <title>{channel.data ? `${channel.data.name} · newstore` : 'newstore'}</title>
+      <title>{channel.data ? `${(owner ?? channel.data).name} · newstore` : 'newstore'}</title>
       <BackLink to="/" label="Videos" className="mb-6" />
       {channel.isPending ? (
         <ChannelSkeleton />
       ) : (
         <>
-          <ChannelHeader channel={channel.data} />
+          <ChannelHeader channel={channel.data} owner={owner} />
           <ChannelVideos slug={slug} videos={channel.data.videos} stale={channel.isPlaceholderData} onPage={goTo} />
         </>
       )}

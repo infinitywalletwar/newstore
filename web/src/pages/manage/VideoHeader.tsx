@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Link } from 'react-router';
-import type { MyVideo } from '../../api/models';
-import { buttonClass } from '../../ui/Button';
+import type { MyVideoDetails } from '../../api/models';
+import { Button, buttonClass } from '../../ui/Button';
 import { cx } from '../../ui/cx';
 import { formatDate } from '../../ui/format';
 import { ArrowRightIcon } from '../../ui/icons';
@@ -8,8 +9,9 @@ import { BackLink } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
 import { StatusChip, UPLOAD_STATUS } from '../../ui/StatusChip';
 import { VideoCover } from '../../ui/VideoCover';
+import { EditVideoDialog } from './EditVideoDialog';
 
-/** Catalog's status of a video that can be watched and sold; any other is a draft (`MyVideo.status`). */
+/** Catalog's status of a video that can be watched and sold; any other is a draft (`MyVideoDetails.status`). */
 export const PUBLISHED = 'Published';
 
 /** The cover's width: the same in the header and in its skeleton. */
@@ -17,11 +19,13 @@ const COVER = 'w-28 shrink-0 sm:w-48 lg:w-56';
 const BACK = { to: '/studio', label: 'Studio' };
 
 /**
- * Which video this is: the way back to the studio, the cover, the title as the page's `<h1>` and Catalog's status in
- * the studio's colours. A published video also links to its public page; a draft has none (Catalog answers 404).
+ * Which video this is: the way back to the studio, the cover, the title as the page's `<h1>`, Catalog's status in the
+ * studio's colours and the description, with Edit for the title and the description. A published video also links to
+ * its public page; a draft has none (Catalog answers 404).
  */
-export function VideoHeader({ video }: { video: MyVideo }) {
+export function VideoHeader({ video }: { video: MyVideoDetails }) {
   const published = video.status === PUBLISHED;
+  const [editing, setEditing] = useState(false);
   const { tone } = UPLOAD_STATUS[published ? 'Published' : 'Draft'];
   const date = published && video.publishedAt ? video.publishedAt : video.createdAt;
   return (
@@ -45,13 +49,32 @@ export function VideoHeader({ video }: { video: MyVideo }) {
             </p>
           </div>
         </div>
-        {published && (
-          <Link data-testid="view-video-link" to={`/videos/${video.id}`} className={buttonClass()}>
-            View public page
-            <ArrowRightIcon className="size-4" />
-          </Link>
-        )}
+        <div className="flex shrink-0 gap-2">
+          <Button data-testid="edit-video" className="flex-1 sm:flex-none" onClick={() => setEditing(true)}>
+            Edit video
+          </Button>
+          {published && (
+            <Link
+              data-testid="view-video-link"
+              to={`/videos/${video.id}`}
+              className={cx(buttonClass(), 'flex-1 sm:flex-none')}
+            >
+              View public page
+              <ArrowRightIcon className="size-4" />
+            </Link>
+          )}
+        </div>
       </header>
+      {editing && <EditVideoDialog video={video} published={published} onClose={() => setEditing(false)} />}
+      {/* Three lines at most, so the editions stay near the top; the whole text is in Edit. */}
+      {video.description && (
+        <p
+          data-testid="manage-description"
+          className="mt-5 line-clamp-3 max-w-3xl text-sm whitespace-pre-line text-ink-muted sm:text-base"
+        >
+          {video.description}
+        </p>
+      )}
     </>
   );
 }

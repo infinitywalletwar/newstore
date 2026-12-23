@@ -21,14 +21,20 @@ export interface ChannelStepProps {
   errors: ChannelErrors;
   /** The channel or the video is on its way: the text stays as it was sent. */
   busy: boolean;
+  /**
+   * The channel's name takes the focus when the step appears: true when a click on Create video brought it. Not when
+   * the studio's first read brought it, because the creator may already be typing in the video's title.
+   */
+  focusName: boolean;
 }
 
 /**
- * "Open your channel": the fields of Catalog's `CreateChannelRequest`, shown inside the video form when Catalog refused
- * the video with `no-channel`. A `<fieldset>` named by its `<legend>` groups the channel's fields apart from the
- * video's; the form's submit button opens the channel and then creates the video.
+ * "Open your channel": the fields of Catalog's `CreateChannelRequest`, shown inside the video form when the creator has
+ * no channel: `GET /api/me/channel` said `no-channel`, or Catalog refused the video with it. A `<fieldset>` named by its
+ * `<legend>` groups the channel's fields apart from the video's; the form's submit button opens the channel and then
+ * creates the video.
  */
-export function ChannelStep({ draft, onName, onSlug, onDescription, errors, busy }: ChannelStepProps) {
+export function ChannelStep({ draft, onName, onSlug, onDescription, errors, busy, focusName }: ChannelStepProps) {
   return (
     <div className="animate-fade-in rounded-md border border-line-strong/60 bg-raised/60 p-4">
       <fieldset data-testid="channel-step" aria-describedby="channel-step-why" className="flex flex-col gap-4">
@@ -47,8 +53,8 @@ export function ChannelStep({ draft, onName, onSlug, onDescription, errors, busy
               readOnly={busy}
               maxLength={80}
               autoComplete="off"
-              // The step appears because of the click on Create video: the next thing to do is this field.
-              autoFocus
+              // After a refused Create video, the next thing to do is this field.
+              autoFocus={focusName}
             />
           )}
         </Field>

@@ -22,7 +22,8 @@ function consequences(copiesLeft: number): string {
 
 /**
  * The question before the sale ends. Ending is final: Inventory sets `endedAt` and `copiesLeft = 0`, and no call reopens
- * a sale (EditionEndpoints.cs:168-190). On 200 the row shows Inventory's answer; a failure stays in the dialog.
+ * a sale (`EditionEndpoints.EndSaleAsync`). On 200 the list is read again and the dialog closes once it is back, so the
+ * row shows the ended sale; a failure stays in the dialog.
  */
 export function EndSaleDialog({ edition, onClose, fallbackFocus }: EditionDialogProps) {
   const queryClient = useQueryClient();
@@ -31,8 +32,8 @@ export function EndSaleDialog({ edition, onClose, fallbackFocus }: EditionDialog
 
   const end = useMutation({
     mutationFn: () => api.editions.endSale(edition.id),
-    onSuccess: (ended) => {
-      queryClient.setQueryData(queries.creatorEdition(ended.id).queryKey, ended);
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queries.myEditions(edition.videoId).queryKey });
       toast({ title: 'Sale ended', description: `The ${label} edition is no longer on sale.`, tone: 'success' });
       onClose();
     },

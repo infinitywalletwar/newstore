@@ -1,4 +1,4 @@
-import type { CreatorEdition, DeliveryDetails, SessionUser } from '../src/api/models';
+import type { DeliveryDetails, SessionUser } from '../src/api/models';
 import { coverSvg } from './cover.ts';
 import {
   MOCK_USER_ID,
@@ -8,13 +8,18 @@ import {
   currentOrder,
   currentUpload,
   editionCopies,
-  inventoryEdition,
+  editionResponse,
+  isAnotherCreatorsEdition,
+  myEditions,
+  myVideoDetails,
+  myVideoSummary,
   newUpload,
   reserveCopy,
   shipmentSummary,
   shipments,
   uploadSummary,
   videoSummary,
+  type MockEdition,
   type MockOrder,
   type World,
 } from './world.ts';
@@ -88,6 +93,36 @@ function channelErrors(body: { name?: unknown; slug?: unknown }): Record<string,
   }
   return errors;
 }
+/** Catalog's `VideoEndpoints.Validate` for a change: the rules of create for each field sent, and at least one field. */
+function videoChangeErrors(body: { title?: unknown; description?: unknown }): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  if (body.title === undefined && body.description === undefined) {
+    errors['request'] = ['title or description is required.'];
+  }
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (body.title !== undefined && (title.length === 0 || title.length > 120)) {
+    errors['title'] = ['title must be 1 to 120 characters.'];
+  }
+  if (typeof body.description === 'string' && body.description.length > 5000) {
+    errors['description'] = ['description must be at most 5000 characters.'];
+  }
+  return errors;
+}
+/** Catalog's `ChannelEndpoints.Validate` for a change: the rules of open for each field sent, and at least one field. */
+function channelChangeErrors(body: { name?: unknown; description?: unknown }): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  if (body.name === undefined && body.description === undefined) {
+    errors['request'] = ['name or description is required.'];
+  }
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (body.name !== undefined && (name.length === 0 || name.length > 80)) {
+    errors['name'] = ['name must be 1 to 80 characters.'];
+  }
+  if (typeof body.description === 'string' && body.description.length > 1000) {
+    errors['description'] = ['description must be at most 1000 characters.'];
+  }
+  return errors;
+}
 /** Catalog's `Paging.Validate`: `page` from 1, `pageSize` 1 to 100 (20 when it is not given). */
 function paging(query: URLSearchParams): { page: number; pageSize: number } | { errors: Record<string, string[]> } {
   const page = query.has('page') ? Number(query.get('page')) : 1;
@@ -105,11 +140,25 @@ function paging(query: URLSearchParams): { page: number; pageSize: number } | { 
 const MAX_COPIES = 10_000;
 const FORMATS = ['Digital', 'Dvd'];
 
-/** Inventory's two `Validate` methods share these rules: a price that is not negative, 1 to 10,000 copies. */
+/** The largest price the column `numeric(10,2)` holds: Inventory's `EditionEndpoints.MaxPrice`. */
+const MAX_PRICE = 99_999_999.99;
+
+/**
+ * Inventory's two `Validate` methods share these rules: a price that is not negative, at most 99,999,999.99 and with at
+ * most two decimals (`ValidatePrice`), and 1 to 10,000 copies.
+ */
 function priceAndCopiesErrors(body: { price?: unknown; copies?: unknown }): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
-  if (typeof body.price === 'number' && body.price < 0) {
-    errors['price'] = ['price must not be negative.'];
+  if (typeof body.price === 'number') {
+    if (body.price < 0) {
+      errors['price'] = ['price must not be negative.'];
+    } else if (body.price > MAX_PRICE) {
+      errors['price'] = [`price must be at most ${MAX_PRICE}.`];
+    } else if (Math.round(body.price * 100) / 100 !== body.price) {
+      // A JavaScript number, where Inventory has a decimal: rounded to cents and back, a price with two decimals comes
+      // back the same (19.99 included, mock/api.test.ts) and one with three does not.
+      errors['price'] = ['price must have at most two decimal places.'];
+    }
   }
   if (typeof body.copies === 'number' && (body.copies < 1 || body.copies > MAX_COPIES)) {
     errors['copies'] = [`copies must be between 1 and ${MAX_COPIES}.`];
@@ -121,16 +170,16 @@ function priceAndCopiesErrors(body: { price?: unknown; copies?: unknown }): Reco
  * Inventory's `AuthorizeCreatorAsync`: the edition, or the answer to send instead. 404 for an unknown edition, 403 for
  * another creator's, and both before the request's body is looked at.
  */
-function ownEdition(world: World, id: string): CreatorEdition | MockResponse {
-  const edition = inventoryEdition(world, id);
-  if (!edition) {
-    return notFound('Edition not found.');
+function ownEdition(world: World, id: string): MockEdition | MockResponse {
+  const own = world.inventory.get(id);
+  if (own) {
+    return own;
   }
-  return edition.creatorId === MOCK_USER_ID
-    ? edition
-    : problem(403, 'not-your-edition', 'This edition belongs to another creator.');
+  return isAnotherCreatorsEdition(world, id)
+    ? problem(403, 'not-your-edition', 'This edition belongs to another creator.')
+    : notFound('Edition not found.');
 }
-const isRefusal = (result: CreatorEdition | MockResponse): result is MockResponse => 'status' in result;
+const isRefusal = (result: MockEdition | MockResponse): result is MockResponse => 'status' in result;
 
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
   status: 302,
@@ -206,7 +255,8 @@ const ROUTES: [string, Handler][] = [
       }
       const videos = request.flags.has('empty') ? [] : catalogVideos(world).filter((v) => v.channel.slug === slug);
       const items = videos.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
-      return json({ ...channel, videos: { items, ...paged, total: videos.length } });
+      const { id, name, description } = channel;
+      return json({ id, name, slug, description, videos: { items, ...paged, total: videos.length } });
     },
   ],
   [
@@ -230,11 +280,14 @@ const ROUTES: [string, Handler][] = [
         name: (body.name as string).trim(),
         slug,
         description: typeof body.description === 'string' ? body.description : '',
+        createdAt: new Date(world.now()).toISOString(),
       };
       world.channels.push(channel);
+      world.myChannelId = channel.id;
       // The visitor has a channel now: the flag goes, so the next video is created.
+      const { createdAt: _createdAt, ...opened } = channel;
       return {
-        ...json(channel, 201),
+        ...json(opened, 201),
         headers: { Location: `/channels/${slug}` },
         flags: [...request.flags].filter((f) => f !== 'no-channel'),
       };
@@ -246,17 +299,42 @@ const ROUTES: [string, Handler][] = [
       if (request.flags.has('no-channel')) {
         return problem(409, 'no-channel', 'Open a channel before you add a video.');
       }
-      const { title } = request.body as { title: string };
+      const { title, description } = request.body as { title: string; description?: unknown };
       const video = {
         id: `s-new-${world.nextId++}`,
         title,
+        description: typeof description === 'string' ? description : '',
         status: 'Draft',
         createdAt: new Date(world.now()).toISOString(),
         publishedAt: null,
         thumbnailUrl: null,
       };
       world.myVideos.unshift(video);
-      return json(video, 201);
+      return json(myVideoSummary(video), 201);
+    }),
+  ],
+  // Catalog's: only the fields sent change. Another creator's video is a 403, an unknown id a 404.
+  [
+    'PATCH /api/videos/:id',
+    signedIn((request, [id], world) => {
+      const body = (request.body ?? {}) as { title?: unknown; description?: unknown };
+      const errors = videoChangeErrors(body);
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      const video = world.myVideos.find((v) => v.id === id);
+      if (!video) {
+        return world.videos.some((v) => v.id === id)
+          ? problem(403, 'not-your-video', 'This video belongs to another creator.')
+          : notFound('Video not found.');
+      }
+      if (typeof body.title === 'string') {
+        video.title = body.title.trim();
+      }
+      if (typeof body.description === 'string') {
+        video.description = body.description;
+      }
+      return json(myVideoDetails(video));
     }),
   ],
   [
@@ -313,7 +391,7 @@ const ROUTES: [string, Handler][] = [
         );
       }
       const copies = body.copies as number;
-      const edition: CreatorEdition = {
+      const edition: MockEdition = {
         id: `${videoId}-e${world.nextId++}`,
         videoId,
         creatorId: MOCK_USER_ID,
@@ -321,19 +399,14 @@ const ROUTES: [string, Handler][] = [
         price: typeof body.price === 'number' ? body.price : 0,
         copiesTotal: copies,
         copiesLeft: copies,
+        copiesHeld: 0,
         copiesSold: 0,
+        createdAt: new Date(world.now()).toISOString(),
         lockedAt: null,
         endedAt: null,
       };
       world.inventory.set(edition.id, edition);
-      return { ...json(edition, 201), headers: { Location: `/editions/${edition.id}` } };
-    }),
-  ],
-  [
-    'GET /api/editions/:id',
-    signedIn((_request, [id], world) => {
-      const edition = inventoryEdition(world, id ?? '');
-      return edition ? json(edition) : notFound('Edition not found.');
+      return { ...json(editionResponse(edition), 201), headers: { Location: `/editions/${edition.id}` } };
     }),
   ],
   [
@@ -375,7 +448,7 @@ const ROUTES: [string, Handler][] = [
       edition.price = price ?? edition.price;
       edition.copiesTotal = copies ?? edition.copiesTotal;
       edition.copiesLeft = copies ?? edition.copiesLeft;
-      return json(edition);
+      return json(editionResponse(edition));
     }),
   ],
   [
@@ -390,7 +463,7 @@ const ROUTES: [string, Handler][] = [
         edition.endedAt = new Date(world.now()).toISOString();
         edition.copiesLeft = 0;
       }
-      return json(edition);
+      return json(editionResponse(edition));
     }),
   ],
 
@@ -462,7 +535,56 @@ const ROUTES: [string, Handler][] = [
   // --- The buyer's and the creator's own lists ---
   ['GET /api/me/copies', signedIn(list((_request, _params, world) => json(world.copies)))],
   ['GET /api/me/shipments', signedIn(list((_request, _params, world) => json(shipments(world).map(shipmentSummary))))],
-  ['GET /api/me/videos', signedIn(list((_request, _params, world) => json(world.myVideos)))],
+  // Catalog's: the visitor's own channel, or 404 `no-channel` for a visitor who has not opened one.
+  [
+    'GET /api/me/channel',
+    signedIn((request, _params, world) => {
+      const channel = world.channels.find((c) => c.id === world.myChannelId);
+      return request.flags.has('no-channel') || !channel
+        ? problem(404, 'no-channel', 'You have no channel.')
+        : json(channel);
+    }),
+  ],
+  // Catalog's: only the fields sent change; the slug never does. Validation comes before the channel is looked up.
+  [
+    'PATCH /api/me/channel',
+    signedIn((request, _params, world) => {
+      const body = (request.body ?? {}) as { name?: unknown; description?: unknown };
+      const errors = channelChangeErrors(body);
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      const channel = world.channels.find((c) => c.id === world.myChannelId);
+      if (request.flags.has('no-channel') || !channel) {
+        return problem(404, 'no-channel', 'You have no channel.');
+      }
+      if (typeof body.name === 'string') {
+        channel.name = body.name.trim();
+      }
+      if (typeof body.description === 'string') {
+        channel.description = body.description;
+      }
+      return json(channel);
+    }),
+  ],
+  ['GET /api/me/videos', signedIn(list((_request, _params, world) => json(world.myVideos.map(myVideoSummary))))],
+  // Catalog's: one of the visitor's videos, a draft included. Another creator's video is a 404, as an unknown id is.
+  [
+    'GET /api/me/videos/:id',
+    signedIn((_request, [id], world) => {
+      const video = world.myVideos.find((v) => v.id === id);
+      return video ? json(myVideoDetails(video)) : notFound('Video not found.');
+    }),
+  ],
+  // Inventory's: the visitor's editions of one video with their figures and totals (ADR 0038).
+  [
+    'GET /api/me/editions',
+    signedIn((request, _params, world) =>
+      request.flags.has('empty')
+        ? json({ editions: [], totals: { copiesSold: 0, revenue: 0 } })
+        : json(myEditions(world, request.query.get('videoId') ?? undefined)),
+    ),
+  ],
   [
     'GET /api/me/uploads',
     signedIn(

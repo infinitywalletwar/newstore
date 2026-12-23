@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { CreatorEdition } from '../api/models';
-import { canEdit, canEndSale, copiesHeld, editionState } from './edition-state';
+import type { MyEdition } from '../api/models';
+import { canEdit, canEndSale, editionState } from './edition-state';
 
-const edition = (over: Partial<CreatorEdition> = {}): CreatorEdition => ({
+const edition = (over: Partial<MyEdition> = {}): MyEdition => ({
   id: 'e1',
   videoId: 'v1',
-  creatorId: 'u1',
   format: 'Dvd',
   price: 19.99,
   copiesTotal: 10,
   copiesLeft: 10,
+  copiesHeld: 0,
   copiesSold: 0,
+  revenue: 0,
+  state: 'OnSale',
+  canChange: true,
+  createdAt: '2026-12-18T10:00:00Z',
   lockedAt: null,
   endedAt: null,
   ...over,
@@ -27,9 +31,10 @@ describe('edition state', () => {
   });
 
   it('The_first_reserve_locks_the_price_and_the_copies_for_good', () => {
-    const locked = edition({ copiesLeft: 9, lockedAt: AT });
-    // The reservation expired and the copy came back: still locked, because lockedAt is never cleared.
-    const released = edition({ copiesLeft: 10, lockedAt: AT });
+    // Inventory says OnSale and no longer canChange: a copy was reserved once (lockedAt).
+    const locked = edition({ copiesLeft: 9, copiesHeld: 1, canChange: false, lockedAt: AT });
+    // The reservation expired and the copy came back: still locked, because Inventory never clears lockedAt.
+    const released = edition({ copiesLeft: 10, canChange: false, lockedAt: AT });
 
     expect(editionState(locked)).toBe('Locked');
     expect(canEdit(locked)).toBe(false);
@@ -38,8 +43,8 @@ describe('edition state', () => {
     expect(canEndSale(locked)).toBe(true);
   });
 
-  it('Sold_out_is_no_copies_left_while_the_sale_runs_and_can_still_be_ended', () => {
-    const soldOut = edition({ copiesLeft: 0, copiesSold: 8, lockedAt: AT });
+  it('Sold_out_is_inventorys_state_and_can_still_be_ended', () => {
+    const soldOut = edition({ copiesLeft: 0, copiesSold: 8, state: 'SoldOut', canChange: false, lockedAt: AT });
 
     expect(editionState(soldOut)).toBe('SoldOut');
     expect(canEdit(soldOut)).toBe(false);
@@ -47,21 +52,18 @@ describe('edition state', () => {
   });
 
   it('An_ended_sale_is_final_whatever_else_is_set', () => {
-    const ended = edition({ copiesLeft: 0, copiesSold: 3, lockedAt: AT, endedAt: AT });
-    const endedUnsold = edition({ copiesLeft: 0, endedAt: AT });
+    const ended = edition({ copiesLeft: 0, copiesSold: 3, state: 'SaleEnded', canChange: false, endedAt: AT });
 
     expect(editionState(ended)).toBe('Ended');
-    expect(editionState(endedUnsold)).toBe('Ended');
-    expect(canEdit(endedUnsold)).toBe(false);
+    expect(canEdit(ended)).toBe(false);
     expect(canEndSale(ended)).toBe(false);
   });
 
-  it('Held_copies_are_counted_only_while_the_sale_runs', () => {
-    expect(copiesHeld(edition({ copiesTotal: 10, copiesLeft: 6, copiesSold: 3, lockedAt: AT }))).toBe(1);
-    expect(copiesHeld(edition())).toBe(0);
-    // After the end the unsold copies are withdrawn (copiesLeft 0): the difference is no longer "held".
-    expect(
-      copiesHeld(edition({ copiesTotal: 10, copiesLeft: 0, copiesSold: 3, lockedAt: AT, endedAt: AT })),
-    ).toBeNull();
+  it('What_can_change_is_inventorys_answer_not_a_rule_of_the_page', () => {
+    // canChange is the same condition as the WHERE of Inventory's PATCH (MyEditionResponse.From): the page follows it.
+    const refusedByInventory = edition({ canChange: false });
+
+    expect(canEdit(refusedByInventory)).toBe(false);
+    expect(editionState(refusedByInventory)).toBe('Locked');
   });
 });
