@@ -94,16 +94,16 @@ Found while writing this plan, and checked:
 - **One task at a time owns the Mac's cluster** ("Running tasks at once"). **Compose and kind never run together:** they use the same ports and the same memory.
 - **The memory rule** (the owner's answer 1), in MiB:
   1. Requests fit: the sum of memory requests plus Kubernetes itself (1,650, an estimate Task 1 replaces with a measurement) stays under 12,288 (12 GiB). The design's table comes to 10,294 with Kubernetes included.
-  2. Limits may overcommit: the table's limits come to 14,746, and the ceiling is 14,797 (≈14.45 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032).
+  2. Limits may overcommit: the table's limits come to 15,002, and the ceiling is 15,053 (≈14.70 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032), by 128 on 2026-12-17, for catalog's 256 MiB after its OOM kills on kind, and by 128 on 2026-12-21, for Tempo's 512 MiB (Task 11, ADR 0035).
   3. The fence: pods on the control plane node get at most 1,536, pods on each worker at most 5,120. With 450 for the three kubelets that is 12,226 (11.94 GiB) at most.
 - **Requests and limits per pod** (memory in MiB as request / limit; these are the charts' values):
 
   | Group | Pods × request / limit |
   |---|---|
-  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 192 / 192; inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
+  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 64 / 128; Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 2 × 128 / 256 (two copies from Task 10); Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
-  | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 384; collector 128 / 256; collector agent 3 × 48 / 96 |
+  | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 512 (384 until Task 11's OOM kills); collector 128 / 256; collector agent 3 × 48 / 96 |
   | Comes and goes | k6 Job 512 / 1,024; one surge pod per rollout; autoscalers' extra copies; migration Jobs |
 
   A .NET pod's memory request equals its limit. It has a CPU request (50m to 200m) and no CPU limit, and sets `DOTNET_PROCESSOR_COUNT=2`. The media worker is the exception: a low request, a high limit, and a CPU limit as in Compose.
@@ -177,15 +177,15 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 
 | Namespace | Holds | Pod security (enforce) | Quota: requests / limits, MiB |
 |---|---|---|---|
-| `newstore` | our services | `restricted` | 5,120 / 7,488 (6,912 until wave C's Media worker) |
+| `newstore` | our services | `restricted` | 5,120 / 7,616 (6,912 until wave C's Media worker, 7,488 until catalog's 256 MiB, Task 11) |
 | `data` | Postgres, Kafka, Redis | `restricted`; Task 4's fallback is `baseline` | 1,408 / 1,920 |
 | `identity` | Keycloak | `baseline` | 704 / 1,088 |
 | `stubs` | Floci, FakePay, the seed Job | `baseline` | 448 / 768 |
 | `edge` | the Gateway, its certificate and its client policy; no pods | `restricted` | none |
-| `observability` | the collectors, Prometheus, Loki, Tempo, Grafana | `privileged` (the agent's host path) | 1,408 / 2,560 |
+| `observability` | the collectors, Prometheus, Loki, Tempo, Grafana | `privileged` (the agent's host path) | 1,408 / 2,688 (2,560 until Tempo's 512 MiB, Task 11) |
 | one per operator | `envoy-gateway-system`, `cert-manager`, `external-secrets`, `cnpg-system`, `strimzi`, `keda` | the chart's own | none |
 
-Each quota is the namespace's pods at rest plus its headroom; `newstore` has 1,248 of requests for the k6 Job, a surge pod and autoscalers. Each namespace with a quota has a `LimitRange` whose defaults are 64 / 128 MiB and a 50m CPU request. `newstore` and `identity` carry the label `newstore/routes=allowed`, which lets their routes attach to the Gateway. `newstore`, `data`, `identity` and `stubs` have a default-deny policy for ingress from Task 1 on; every task adds the allow rules its pods need.
+Each quota is the namespace's pods at rest plus its headroom; `newstore` has 1,120 of requests for the k6 Job, a surge pod and autoscalers (1,248 until catalog went to 256 MiB on 2026-12-17, Task 11). Each namespace with a quota has a `LimitRange` whose defaults are 64 / 128 MiB and a 50m CPU request. `newstore` and `identity` carry the label `newstore/routes=allowed`, which lets their routes attach to the Gateway. `newstore`, `data`, `identity` and `stubs` have a default-deny policy for ingress from Task 1 on; every task adds the allow rules its pods need.
 
 **Addresses inside the cluster:**
 
@@ -997,27 +997,33 @@ Branch `phase-5/autoscaling`. Uses the Mac's cluster after Task 10 has merged. A
 | The limits hold with two copies under the burst | 2 | Raise the limit from the headroom; the table changes here |
 | kind in CI meets `P99_MS=3500` and `BURST_P99_MS=8000` | 3 | Answer 2: three runs, kind's own bounds, an ADR |
 
-- [ ] **Step 1: Failing assertions, then the autoscalers**
+- [x] **Step 1: Failing assertions, then the autoscalers**
 
 Assert: four HPAs with the numbers above and no fixed `replicas` in those Deployments; one `ScaledObject` for Delivery and no HPA of ours for it; `max: 4` for Delivery fails `helm template` with a sentence that names `orders.orders` and its 3 partitions. Expected: the checks fail, then pass. On the cluster: `kubectl get hpa -n newstore` lists five (KEDA makes Delivery's), each with a current CPU reading and not `<unknown>`. Commit: `feat(helm): HPAs on CPU and a ScaledObject on consumer lag`.
 
-- [ ] **Step 2: The last copy, with two copies of each**
+- [x] **Step 2: The last copy, with two copies of each**
 
 `deploy/kind/up.sh --values load`, then `deploy/kind/k6.sh last-copy.js`. Expected: exactly 10 sold of 1,000 and the numbers 1 to 10 in both editions; the expiry scenario passes; no OOM kill. And the proof that two copies took part: Prometheus shows `POST /orders` served by two pods of `orders`, and reservations taken by two pods of `inventory`. Run it three times. Commit: `test(kind): the last copy sells exactly once with two copies of Orders and Inventory`.
 
-- [ ] **Step 3: The gate in CI**
+- [x] **Step 3: The gate in CI**
 
 `kind-smoke` runs the same Job with `P99_MS=3500` and `BURST_P99_MS=8000`, after the smoke checks and before the rollout proof, then `telemetry.sh`. Expected: green three times in a row (rerun the job). If a latency bound is missed, do not loosen it in place: collect three runs' numbers, propose kind's bounds from them in `tests/load/README.md` and in ADR 0036 ("kind's own load-test bounds"), and mark the pull request as needing the owner's word on the numbers. A correctness threshold is never changed.
 
-- [ ] **Step 4: Connections at the most pods (Review Focus 5)**
+As built (the owner, 2026-12-21; ADR 0036): kind keeps CI's bounds with a lighter load (100 buys a second, and 250 buyers since 2026-12-23; 500 before). The latency gate runs the same script from k6 on the runner through the front door (`deploy/kind/k6-front-door.sh`), and the Job gates correctness only (`LATENCY_BOUNDS=off`), because on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod stalls (#261). Step 2's runs were made in CI's `kind-smoke`, not on the Mac's cluster. On an AWS runner the Job's burst still stalls and fails its correctness thresholds (run 50890922096, attempt 2) while the front door's run passes, so there the Job does not block (the owner, 2026-12-21); everywhere else it does. The owner, 2026-12-23 (ADR 0036, "kind's burst is 250 buyers"): kind's burst went from 500 to 250 buyers, the bounds unchanged. With 500, the front door's burst p99 was 3.17 to 4.48 s on the AWS-hosted runners (8 runs) and 3.28 s once, then 5.17 to 8.02 s, on the Azure-hosted ones (9 runs); run 51142346253 failed at 8.02 s on a commit that changed only documents, with correctness met, and passed at 7.11 s on its rerun. Why: the 8 s bound stays a real bound instead of a coin toss on the slow runners. The alternatives were raising kind's `BURST_P99_MS` to 12 s, which would let a burst 2.7 times slower than the slowest AWS run pass, and merging as it was and rerunning each red run, which teaches everyone to rerun the gate instead of reading it. Interview: "Your latency gate fails now and then on the slower CI runners, on commits that change no code. Do you raise the bound, shrink the load or rerun until green, and what does each cost?"
+
+- [x] **Step 4: Connections at the most pods (Review Focus 5)**
 
 Scale the four HPA workloads and Delivery to 3 by hand, start a rollout of `orders` so a surge pod exists, and run the steady load. Expected: `SELECT count(*) FROM pg_stat_activity` stays under 250 and each database under its budget row; no service logs a pool timeout. The counts go into ADR 0035.
 
-- [ ] **Step 5: The autoscalers act, and a refusal shows (Review Focus 5)**
+As done (Task 11, ADR 0035): that state cannot exist under `newstore`'s quota. At rest `newstore` asks 4,000 MiB of requests; the five third copies add 1,408 (gateway, catalog and delivery 256 each, inventory and orders 320 each) and the surge pod of `orders` 320: 5,728 against 5,120 (`check-budget.sh`: "at its autoscalers' maximum newstore asks 5408 MiB; the quota refuses 288 of it"). So the step was measured where the connections are, and the rest is arithmetic. Measured in CI (run 50039001678, catalog then at 192 MiB): orders at 3 plus a paused surge pod, inventory at 3, the last-copy load from the runner: `pg_stat_activity` 125 of 250 at the busiest sample (orders 44 of its 48, inventory 33 of 48; catalog 6 and delivery 7, both at 2 copies), no pool timeout. The rest at their maximum plus a surge pod is `check-budget.sh`'s sum of (pool + 2) × pods: catalog (5 + 2) × 4 = 28, delivery 28 plus the courier's 12, 246 of 250 in all; the gateway has no database.
+
+- [x] **Step 5: The autoscalers act, and a refusal shows (Review Focus 5)**
 
 `deploy/kind/autoscaling-proof.sh`. Expected: an HPA goes from 2 to 3 under `rollout.js` at a higher rate, and back; Delivery goes from 2 to 3 while lag on `delivery.positions` is above the threshold, and back. The backlog is made with Kafka's own producer tool in the Kafka pod; no setting of Delivery changes (call 7). If the handler drains it too fast to see, stop and ask the main session before changing any value. Then, on the Mac only, lower `newstore`'s quota by hand below the third pod's request and repeat the HTTP half. Expected: the HPA wants 3, the ReplicaSet's events say `exceeded quota`, the cluster dashboard shows wanted above ready; restore the quota.
 
-- [ ] **Step 6: CI, ADRs, pull request**
+As done (Task 11): the Mac's Docker stayed off, so the refusal was proven in CI instead, by a TEMP step reverted afterwards: run 50699295946 (head 1b13860), step "TEMP a quota refuses the third pod, from the minimum". At 01:03:14 it printed "newstore requests: used 4000Mi of 5Gi, every autoscaler at its minimum; lowered to 4064Mi, below any third pod". Under 200 searches a second, catalog's HPA then read "catalog catalog cpu=167% wants=3 spec=3 ready=2" (01:03:56) and "catalog catalog cpu=209% wants=3 spec=3 ready=2" (01:05:11). The quota read "requests.memory: 4000Mi/4064Mi" (01:05:11), and the dashboard's two queries for catalog returned 3 and 2. Then "quota restored to 5Gi". No ReplicaSet event from the lowered quota is in the log: the step printed only events from before 01:03:14. The text of an `exceeded quota` refusal was seen at the normal 5Gi quota, around the TEMP Job runs, for example "catalog-79c645df46 Error creating: pods "catalog-79c645df46-dqsql" is forbidden: exceeded quota: memory, requested: requests.memory=256Mi, used: requests.memory=5088Mi, limited: requests.memory=5Gi" (00:49:54, during the second Job run). It has not been repeated on the Mac.
+
+- [x] **Step 6: CI, ADRs, pull request**
 
 1. **`kind-smoke`** gains `autoscaling-proof.sh` between the load test and the rollout proof.
 2. **ADR 0035:** who scales by what, and why CPU is the wrong signal for a consumer; the partition ceiling; a `ScaledObject` or an HPA, never both; metrics-server's flag on kind; what the quota does to a scale-up; the Prometheus adapter as the alternative. The measurements of steps 2, 4 and 5.

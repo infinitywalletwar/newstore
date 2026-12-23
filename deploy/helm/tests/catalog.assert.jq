@@ -3,7 +3,9 @@
 # with one more config value.
 
 # The Deployment: copies, probes, shutdown and rollout (Global Constraints).
-first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.replicas == 2 # a Deployment catalog with 2 replicas
+first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec | has("replicas") | not # the Deployment catalog names no replicas: its HorizontalPodAutoscaler owns the number of copies
+first(.[] | select(.kind == "HorizontalPodAutoscaler" and .metadata.name == "catalog")) | .spec == {scaleTargetRef: {apiVersion: "apps/v1", kind: "Deployment", name: "catalog"}, minReplicas: 2, maxReplicas: 3, metrics: [{type: "Resource", resource: {name: "cpu", target: {type: "Utilization", averageUtilization: 70}}}]} # an HPA keeps catalog at 2 to 3 copies, by CPU at 70 % of the request
+[.[] | select(.kind == "ScaledObject")] == [] # no ScaledObject: a workload has an HPA or a ScaledObject, never both
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].startupProbe | .httpGet.path == "/health/live" and .httpGet.port == "http" and .periodSeconds == 2 and .failureThreshold == 30 # startup probe: /health/live every 2 s, 30 failures
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].livenessProbe | .httpGet.path == "/health/live" and .periodSeconds == 10 and .failureThreshold == 3 # liveness probe: /health/live every 10 s, 3 failures
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].readinessProbe | .httpGet.path == "/health/ready" and .periodSeconds == 5 and .timeoutSeconds == 4 and .failureThreshold == 2 # readiness probe: /health/ready every 5 s, timeout 4 s, 2 failures
@@ -17,7 +19,7 @@ first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .sp
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].securityContext.capabilities == {drop: ["ALL"]} # the container drops all capabilities
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem == true # the container's root filesystem is read-only
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].securityContext.seccompProfile == {type: "RuntimeDefault"} # the container uses the RuntimeDefault seccomp profile
-first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].resources | .requests.memory == "192Mi" and .limits.memory == .requests.memory # a memory request of 192Mi, equal to the limit
+first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].resources | .requests.memory == "256Mi" and .limits.memory == .requests.memory # a memory request of 256Mi, equal to the limit (192 until 2026-12-17: OOM-killed on kind, ADR 0035)
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].resources | (.requests | has("cpu")) and (.limits | has("cpu") | not) # a CPU request and no CPU limit
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].env | any(.[]; .name == "DOTNET_PROCESSOR_COUNT" and .value == "2") # DOTNET_PROCESSOR_COUNT=2
 first(.[] | select(.kind == "Deployment" and .metadata.name == "catalog")) | .spec.template.spec.containers[0].env | any(.[]; .name == "OTEL_SERVICE_NAME" and .value == "catalog") and any(.[]; .name == "OTEL_EXPORTER_OTLP_ENDPOINT" and .value == "http://collector.observability:4317") # OTEL_SERVICE_NAME is the workload and the exporter points at the collector

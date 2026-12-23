@@ -24,9 +24,9 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
-{{/* The fewest copies a workload runs: its replicas, or its autoscaler's minimum. */}}
+{{/* The fewest copies a workload runs: its replicas, or its autoscaler's minimum (an HPA's or a ScaledObject's). */}}
 {{- define "newstore-service.leastCopies" -}}
-{{- if eq .w.autoscaling.mode "hpa" }}{{ .w.autoscaling.min }}{{ else }}{{ .w.replicas }}{{ end -}}
+{{- if eq .w.autoscaling.mode "none" }}{{ .w.replicas }}{{ else }}{{ .w.autoscaling.min }}{{ end -}}
 {{- end }}
 
 {{/* The ConfigMap's data: config values, each rendered with tpl so it may use {{ .Values.env.* }}. */}}
@@ -44,11 +44,20 @@ app.kubernetes.io/component: {{ .component }}
 {{- fail (printf "workloads.%s has no component: it is the label app.kubernetes.io/component (api, worker, courier or web)." $name) }}
 {{- end }}
 {{- $scaling := $w.autoscaling | default dict }}
-{{- if not (has $scaling.mode (list "none" "hpa")) }}
-{{- fail (printf "workloads.%s.autoscaling.mode is %q: it must be none (a fixed number of copies) or hpa." $name (toString $scaling.mode)) }}
+{{- if not (has $scaling.mode (list "none" "hpa" "keda")) }}
+{{- fail (printf "workloads.%s.autoscaling.mode is %q: it must be none (a fixed number of copies), hpa (CPU) or keda (a ScaledObject on consumer lag)." $name (toString $scaling.mode)) }}
 {{- end }}
 {{- if gt (int $scaling.min) (int $scaling.max) }}
 {{- fail (printf "workloads.%s.autoscaling.min (%d) is above its max (%d): lower min or raise max." $name (int $scaling.min) (int $scaling.max)) }}
+{{- end }}
+{{- $kafka := $scaling.kafka | default dict }}
+{{- if and (eq $scaling.mode "keda") (not (and $kafka.consumerGroup $kafka.topic $kafka.lagThreshold $kafka.smallestTopic $kafka.smallestTopicPartitions)) }}
+{{- fail (printf "workloads.%s.autoscaling.mode is keda, so autoscaling.kafka needs consumerGroup, topic, lagThreshold, smallestTopic and smallestTopicPartitions: the trigger reads the first three, and max is checked against the last two." $name) }}
+{{- end }}
+{{- /* A consumer group gives each partition to one member, so a copy past the smallest topic's partition count gets
+none of that topic (AGENTS.md, "Cluster"; ADR 0035). */}}
+{{- if and $kafka.smallestTopicPartitions (gt (int $scaling.max) (int $kafka.smallestTopicPartitions)) }}
+{{- fail (printf "workloads.%s.autoscaling.max (%d) is above the %d partitions of %s, the smallest topic it consumes: with more than %d copies, one gets no partition of it. Lower max to %d, or add partitions to the topic first." $name (int $scaling.max) (int $kafka.smallestTopicPartitions) (toString $kafka.smallestTopic) (int $kafka.smallestTopicPartitions) (int $kafka.smallestTopicPartitions)) }}
 {{- end }}
 {{- range $index, $secret := $w.secrets }}
 {{- if not $secret.env }}

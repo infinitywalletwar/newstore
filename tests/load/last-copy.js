@@ -1,5 +1,5 @@
 // Two jobs through the gateway (tests/load/README.md):
-//  - the burst (scenarios last_copy and expiry): 1000 buyers fight for the last 10 copies at once, and the winners pay. It is the
+//  - the burst (scenarios last_copy and expiry): BUYERS buyers (1,000 by default) fight for the last 10 copies at once, and the winners pay. It is the
 //    correctness test: exactly 10 orders complete with distinct copy numbers 1..10, expired holds go back on sale, nobody gets a
 //    5xx. Its latency bound is soft (BURST_P99_MS).
 //  - the steady load (scenario steady): buyers arrive at a rate that ramps up and holds, nobody is refused. It is the latency
@@ -16,14 +16,23 @@ const BASE_URL = __ENV.BASE_URL || 'http://localhost:8100';
 const FAKEPAY_URL = __ENV.FAKEPAY_URL || 'http://localhost:8105';
 const P99_MS = __ENV.P99_MS || '1000';
 const BURST_P99_MS = __ENV.BURST_P99_MS || '3000';
+// on (the default): the run gates on its latency bounds as well as on correctness. off: on correctness only. kind's Job k6
+// sets off and kind's latency gate runs from k6 on the runner through the front door (deploy/kind/k6-job.yaml, ADR 0036):
+// on GitHub's AWS-hosted runners the pod network between the gateway and the Job stalls for about a minute (#261).
+const LATENCY_BOUNDS = __ENV.LATENCY_BOUNDS || 'on';
+if (LATENCY_BOUNDS !== 'on' && LATENCY_BOUNDS !== 'off') {
+  throw new Error(`LATENCY_BOUNDS is on or off, not '${LATENCY_BOUNDS}'`);
+}
 // The overlay's one source for the reservation TTL (compose.load.yaml gives the same number to Inventory). 30 s, not 3 s: a
 // winner's 201 arrives after Inventory committed the hold (Orders saves its order after reserving), and on a slow CI runner the
 // burst's reserve took up to 5.6 s (#102). The sweep interval is the overlay's 1 s.
 const RESERVATION_TTL_SECONDS = Number(__ENV.RESERVATION_TTL_SECONDS || '30');
 const SWEEP_SECONDS = 1;
 const COPIES = 10;
-const BUYERS = 1000;
-// 1,000 buyers, plus ten holders and ten new buyers in the expiry scenario.
+// The burst's size: buyers who press Buy at the same moment for the COPIES copies. 1,000 on Compose and the Mac; kind's Job
+// sets a lighter load (deploy/kind/k6-job.yaml, ADR 0036), still far more buyers than copies, so the race stays real.
+const BUYERS = Number(__ENV.BUYERS || '1000');
+// The buyers, plus ten holders and ten new buyers in the expiry scenario.
 const USER_COUNT = BUYERS + 2 * COPIES;
 // Editions are a creator's to make (C-1): the script signs in as the sample creator who owns this sample video, "Sourdough in Zero
 // Gravity". Inventory asks Catalog who owns it, so the stack must be seeded.
@@ -39,9 +48,11 @@ const START_DELAY_MS = 20_000;
 // The steady scenario: 300 buyers a second is about a million buys an hour, far above what Phase 1 expects, and it is a rate this
 // stack serves (the 1,000 buyers of the burst arrive within 0.3 s, a rate of 3,000 a second, which no single Mac VM serves under
 // 1 s: tests/load/README.md). It ramps for 15 s so the processes and pools grow into it, then holds for 10 s.
-const STEADY_RATE = 300;
-// 300 a second at a mean reserve latency of 2 s needs 600 busy VUs: more than that is a stack too slow for the rate.
-const STEADY_VUS = 600;
+// kind's Job sets a lower rate (ADR 0036): one 4-CPU CI runner hosts the whole cluster.
+const STEADY_RATE = Number(__ENV.STEADY_RATE || '300');
+// Two VUs for each buy a second: 300 a second at a mean reserve latency of 2 s needs 600 busy VUs, and more than that is a stack too
+// slow for the rate.
+const STEADY_VUS = 2 * STEADY_RATE;
 // Buyers sign in once per VU and buy from many editions in turn, so a buyer is not handed its own open order back (a 200, not a
 // reservation) while its hold is still open. With the 30 s TTL a VU must not come back to an edition at all during the run: the
 // scenario lasts 25 s, so the threshold steady_vu_turns (below) fails if any VU reaches its 101st edition.
@@ -65,6 +76,17 @@ let steadyTurn = 0;
 
 // A 409 is an answer the test expects, not a failed request.
 http.setResponseCallback(http.expectedStatuses(200, 201, 204, 409));
+
+// The latency bounds, which LATENCY_BOUNDS=off leaves out. The correctness thresholds (in options) always apply.
+const latencyThresholds = LATENCY_BOUNDS === 'off' ? {} : {
+  // The burst's bound is soft: 1,000 buyers in 0.3 s queue at every hop (tests/load/README.md). The rule is the steady load's.
+  'http_req_duration{name:reserve}': ['p(99)<' + BURST_P99_MS],
+  'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
+  // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
+  // At 300/s with 600 VUs (STEADY_VUS) this trips when the mean reserve latency passes about 2 s (600 VUs / 300 per s), which can be before
+  // P99_MS does: if CI fails, check dropped_iterations first, and the busy VU count in the steady progress lines.
+  dropped_iterations: ['count==0'],
+};
 
 export const options = {
   setupTimeout: '5m',
@@ -107,16 +129,10 @@ export const options = {
   thresholds: {
     checks: ['rate==1'],
     copies_confirmed: ['count==10'],
-    sold_out: ['count==990'],
+    // Every buyer but the COPIES winners gets a clean sold-out: 990 of 1,000 by default.
+    sold_out: ['count==' + (BUYERS - COPIES)],
     http_req_failed: ['rate==0'],
     server_errors: ['count==0'],
-    // The burst's bound is soft: 1,000 buyers in 0.3 s queue at every hop (tests/load/README.md). The rule is the steady load's.
-    'http_req_duration{name:reserve}': ['p(99)<' + BURST_P99_MS],
-    'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
-    // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
-    // At 300/s with 600 VUs (STEADY_VUS) this trips when the mean reserve latency passes about 2 s (600 VUs / 300 per s), which can be before
-    // P99_MS does: if CI fails, check dropped_iterations first, and the busy VU count in the steady progress lines.
-    dropped_iterations: ['count==0'],
     // A guard that names its cause: it fails when a steady VU reaches its 101st edition, because the VU would meet its own open
     // order (a 200, not a 201) and 'steady: the buy is 201' would fail for that reason. Raise STEADY_EDITIONS if it ever does.
     steady_vu_turns: ['max<=' + STEADY_EDITIONS],
@@ -125,6 +141,7 @@ export const options = {
     'http_req_duration{name:pay}': ['p(99)<60000'],
     'http_req_duration{name:fakepay-pay}': ['p(99)<60000'],
     'http_req_duration{name:poll}': ['p(99)<60000'],
+    ...latencyThresholds,
   },
 };
 

@@ -26,7 +26,8 @@ workloads:
     clients: { postgres: true, kafka: true, redis: false }
     # The gateway routes the warehouse and the copies; Orders reserves and releases copies.
     callers: { workloads: [gateway, orders], envoy: false, k6: false, anyone: false }
-    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    # 2 to 3 copies by CPU, at 70 % of the CPU request (ADR 0035). The Deployment then names no replicas; the HPA does.
+    autoscaling: { mode: hpa, min: 2, max: 3, cpuPercent: 70, kafka: {} }
     routes: []
     probes: {}
     shutdown: {}

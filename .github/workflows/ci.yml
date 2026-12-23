@@ -71,6 +71,10 @@ jobs:
       - run: deploy/helm/tests/check-charts.sh
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
+      - name: last-copy.js gates on correctness alone in kind's Job, and on its bounds too everywhere else
+        # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment; and the Job
+        # blocks kind-smoke on every runner whose cloud is not AWS, an unknown one included (set-up files written there).
+        run: tests/load/check-thresholds.sh
 
   compose-smoke:
     runs-on: ubuntu-24.04
@@ -272,7 +276,11 @@ jobs:
   kind-smoke:
     # The whole system on a kind cluster, installed with the load test's values (ADR 0028). Later tasks add their checks.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
+    # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
+    # The owner, 2026-12-22: 60 minutes. With the front door's run added, kind-smoke took 45.1, 45.8 and 49.6 minutes
+    # and was cancelled once at 50.3 (run 50920431357), with up.sh alone taking up to 842 s.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
@@ -289,13 +297,14 @@ jobs:
         # Floci's, Postgres's, Kafka's or Redis's port. Each check runs from a pod, through the policies.
         run: deploy/kind/check-data.sh
       - name: Catalog runs on the cluster
-        # Two Ready pods, none restarted, and the search through a port-forward, as an operator reaches one service
-        # (ADR 0028). Against the real data layer: CloudNativePG's Postgres and Strimzi's Kafka.
+        # At least two Ready pods (its HPA's minimum; the HPA may already have added a third for the start's CPU), none
+        # restarted, and the search through a port-forward, as an operator reaches one service (ADR 0028). Against the
+        # real data layer: CloudNativePG's Postgres and Strimzi's Kafka.
         run: |
           selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
           kubectl -n newstore get pods -l "$selector" -o wide
           kubectl -n newstore get pods -l "$selector" -o json | jq -e '
-            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 2' > /dev/null
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length >= 2' > /dev/null
           kubectl -n newstore get pods -l "$selector" -o json | jq -e '
             [.items[].status.containerStatuses[].restartCount] | add == 0' > /dev/null
           kubectl -n newstore port-forward svc/catalog 8101:8080 > /dev/null &
@@ -345,11 +354,13 @@ jobs:
         # another pod from choosing the address the rate limiter counts. A throwaway pod in newstore opens gateway:8080
         # with no labels, with Catalog's name, and with every label of the proxy pods: the policy's namespace selector
         # refuses that one too. A refused connection is dropped, so each of three tries times out after 5 s.
+        # A pod that newstore's quota refuses is tried again for up to 6 minutes (apply_within_quota): the autoscalers'
+        # extra copies share the quota, and an HPA can add one for a service's start alone.
         run: |
-          . deploy/kind/versions.env
+          . deploy/kind/lib.sh
           probe() { # <pod name> <labels as JSON>: prints CONNECTED or REFUSED
             kubectl -n newstore delete pod "$1" --ignore-not-found --wait=true > /dev/null
-            kubectl apply -f - > /dev/null <<EOF
+            apply_within_quota > /dev/null <<EOF
           { "apiVersion": "v1", "kind": "Pod", "metadata": { "name": "$1", "namespace": "newstore", "labels": $2 },
             "spec": { "restartPolicy": "Never", "automountServiceAccountToken": false,
               "securityContext": { "runAsNonRoot": true, "runAsUser": 65534, "seccompProfile": { "type": "RuntimeDefault" } },
@@ -463,8 +474,15 @@ jobs:
           # A missing dashboard, a name of cluster.json or a failed request is any other line. (Not "! grep": bash's
           # set -e ignores a command whose status ! inverts.)
           if grep -v -E '^(checkout|kafka)\.json, panel ' dashboards.txt; then exit 1; fi
+      - name: Tempo runs with its GOMEMLIMIT
+        # Go's soft memory limit, 90 % of Tempo's 512 MiB limit (deploy/helm/addons/tempo.yaml, ADR 0035's note of
+        # 2026-12-22): the value in the running pod's spec and in its Go runtime (go_gc_gomemlimit_bytes).
+        run: |
+          . deploy/kind/lib.sh
+          check_tempo_memory
       - name: Inventory, Orders and Payments run on the cluster
-        # Their three migration hooks completed, and five pods are ready: two of Inventory and Orders, one of Payments.
+        # Their three migration hooks completed, and at least two pods of Inventory and of Orders (their HPAs' minimum) and
+        # one of Payments are ready.
         run: |
           kubectl -n newstore wait --for=condition=Complete job/inventory-migrate job/orders-migrate job/payments-migrate --timeout=60s
           for deployment in inventory orders payments; do
@@ -472,7 +490,9 @@ jobs:
           done
           kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o wide
           kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o json | jq -e '
-            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))] | length == 5' > /dev/null
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.labels["app.kubernetes.io/name"]]
+            | (map(select(. == "inventory")) | length >= 2) and (map(select(. == "orders")) | length >= 2)
+              and (map(select(. == "payments")) | length == 1)' > /dev/null
       - name: The routing checks have their services
         # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
         # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
@@ -484,6 +504,7 @@ jobs:
         # Decision 17: a throwaway pod with each caller's labels tries each callee's port; an allow line must connect and a
         # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
         # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
+        # The probes start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
         run: deploy/kind/check-policies.sh --values load
       - name: The courier and the worker stop cleanly
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
@@ -503,9 +524,73 @@ jobs:
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         run: deploy/kind/check-rollback.sh
+      - name: The seed left the sample video and its files
+        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
+        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
+        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
+      - name: The last copy within CI's bounds, through the front door
+        # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (250 buyers
+        # for the 10 copies since 2026-12-23, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's bounds (P99_MS=3500,
+        # BURST_P99_MS=8000, no dropped arrival), from k6 in a container on the runner through https://localhost:8443, so the
+        # requests pass Envoy, the gateway and two copies of Orders and Inventory. Every correctness threshold gates here
+        # too. Not from the Job: on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod
+        # stalls for about a minute in the burst (#261). First, so a run on such a runner still shows this gate's
+        # result. The CPU model shows whether a slow run had a slower runner (#102); the job's set-up log names the cloud.
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          deploy/kind/k6-front-door.sh last-copy.js -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000
+      - name: The last copy sells once with two copies of Orders and Inventory, from a pod
+        # The same script and load as the Job k6 (deploy/kind/k6-job.yaml), inside the cluster: the Job's quota share and
+        # the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
+        # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the step above.
+        # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
+        # headroom as the autoscalers' extra copies (ADR 0035).
+        # It blocks everywhere but on an AWS-hosted runner (the owner, 2026-12-21; ADR 0036): there the pod network
+        # between the gateway and this pod stalls in the burst and fails its correctness (#261), while the front door's
+        # run above has already gated correctness and latency on the same runner. The cloud is the one the job log's
+        # set-up step prints, read from the runner's .setup_info; a cloud that is unknown or cannot be read blocks.
+        run: |
+          . deploy/kind/lib.sh
+          cloud="$(runner_cloud)"
+          echo "the runner's cloud, from its .setup_info: ${cloud:-unknown}"
+          code=0
+          deploy/kind/k6.sh last-copy.js || code=$?
+          if job_blocks "$cloud"; then
+            exit "$code"
+          fi
+          result=passed
+          [ "$code" -eq 0 ] || result="failed (exit $code)"
+          echo "::warning title=The Job k6 does not block on AWS (#261)::the Job k6 $result on an AWS-hosted runner; it does not block here because of the pod-network stall of #261, and the front door's run gated correctness and latency"
+      - name: Two pods of Orders and two of Inventory served the buyers
+        # Each .NET process reports its metrics with its own service.instance.id, which Prometheus keeps as the label
+        # instance; so the purchases (POST /orders) and the reservations come from two pods of each when two values
+        # counted them. A process exports every 60 s, so the last numbers can take a minute.
+        run: |
+          prometheus=http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query
+          query() { curl -fsS --get "$prometheus" --data-urlencode "query=$1"; }
+          table='sum by (job, instance, http_route) (http_server_request_duration_seconds_count{job=~"orders|inventory", http_request_method="POST"})'
+          pods() { # <job> <route regex>: how many processes of the job counted a POST to the route
+            query "count(sum by (instance) (http_server_request_duration_seconds_count{job=\"$1\", http_request_method=\"POST\", http_route=~\"$2\"}) > 0)" \
+              | jq -r '.data.result[0].value[1] // "0"'
+          }
+          for _ in $(seq 30); do
+            [ "$(pods orders '/orders')" -ge 2 ] && [ "$(pods inventory '.*/reservations')" -ge 2 ] && break
+            sleep 5
+          done
+          query "$table" | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.metric.http_route) \(.value[1])"' | sort
+          [ "$(pods orders '/orders')" -ge 2 ]
+          [ "$(pods inventory '.*/reservations')" -ge 2 ]
+      - name: The autoscalers act
+        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
+        # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
+        # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
+        run: deploy/kind/autoscaling-proof.sh
       - name: Every Deployment is Available and no pod of ours has restarted
         # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
-        # courier, the worker, Orders and Delivery, Catalog's failed release), in newstore and stubs.
+        # courier, the worker, Orders and Delivery, Catalog's failed release, the load test, the autoscalers' proof), in
+        # newstore and stubs. An OOM kill shows here as a restart whose last state is OOMKilled. After the proof, which
+        # ends with every autoscaler at its minimum: right after the load test an HPA can still want a third copy that
+        # the quota refused while the Job ran, and its Deployment is not Available until it comes (run 50757207986).
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
@@ -517,16 +602,27 @@ jobs:
               | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
           done | tee restarts.txt
           [ ! -s restarts.txt ]
-      - name: The seed left the sample video and its files
-        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
-        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
-        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: A rolling restart drops no request
-        # The last check, because it replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
+        # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
         # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
         # depends on where the scheduler put the pods.
         run: deploy/kind/rollout-proof.sh
+      - name: Telemetry reached its stores after the load test and the proofs, through Grafana
+        # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
+        # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
+        # only reads the stores.
+        run: tests/smoke/telemetry.sh http://localhost:3000
+      - name: Tempo's memory over the run
+        # Whatever happened before: Tempo's restarts, why it last stopped, and its working set's peak as Prometheus
+        # sampled it (cAdvisor, every scrape), against its 512 MiB limit and its GOMEMLIMIT (ADR 0035).
+        if: always()
+        run: |
+          kubectl -n observability get pod tempo-0 -o json | jq -r '.status.containerStatuses[] | select(.name == "tempo")
+            | "tempo: \(.restartCount) restarts, last stop \(.lastState.terminated.reason // "none")"' || true
+          curl -fsS --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
+            --data-urlencode 'query=max_over_time(container_memory_working_set_bytes{namespace="observability", pod="tempo-0", container="tempo"}[2h])' \
+            | jq -r '.data.result[] | "tempo: peak working set \((.value[1] | tonumber) / 1048576 | floor) MiB (limit 512, GOMEMLIMIT 460)"' || true
       - name: Show the cluster
         if: failure()
         run: |
