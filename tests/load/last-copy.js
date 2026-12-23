@@ -68,7 +68,7 @@ const STEADY_ARRIVALS = ((STEADY_START_RATE + STEADY_RATE) / 2) * STEADY_RAMP_SE
 // the reserve's duration does not count.
 const STEADY_VUS = Math.ceil((STEADY_RATE * Number(P99_MS)) / 1000) + Math.ceil(STEADY_ARRIVALS / 100) + 1;
 // A buyer for every VU: the burst's BUYERS, the expiry scenario's ten holders and ten new buyers, and one for each steady VU, which
-// signs in as users[its VU id - 1]. k6 numbers VUs from 1 ("sequentially generated starting from ... one", k6-execution), and
+// signs in as buyer (its VU id - 1). k6 numbers VUs from 1 ("sequentially generated starting from ... one", k6-execution), and
 // this test has BUYERS + COPIES + STEADY_VUS of them, so no two steady VUs share a buyer and meet each other's open order.
 const USER_COUNT = BUYERS + 2 * COPIES + STEADY_VUS;
 // Buyers sign in once per VU and buy from many editions in turn, so a buyer is not handed its own open order back (a 200, not a
@@ -175,6 +175,10 @@ export const options = {
   },
 };
 
+// Buyer i's username. Each VU computes it rather than reading a list from setup()'s data: "each VU has access to a fresh
+// copy of whatever data the setup() function returns", and "If the data returned by the setup() function is large, it
+// will consume more memory" (k6, test lifecycle). With a list of USER_COUNT names in every VU, k6 reached 923 MiB of its 1 GiB
+// in compose-smoke once the steady VUs followed the bound.
 function userName(i) {
   return `k6-buyer-${i}`;
 }
@@ -203,14 +207,13 @@ export function setup() {
   setPasswordPolicy(WEAK_POLICY);
   try {
     ensureK6Client();
-    const users = Array.from({ length: USER_COUNT }, (_, i) => userName(i));
-    createUsers(users, 50);
+    createUsers(Array.from({ length: USER_COUNT }, (_, i) => userName(i)), 50);
     const creatorToken = passwordToken(CREATOR, CREATOR_PASSWORD);
     const first = createEdition(creatorToken);
     const second = createEdition(creatorToken);
     const steady = Array.from({ length: STEADY_EDITIONS }, () => createEdition(creatorToken, 1000));
     console.log(`setup took ${((Date.now() - started) / 1000).toFixed(1)} s`);
-    return { first, second, steady, users, creatorToken, oldPolicy, startAt: Date.now() + START_DELAY_MS };
+    return { first, second, steady, creatorToken, oldPolicy, startAt: Date.now() + START_DELAY_MS };
   } catch (e) {
     // teardown() does not run when setup() throws, so put the policy back here.
     setPasswordPolicy(oldPolicy);
@@ -268,7 +271,7 @@ function buy(editionId, token) {
 }
 
 export function lastCopy(data) {
-  const token = passwordToken(data.users[exec.scenario.iterationInTest], BUYER_PASSWORD);
+  const token = passwordToken(userName(exec.scenario.iterationInTest), BUYER_PASSWORD);
   waitForStart(data.startAt);
   const order = buy(data.first, token);
 
@@ -285,8 +288,8 @@ export function lastCopy(data) {
 
 export function expiry(data) {
   const i = exec.scenario.iterationInTest;
-  const holderToken = passwordToken(data.users[BUYERS + i], BUYER_PASSWORD);
-  const buyerToken = passwordToken(data.users[BUYERS + COPIES + i], BUYER_PASSWORD);
+  const holderToken = passwordToken(userName(BUYERS + i), BUYER_PASSWORD);
+  const buyerToken = passwordToken(userName(BUYERS + COPIES + i), BUYER_PASSWORD);
   waitForStart(data.startAt);
 
   // The holder never pays. Its order stays Reserved with a past reservedUntil until a Pay heals it (ADR 0017), so the proof
@@ -309,7 +312,7 @@ export function expiry(data) {
 export function steady(data) {
   if (steadyToken === null) {
     // A buyer of this VU's own (USER_COUNT).
-    steadyToken = passwordToken(data.users[exec.vu.idInTest - 1], BUYER_PASSWORD);
+    steadyToken = passwordToken(userName(exec.vu.idInTest - 1), BUYER_PASSWORD);
   }
   const edition = data.steady[(exec.vu.idInTest + steadyTurn++) % STEADY_EDITIONS];
   steadyVuTurns.add(steadyTurn);
