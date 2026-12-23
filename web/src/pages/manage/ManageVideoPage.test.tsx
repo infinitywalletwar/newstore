@@ -1,0 +1,218 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { fakeApi, json, problem } from '../../test/fake-api';
+import { formatDate } from '../../ui/format';
+import {
+  callsOf,
+  edition,
+  EDITION,
+  ENDED,
+  ENDED_AT,
+  fakeStudio,
+  LIST,
+  listed,
+  LOCKED,
+  LOCKED_AT,
+  myVideo,
+  OPEN,
+  renderManage,
+  rowOf,
+  SOLD_OUT,
+  VIDEOS,
+} from './fixtures';
+
+describe('a video, managed', () => {
+  it('Shows_skeletons_while_the_video_loads', async () => {
+    const api = fakeApi();
+    api.hold(VIDEOS);
+    renderManage();
+
+    expect(await screen.findByRole('status', { name: 'Loading the video' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.queryByTestId('new-edition')).toBeNull();
+  });
+
+  it('A_video_that_is_not_in_my_studio_says_so_and_reads_no_editions', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, json([myVideo({ id: 'v2' })]));
+    renderManage('v1');
+
+    const notFound = await screen.findByTestId('manage-not-found');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('No such video in your studio.');
+    expect(within(notFound).getByRole('link', { name: 'Back to the studio' })).toHaveAttribute('href', '/studio');
+    expect(callsOf(api)).toEqual([VIDEOS]);
+  });
+
+  it('My_videos_that_did_not_load_offer_a_retry', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, problem(503, { title: 'Service Unavailable' }));
+    const { user } = renderManage();
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Could not load your videos.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Service Unavailable');
+
+    api.on(VIDEOS, json([myVideo()]));
+    api.on(LIST, json([]));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Bread Proofing on the Night Shift');
+  });
+
+  it('A_401_from_my_videos_asks_to_sign_in_and_offers_no_retry', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, problem(401, { title: 'Unauthorized' }));
+    renderManage();
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Sign in to manage your videos.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('A_draft_says_why_it_cannot_be_sold_and_reads_no_editions', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));
+    renderManage();
+
+    const draft = await screen.findByTestId('manage-draft');
+    expect(draft).toHaveTextContent('A draft cannot be sold');
+    expect(within(draft).getByRole('link', { name: 'Upload it in the studio' })).toHaveAttribute('href', '/studio');
+    expect(screen.getByTestId('manage-status')).toHaveTextContent('Draft');
+    expect(screen.queryByTestId('view-video-link')).toBeNull();
+    expect(screen.queryByTestId('new-edition')).toBeNull();
+    expect(screen.queryByTestId('refresh-editions')).toBeNull();
+    expect(callsOf(api)).toEqual([VIDEOS]);
+  });
+
+  it('A_published_video_links_to_its_public_page', async () => {
+    fakeStudio([]);
+    renderManage();
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Bread Proofing on the Night Shift');
+    expect(screen.getByTestId('manage-status')).toHaveTextContent('Published');
+    expect(screen.getByTestId('view-video-link')).toHaveAttribute('href', '/videos/v1');
+    expect(screen.getByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/studio');
+    await waitFor(() => expect(document.title).toBe('Manage Bread Proofing on the Night Shift · newstore'));
+  });
+
+  it('Each_edition_is_read_from_inventory_and_shows_its_state_and_figures', async () => {
+    const api = fakeStudio();
+    // Catalog's copy lags: it still has 62 left of the locked edition. The row shows Inventory's 60.
+    api.on(LIST, json([OPEN, { ...LOCKED, copiesLeft: 62 }, SOLD_OUT, ENDED].map(listed)));
+    renderManage();
+
+    const expected = [
+      { e: OPEN, state: 'Open', chip: 'On sale', price: '4.99', sold: '0', left: '1000of 1000', held: null },
+      { e: LOCKED, state: 'Locked', chip: 'On sale', price: '19.99', sold: '37', left: '60of 100', held: '3' },
+      { e: SOLD_OUT, state: 'SoldOut', chip: 'Sold out', price: '49.00', sold: '10', left: '0of 10', held: null },
+      { e: ENDED, state: 'Ended', chip: 'Sale ended', price: '2.50', sold: '12', left: '0of 50', held: null },
+    ];
+    for (const { e, state, chip, price, sold, left, held } of expected) {
+      const row = await rowOf(e.id);
+      const inRow = within(row);
+      expect(row).toHaveAttribute('data-state', state);
+      expect(row).toHaveAttribute('data-format', e.format);
+      expect(inRow.getByTestId('edition-state')).toHaveTextContent(chip);
+      expect(inRow.getByTestId('edition-price')).toHaveTextContent(price);
+      expect(inRow.getByTestId('edition-sold')).toHaveTextContent(`Sold${sold}`);
+      expect(inRow.getByTestId('edition-left')).toHaveTextContent(`Left${left}`);
+      if (held === null) {
+        expect(inRow.queryByTestId('edition-held')).toBeNull();
+      } else {
+        expect(inRow.getByTestId('edition-held')).toHaveTextContent(`Held${held}`);
+      }
+    }
+    expect(within(await rowOf(LOCKED.id)).getByText('DVD')).toBeInTheDocument();
+    expect(screen.getAllByTestId('creator-edition')).toHaveLength(4);
+    for (const e of [OPEN, LOCKED, SOLD_OUT, ENDED]) {
+      expect(api.calls(EDITION(e.id))).toHaveLength(1);
+    }
+  });
+
+  it('A_published_video_without_editions_offers_to_create_one', async () => {
+    fakeStudio([]);
+    renderManage();
+
+    expect(await screen.findByText('Not for sale yet.')).toBeInTheDocument();
+    expect(screen.getAllByTestId('new-edition')).toHaveLength(1);
+    expect(screen.getByTestId('new-edition')).toHaveTextContent('New edition');
+    expect(screen.queryByTestId('creator-edition')).toBeNull();
+  });
+
+  it('An_edition_that_did_not_load_leaves_the_others_and_offers_a_retry', async () => {
+    const api = fakeStudio();
+    api.on(EDITION(LOCKED.id), problem(503));
+    const { user } = renderManage();
+
+    const failed = await screen.findByTestId('edition-load-error');
+    expect(failed).toHaveTextContent('This edition did not load.');
+    expect(screen.getAllByTestId('creator-edition').map((r) => r.dataset.editionId)).toEqual([
+      OPEN.id,
+      SOLD_OUT.id,
+      ENDED.id,
+    ]);
+
+    api.on(EDITION(LOCKED.id), json(LOCKED));
+    await user.click(within(failed).getByRole('button', { name: 'Try again' }));
+
+    expect(await rowOf(LOCKED.id)).toHaveAttribute('data-state', 'Locked');
+    expect(screen.queryByTestId('edition-load-error')).toBeNull();
+    expect(screen.getAllByTestId('creator-edition')).toHaveLength(4);
+  });
+
+  it('Only_an_open_edition_can_be_edited_and_a_locked_one_says_why', async () => {
+    fakeStudio();
+    renderManage();
+
+    const open = within(await rowOf(OPEN.id));
+    expect(open.getByTestId('edit-edition')).toBeInTheDocument();
+    expect(open.getByTestId('end-sale')).toBeInTheDocument();
+    // Nothing sold, nothing to list.
+    expect(open.queryByTestId('show-copies')).toBeNull();
+    expect(open.queryByTestId('edition-locked-note')).toBeNull();
+
+    for (const id of [LOCKED.id, SOLD_OUT.id]) {
+      const row = within(await rowOf(id));
+      expect(row.queryByTestId('edit-edition')).toBeNull();
+      expect(row.getByTestId('end-sale')).toBeInTheDocument();
+      expect(row.getByTestId('show-copies')).toBeInTheDocument();
+      expect(row.getByTestId('edition-locked-note')).toHaveTextContent(
+        `The price and the number of copies are fixed: the first copy was reserved on ${formatDate(LOCKED_AT)}.`,
+      );
+    }
+    expect(screen.getAllByTestId('edit-edition')).toHaveLength(1);
+  });
+
+  it('An_ended_edition_has_no_edit_and_no_end_sale', async () => {
+    fakeStudio();
+    renderManage();
+
+    const ended = within(await rowOf(ENDED.id));
+    expect(ended.queryByTestId('edit-edition')).toBeNull();
+    expect(ended.queryByTestId('end-sale')).toBeNull();
+    expect(ended.queryByTestId('edition-locked-note')).toBeNull();
+    expect(ended.getByTestId('show-copies')).toBeInTheDocument();
+    expect(ended.getByText(/The sale ended on/)).toHaveTextContent(`The sale ended on ${formatDate(ENDED_AT)}.`);
+  });
+
+  it('Refresh_reads_the_list_and_every_edition_again', async () => {
+    const api = fakeStudio();
+    const { user } = renderManage();
+    await rowOf(ENDED.id);
+    expect(api.calls(LIST)).toHaveLength(1);
+
+    // Meanwhile a buyer reserved a copy of the open edition, and a new edition reached Catalog.
+    const added = edition('e-added', { format: 'Dvd', price: 9 });
+    const lockedNow = { ...OPEN, copiesLeft: 999, lockedAt: LOCKED_AT };
+    api.on(LIST, json([lockedNow, LOCKED, SOLD_OUT, ENDED, added].map(listed)));
+    api.on(EDITION(OPEN.id), json(lockedNow));
+    api.on(EDITION(added.id), json(added));
+    await user.click(screen.getByTestId('refresh-editions'));
+
+    expect(await rowOf(added.id)).toHaveAttribute('data-state', 'Open');
+    await waitFor(async () => expect(await rowOf(OPEN.id)).toHaveAttribute('data-state', 'Locked'));
+    expect(api.calls(LIST)).toHaveLength(2);
+    for (const e of [OPEN, LOCKED, SOLD_OUT, ENDED]) {
+      expect(api.calls(EDITION(e.id))).toHaveLength(2);
+    }
+  });
+});
