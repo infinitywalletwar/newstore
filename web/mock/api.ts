@@ -140,11 +140,25 @@ function paging(query: URLSearchParams): { page: number; pageSize: number } | { 
 const MAX_COPIES = 10_000;
 const FORMATS = ['Digital', 'Dvd'];
 
-/** Inventory's two `Validate` methods share these rules: a price that is not negative, 1 to 10,000 copies. */
+/** The largest price the column `numeric(10,2)` holds: Inventory's `EditionEndpoints.MaxPrice`. */
+const MAX_PRICE = 99_999_999.99;
+
+/**
+ * Inventory's two `Validate` methods share these rules: a price that is not negative, at most 99,999,999.99 and with at
+ * most two decimals (`ValidatePrice`), and 1 to 10,000 copies.
+ */
 function priceAndCopiesErrors(body: { price?: unknown; copies?: unknown }): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
-  if (typeof body.price === 'number' && body.price < 0) {
-    errors['price'] = ['price must not be negative.'];
+  if (typeof body.price === 'number') {
+    if (body.price < 0) {
+      errors['price'] = ['price must not be negative.'];
+    } else if (body.price > MAX_PRICE) {
+      errors['price'] = [`price must be at most ${MAX_PRICE}.`];
+    } else if (Math.round(body.price * 100) / 100 !== body.price) {
+      // A JavaScript number, where Inventory has a decimal: rounded to cents and back, a price with two decimals comes
+      // back the same (19.99 included, mock/api.test.ts) and one with three does not.
+      errors['price'] = ['price must have at most two decimal places.'];
+    }
   }
   if (typeof body.copies === 'number' && (body.copies < 1 || body.copies > MAX_COPIES)) {
     errors['copies'] = [`copies must be between 1 and ${MAX_COPIES}.`];

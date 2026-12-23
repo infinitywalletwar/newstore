@@ -97,9 +97,9 @@ export type EditionFormat = (typeof EDITION_FORMATS)[number];
 export const MAX_EDITION_COPIES = 10_000;
 
 /**
- * The largest price the column holds: `numeric(10,2)` (InventoryDbContext). Inventory's own validation only refuses a
- * negative price. PostgreSQL rounds a value with more decimals to the column's scale and raises an error for one with
- * too many digits before the point (its manual, "Arbitrary Precision Numbers"), so the form stops both first.
+ * The largest price Inventory accepts: `EditionEndpoints.MaxPrice`, the most the column `numeric(10,2)` holds. Inventory
+ * refuses a larger price, a negative one and one with more than two decimals with a 400 at `price` (`ValidatePrice`);
+ * the form checks the same rules first.
  */
 export const MAX_EDITION_PRICE = 99_999_999.99;
 

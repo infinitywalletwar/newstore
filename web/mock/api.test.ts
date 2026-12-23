@@ -554,6 +554,28 @@ describe('mock api', () => {
     ]);
   });
 
+  it('A_price_the_column_cannot_hold_is_refused_as_inventory_refuses_it', () => {
+    const { call } = setup();
+    const dvd = { videoId: 's-unsold', format: 'Dvd', copies: 50 };
+
+    // EditionEndpoints.ValidatePrice: a 400 at `price` for a third decimal and for more than numeric(10,2) holds.
+    expect(call('POST /api/editions', { body: { ...dvd, price: 4.999 } })).toMatchObject({
+      status: 400,
+      body: { errors: { price: ['price must have at most two decimal places.'] } },
+    });
+    expect(call('POST /api/editions', { body: { ...dvd, price: 100_000_000 } })).toMatchObject({
+      status: 400,
+      body: { errors: { price: ['price must be at most 99999999.99.'] } },
+    });
+    expect(call('PATCH /api/editions/s-published-digital', { body: { price: 1.234 } })).toMatchObject({
+      status: 400,
+      body: { errors: { price: ['price must have at most two decimal places.'] } },
+    });
+    // The largest price the column holds, and two decimals that floating point stores inexactly, are accepted.
+    expect(call('POST /api/editions', { body: { ...dvd, price: 99_999_999.99 } }).status).toBe(201);
+    expect(call('PATCH /api/editions/s-published-digital', { body: { price: 19.99 } }).status).toBe(200);
+  });
+
   it('An_open_edition_changes_and_a_locked_or_ended_one_does_not', () => {
     const { call } = setup();
     const patch = (id: string, body: unknown, flags: Flag[] = []) => call(`PATCH /api/editions/${id}`, { flags, body });
