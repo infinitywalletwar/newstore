@@ -31,7 +31,7 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
             // Slugs are lower-case [a-z0-9-]; the database refuses anything else.
             channel.ToTable(t => t.HasCheckConstraint("ck_channels_slug_format", "slug ~ '^[a-z0-9-]+$'"));
             // Each default fills the rows that exist when the migration adds its column (ADR 0042). ValueGeneratedNever: EF always
-            // sends the entity's own value, which starts at the same default, so a false or a 0 is never mistaken for "not set".
+            // sends the entity's own value, which starts at the same default, instead of leaving out a value it takes for "not set".
             channel.Property(c => c.Version).HasDefaultValue(1L).ValueGeneratedNever();
             channel.Property(c => c.SnapshotVersion).HasDefaultValue(0L).ValueGeneratedNever();
         });
