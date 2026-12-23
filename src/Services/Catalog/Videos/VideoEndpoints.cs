@@ -52,8 +52,8 @@ public static class VideoEndpoints
             Results.Ok(await VideoQueries.OfCreatorAsync(db, options.Value.MediaBaseUrl, user.UserId(), ct)))
             .RequireAuthorization(Policies.SignedIn);
 
-        // One of the caller's videos, a draft included, read straight from the database. Someone else's video is a 404, the same
-        // answer as an unknown id: a draft's existence is its creator's business. No :guid constraint, so a malformed id gets the
+        // One of the caller's videos, a draft included, read straight from the database. Someone else's video is not in the
+        // caller's collection, so it is a 404, the same answer as an unknown id. No :guid constraint, so a malformed id gets the
         // same typed 404 instead of the bare one of a route that does not match.
         app.MapGet("/me/videos/{id}", async (
             string id, ClaimsPrincipal user, CatalogDbContext db, IOptions<CatalogOptions> options, CancellationToken ct) =>
