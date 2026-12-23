@@ -354,6 +354,46 @@ describe('mock api', () => {
     expect(listed).not.toHaveProperty('description');
   });
 
+  it('Editing_my_video_follows_catalogs_rules_and_the_public_page_shows_it', () => {
+    const { call } = setup();
+    const patch = (id: string, body: unknown, flags: Flag[] = []) => call(`PATCH /api/videos/${id}`, { flags, body });
+
+    // VideoEndpoints.Validate: the title 1 to 120 characters once trimmed, the description at most 5000, one of them.
+    expect(patch('s-published', {})).toMatchObject({
+      status: 400,
+      body: { errors: { request: ['title or description is required.'] } },
+    });
+    expect(patch('s-published', { title: '  ', description: 'x'.repeat(5001) })).toMatchObject({
+      status: 400,
+      body: {
+        type: 'urn:newstore:problem:validation',
+        errors: {
+          title: ['title must be 1 to 120 characters.'],
+          description: ['description must be at most 5000 characters.'],
+        },
+      },
+    });
+    expect(patch('v1', { title: 'Mine' })).toMatchObject({
+      status: 403,
+      body: { type: 'urn:newstore:problem:not-your-video', title: 'This video belongs to another creator.' },
+    });
+    expect(patch('nope', { title: 'Mine' })).toMatchObject({ status: 404, body: { title: 'Video not found.' } });
+    expect(patch('s-published', { title: 'New' }, ['signed-out']).status).toBe(401);
+
+    // Only the fields sent change; the answer is the video as it is now.
+    expect(patch('s-published', { title: '  Bread at Night ' })).toMatchObject({
+      status: 200,
+      body: { title: 'Bread at Night', description: expect.stringContaining('night shift') },
+    });
+    expect(patch('s-draft', { description: 'Soon.' }).body).toMatchObject({ title: 'A Draft Without a File' });
+    // The mock has no cache: the public page and the studio's list show the edit at once.
+    expect(call('GET /api/videos/s-published').body).toMatchObject({ title: 'Bread at Night' });
+    expect((call('GET /api/me/videos').body as MyVideo[]).find((v) => v.id === 's-draft')).toMatchObject({
+      title: 'A Draft Without a File',
+    });
+    expect(call('GET /api/me/videos/s-draft').body).toMatchObject({ description: 'Soon.' });
+  });
+
   it('The_creators_video_has_an_edition_in_every_state_with_inventorys_figures', () => {
     const { call, mine } = setup();
     const { editions, totals } = mine();

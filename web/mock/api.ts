@@ -93,6 +93,21 @@ function channelErrors(body: { name?: unknown; slug?: unknown }): Record<string,
   }
   return errors;
 }
+/** Catalog's `VideoEndpoints.Validate` for a change: the rules of create for each field sent, and at least one field. */
+function videoChangeErrors(body: { title?: unknown; description?: unknown }): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  if (body.title === undefined && body.description === undefined) {
+    errors['request'] = ['title or description is required.'];
+  }
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (body.title !== undefined && (title.length === 0 || title.length > 120)) {
+    errors['title'] = ['title must be 1 to 120 characters.'];
+  }
+  if (typeof body.description === 'string' && body.description.length > 5000) {
+    errors['description'] = ['description must be at most 5000 characters.'];
+  }
+  return errors;
+}
 /** Catalog's `Paging.Validate`: `page` from 1, `pageSize` 1 to 100 (20 when it is not given). */
 function paging(query: URLSearchParams): { page: number; pageSize: number } | { errors: Record<string, string[]> } {
   const page = query.has('page') ? Number(query.get('page')) : 1;
@@ -263,6 +278,30 @@ const ROUTES: [string, Handler][] = [
       };
       world.myVideos.unshift(video);
       return json(myVideoSummary(video), 201);
+    }),
+  ],
+  // Catalog's: only the fields sent change. Another creator's video is a 403, an unknown id a 404.
+  [
+    'PATCH /api/videos/:id',
+    signedIn((request, [id], world) => {
+      const body = (request.body ?? {}) as { title?: unknown; description?: unknown };
+      const errors = videoChangeErrors(body);
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      const video = world.myVideos.find((v) => v.id === id);
+      if (!video) {
+        return world.videos.some((v) => v.id === id)
+          ? problem(403, 'not-your-video', 'This video belongs to another creator.')
+          : notFound('Video not found.');
+      }
+      if (typeof body.title === 'string') {
+        video.title = body.title.trim();
+      }
+      if (typeof body.description === 'string') {
+        video.description = body.description;
+      }
+      return json(myVideoDetails(video));
     }),
   ],
   [

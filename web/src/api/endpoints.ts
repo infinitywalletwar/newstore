@@ -20,6 +20,7 @@ import type {
   ShipmentSummary,
   UploadState,
   UploadSummary,
+  VideoChange,
   VideoDetails,
   VideoSummary,
   Warehouse,
@@ -41,6 +42,8 @@ export const api = {
     get: (id: string, signal?: Signal) => http.get<VideoDetails>(`/api/videos/${id}`, { signal }),
     editions: (videoId: string, signal?: Signal) => http.get<Edition[]>(`/api/videos/${videoId}/editions`, { signal }),
     create: (video: { title: string; description: string }) => http.post<unknown>('/api/videos', video),
+    /** Changes my video's title, description or both; answers the video as it is now. 403 `not-your-video`, 404. */
+    update: (id: string, change: VideoChange) => http.patch<MyVideoDetails>(`/api/videos/${id}`, change),
   },
   channels: {
     /** The channel and one page of its published videos, newest first. Pages start at 1; Catalog's page is 20 videos. */

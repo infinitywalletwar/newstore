@@ -14,8 +14,8 @@ import { SignedOut } from './SignedOut';
 import { PUBLISHED, StudioBackLink, VideoHeader, VideoHeaderSkeleton } from './VideoHeader';
 
 /**
- * One of the creator's videos, managed: its status and text, and its editions with their sales (create, change, end
- * the sale, the sold copies).
+ * One of the creator's videos, managed: its status and text (Edit changes the title and the description), and its
+ * editions with their sales (create, change, end the sale, the sold copies).
  *
  * The video is Catalog's `GET /api/me/videos/{id}`, read straight from its database: a draft is there too, and a 404
  * means it is not the creator's to manage (someone else's video and an unknown id get the same answer), so nothing else

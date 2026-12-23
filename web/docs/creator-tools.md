@@ -39,6 +39,7 @@ There is no "My channel" link: no API tells the app whether the user has a chann
 | `GET /api/me/uploads`              | `me.uploads`       | `myUploads()` `['me','uploads']`                        | studio, manage (draft) |
 | `GET /api/videos/{id}/editions`    | `videos.editions`  | `editions(videoId)` `['videos','detail',id,'editions']` | video                  |
 | `GET /api/editions/{id}/copies`    | `editions.copies`  | `editionCopies(id)` `['editions',id,'copies']`          | manage (sold copies)   |
+| `PATCH /api/videos/{id}`           | `videos.update`    | a mutation                                              | manage                 |
 | `POST /api/editions`               | `editions.create`  | a mutation                                              | manage                 |
 | `PATCH /api/editions/{id}`         | `editions.update`  | a mutation                                              | manage                 |
 | `POST /api/editions/{id}/end-sale` | `editions.endSale` | a mutation                                              | manage                 |
@@ -137,6 +138,19 @@ Only what Inventory sends, and a figure is on the page only when it sent it. Eac
 
 "Test revenue" is the README's word (E-4) for Inventory's `revenue`: `copiesSold × price`, "worked out by Inventory" (its OpenAPI description). ADR 0038 says why it equals the sum of the completed orders today: the price is fixed from the first reservation, and a completed order is never refunded. A copy is sold when its reservation is confirmed after the buyer's payment succeeded; a held copy is not a sale. `sales-revenue-note` says this once, under the totals. There is no money per day, no refund and no currency: no API sends them (`backend-gaps.md`). A copy's `ownerId` is a bare user id and is not shown.
 
+### The video's text
+
+Edit opens a dialog with the title and the description (`EditVideoDialog`). Its limits are Catalog's for creating a video, which a change follows too (`VideoEndpoints.Validate`; `Video.TitleMaxLength` 120 and `Video.DescriptionMaxLength` 5000): the inputs' `maxlength`, and Save disabled while the title is blank ("A video needs a title." at the field) or nothing differs from the video. Only what changed is sent (`PATCH /api/videos/{id}`, Catalog's `UpdateVideoRequest`: a field left out stays as it is), trimmed as the create form trims. Catalog answers the video as it is now, and the page puts that answer in `queries.myVideo(id)`'s cache, so it shows the new text without another read.
+
+| Answer                                   | What the page shows                                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400 `validation`: `title`, `description` | Each message at its field until that field changes. `request` (nothing sent) cannot happen: Save is disabled; it would show in `edit-video-error`. |
+| 403 `not-your-video`, 404 `not-found`    | The title in `edit-video-error`.                                                                                                                   |
+| 401                                      | Nothing from the page: the shell's session notice.                                                                                                 |
+| 5xx, or no answer                        | "Could not save the video. Try again." The form keeps what was typed.                                                                              |
+
+The public pages can lag behind. Catalog keeps a video's page and its channel's pages for 60 seconds (`CacheExtensions.EntryLifetime`) in each copy's memory and in Redis. An edit drops them in Redis and in the memory of the copy it reached; another copy that already holds a page serves the old text until its own entry expires (ADR 0009, Consequences). `CachingTests.A_copy_that_already_holds_the_pages_serves_the_old_text_until_its_own_entries_expire` measures it and bounds it by the entry's lifetime. So the dialog of a published video says, once: "The public page can show the old text for up to a minute." The management page's own read is straight from Catalog's database and shows the edit at once.
+
 ## The studio's list
 
 The rows are `GET /api/me/videos` joined with `GET /api/me/uploads` by `videoId`, as now. Both arrive whole (no paging, no parameters: `VideoQueries.cs:68-84`), so filtering in the browser is honest here.
@@ -167,6 +181,13 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 | `manage-status`          | the video's status chip                                                    | Its text is Catalog's status: `Draft` or `Published`.                                                                                 |
 | `manage-not-found`       | "No such video in your studio."                                            | `/api/me/videos/{id}` answered 404: someone else's video or no video.                                                                 |
 | `manage-description`     | the video's description                                                    | Three lines at most. Absent when the description is empty.                                                                            |
+| `edit-video`             | Edit video, in the header                                                  | Drafts too. Opens the dialog below; the focus returns here when it closes.                                                            |
+| `edit-video-form`        | the edit `<form>`                                                          | In a `Dialog`, which starts in the title.                                                                                             |
+| `edit-video-title`       | the title `<input>`                                                        | `maxlength` 120.                                                                                                                      |
+| `edit-video-description` | the description `<textarea>`                                               | `maxlength` 5000.                                                                                                                     |
+| `save-video`             | Save                                                                       | Disabled while the title is blank or nothing changed; busy while it is sent.                                                          |
+| `cancel-edit-video`      | Cancel                                                                     | Disabled while the edit is sent.                                                                                                      |
+| `edit-video-error`       | the failed edit's message                                                  | `role="alert"`.                                                                                                                       |
 | `manage-draft`           | what a draft waits for before it can be sold                               | Instead of the editions; a link to the studio, or Check again.                                                                        |
 | `view-video-link`        | link to `/videos/{id}`                                                     | Published only.                                                                                                                       |
 | `new-edition`            | New edition                                                                | Published only. The page's one primary action.                                                                                        |
@@ -231,4 +252,4 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 
 ## Not in this slice
 
-What a full creator admin needs and no API offers is listed in `.superpowers/sdd/creator-tools/backend-gaps.md` (outside the worktree): sales beyond Inventory's count (money per day, refunds, a currency), editing or deleting a video, my channel, server-side filters.
+What a full creator admin needs and no API offers is listed in `.superpowers/sdd/creator-tools/backend-gaps.md` (outside the worktree): sales beyond Inventory's count (money per day, refunds, a currency), deleting a video, my channel, server-side filters.

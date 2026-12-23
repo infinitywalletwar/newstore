@@ -336,9 +336,9 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 ### The creator's pages and a channel's page
 
-`docs/creator-tools.md` has the ids of `/studio/videos/:id` (`src/pages/manage/`), of the studio's filters and links, and of `/channels/:slug` (`src/pages/channel/`), each with its element and notes. None of them is used by `tests/e2e`. Added when the pages moved to the creator's own endpoints: `manage-description`, `edition-revenue`, `sales-total-sold`, `sales-total-revenue`, `sales-revenue-note` and `editions-refresh-error`; `edition-load-error` went with the read per edition it reported.
+`docs/creator-tools.md` has the ids of `/studio/videos/:id` (`src/pages/manage/`), of the studio's filters and links, and of `/channels/:slug` (`src/pages/channel/`), each with its element and notes. None of them is used by `tests/e2e`. Added when the pages moved to the creator's own endpoints: `manage-description`, `edition-revenue`, `sales-total-sold`, `sales-total-revenue`, `sales-revenue-note`, `editions-refresh-error`, and the video's edit (`edit-video`, `edit-video-form`, `edit-video-title`, `edit-video-description`, `save-video`, `cancel-edit-video`, `edit-video-error`); `edition-load-error` went with the read per edition it reported.
 
-The pages' own components stay in their folders: `src/pages/manage/` has the editions list and row, the form dialog shared by create and change (`EditionFormDialog`), `EndSaleDialog`, `SoldCopiesDialog`, `DraftNotice` and `SignedOut`; `src/pages/studio/` has `StudioFilters`, `useStudioFilters` and the pure `filters.ts`; `src/pages/channel/` has `ChannelHeader` and `ChannelVideos`.
+The pages' own components stay in their folders: `src/pages/manage/` has the editions list and row, the form dialog shared by create and change (`EditionFormDialog`), `EndSaleDialog`, `SoldCopiesDialog`, `EditVideoDialog`, `DraftNotice` and `SignedOut`; `src/pages/studio/` has `StudioFilters`, `useStudioFilters` and the pure `filters.ts`; `src/pages/channel/` has `ChannelHeader` and `ChannelVideos`.
 
 ### My copies (`src/pages/copies/`)
 

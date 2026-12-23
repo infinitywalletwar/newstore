@@ -210,6 +210,16 @@ export interface MyVideoDetails extends MyVideo {
   playbackUrl: string | null;
 }
 
+/** `PATCH /api/videos/{id}` (Catalog's `UpdateVideoRequest`): a field left out stays as it is. */
+export interface VideoChange {
+  title?: string;
+  description?: string;
+}
+
+/** Catalog's limits for a video's text, on create and on change (`Video.TitleMaxLength`, `Video.DescriptionMaxLength`). */
+export const VIDEO_TITLE_MAX = 120;
+export const VIDEO_DESCRIPTION_MAX = 5000;
+
 export type UploadStatus = 'Uploading' | 'Processing' | 'Published' | 'Failed' | 'Expired';
 
 /** The statuses an upload never leaves, so the studio stops polling. */
