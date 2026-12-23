@@ -181,14 +181,21 @@ export interface MockEdition extends CreatorEdition {
   createdAt: string;
 }
 
+/** The fields Phase 8a adds to a card, optional in src/api/models.ts until the running Catalog sends them. */
+type Phase8aFields = 'category' | 'cheapestEdition' | 'views' | 'likes' | 'rating' | 'ratingCount';
+
+/** A card as the mock sends it. The mock plays Catalog after Phase 8a's A9 and A8, so every Phase 8a field is there. */
+export type MockCard = VideoSummary & Required<Pick<VideoSummary, Phase8aFields>>;
+
+/** A video's page as the mock sends it: the card's fields, the tags and the channel's subscribers, all there. */
+export type MockVideoDetails = VideoDetails &
+  Required<Pick<VideoDetails, Phase8aFields | 'tags'>> & { channel: { subscribers: number } };
+
 /**
  * A published video of another creator as the mock keeps it. What changes while the mock runs is worked out when it
  * is read (`catalogVideos`): its channel's name and subscribers, its cheapest edition on sale and its counts.
  */
-export interface MockVideo extends Omit<
-  VideoDetails,
-  'channel' | 'cheapestEdition' | 'views' | 'likes' | 'rating' | 'ratingCount'
-> {
+export interface MockVideo extends Omit<MockVideoDetails, 'channel' | Exclude<Phase8aFields, 'category'>> {
   channel: Channel;
 }
 
@@ -483,7 +490,7 @@ export function createWorld(now: () => number = Date.now): World {
 // --- Catalog: the public side. What the visitor published in the studio is part of it. ---
 
 /** Every published video, newest first: the other creators' and the visitor's own published ones. */
-export function catalogVideos(world: World): VideoDetails[] {
+export function catalogVideos(world: World): MockVideoDetails[] {
   const own = world.myVideos.flatMap((video): MockVideo[] =>
     video.status === 'Published' && video.publishedAt
       ? [
@@ -507,7 +514,7 @@ export function catalogVideos(world: World): VideoDetails[] {
 }
 
 /** A video as Catalog answers it now: its channel as it is (Edit channel can rename Ada's), its edition, its counts. */
-function catalogVideo(world: World, video: MockVideo): VideoDetails {
+function catalogVideo(world: World, video: MockVideo): MockVideoDetails {
   const channel = world.channels.find((c) => c.id === video.channel.id) ?? video.channel;
   const { views, likes } = world.stats.get(video.id) ?? { views: 0, likes: 0 };
   return {
@@ -529,7 +536,7 @@ export const videoSummary = ({
   tags: _tags,
   channel,
   ...summary
-}: VideoDetails): VideoSummary => ({ ...summary, channel: channelRef(channel) });
+}: MockVideoDetails): MockCard => ({ ...summary, channel: channelRef(channel) });
 
 /** Inventory's two formats: `EDITION_FORMATS` in src/api/models.ts, a value Node cannot load from here. */
 const isEditionFormat = (format: string): format is EditionFormat => format === 'Digital' || format === 'Dvd';

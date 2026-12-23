@@ -53,8 +53,8 @@ export const CHANNEL_DESCRIPTION_MAX = 1000;
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;
-  /** Community's count, as Catalog last heard it (Phase 8a). */
-  subscribers: number;
+  /** Community's count, as Catalog last heard it. A Phase 8a field: see `VideoSummary`. */
+  subscribers?: number;
   videos: PagedResult<VideoSummary>;
 }
 
@@ -66,8 +66,13 @@ export interface CheapestEdition {
 }
 
 /**
- * A video's card (Catalog's `VideoSummary`). The fields from `category` on arrive with Phase 8a: Catalog fills them
- * from its own editions and from the counts Community publishes; a video with no counts yet has zeros.
+ * A video's card (Catalog's `VideoSummary`).
+ *
+ * The fields from `category` on, and `tags`, `channel.subscribers` and `ChannelPage.subscribers`, are Phase 8a's.
+ * Catalog fills them from its own editions and from the counts Community publishes; a video with no counts yet has
+ * zeros. They are optional because the running Catalog does not send them until Phase 8a's A9 (category, tags, the
+ * cheapest edition) and A8 part 2 (the counts) have merged: a page must show "not known" for an absent one, never a
+ * zero that was not sent. Make them required once both have merged; the compiler then finds every fallback left over.
  */
 export interface VideoSummary {
   id: string;
@@ -78,22 +83,22 @@ export interface VideoSummary {
   /** The thumbnail's public URL, or null until the video has been processed. */
   thumbnailUrl: string | null;
   /** One of Catalog's fixed list (Music, Film and animation, …, Other). */
-  category: string;
+  category?: string;
   /** Null when no edition is on sale. */
-  cheapestEdition: CheapestEdition | null;
-  views: number;
-  likes: number;
+  cheapestEdition?: CheapestEdition | null;
+  views?: number;
+  likes?: number;
   /** The average of the reviews, or null while there are none. */
-  rating: number | null;
-  ratingCount: number;
+  rating?: number | null;
+  ratingCount?: number;
 }
 
 export interface VideoDetails extends VideoSummary {
   description: string;
   /** The HLS master playlist's public URL, or null until the video has been processed. */
   playbackUrl: string | null;
-  tags: string[];
-  channel: Channel & { subscribers: number };
+  tags?: string[];
+  channel: Channel & { subscribers?: number };
 }
 
 /** How Catalog orders `GET /api/videos` when asked: newest, most viewed in the last 7 days, fewest copies left. */

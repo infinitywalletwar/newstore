@@ -15,7 +15,7 @@ import type {
   VideoSummary,
 } from '../src/api/models';
 import { respond, type Flag, type MockResponse } from './api.ts';
-import { createWorld } from './world.ts';
+import { createWorld, type MockCard } from './world.ts';
 
 function setup() {
   let now = Date.parse('2026-12-22T12:00:00Z');
@@ -684,7 +684,7 @@ describe('mock api', () => {
 
   it('The_mock_answers_every_call_of_8a', () => {
     const { call } = setup();
-    const list = (query: string) => (call(`GET /api/videos?${query}`).body as PagedResult<VideoSummary>).items;
+    const list = (query: string) => (call(`GET /api/videos?${query}`).body as PagedResult<MockCard>).items;
     const card = (id: string) => list(`ids=${id}`)[0]!;
 
     // The card: v1 sells Digital at 4.99 (962 left), DVD at 19.99 and a sold-out USB run; v4 sells nothing.
@@ -727,13 +727,13 @@ describe('mock api', () => {
     expect(dates).toEqual([...dates].sort((a, b) => b - a));
 
     // A channel's page: its subscribers, and the on-sale filter.
-    const kitchen = call('GET /api/channels/orbital-kitchen?onSale=true').body as ChannelPage;
+    const kitchen = call('GET /api/channels/orbital-kitchen?onSale=true').body as Required<ChannelPage>;
     expect(kitchen.subscribers).toBeGreaterThan(0);
     expect(kitchen.videos.items.length).toBeGreaterThan(0);
     expect(kitchen.videos.items.every((v) => v.cheapestEdition !== null)).toBe(true);
 
     // Related: the same channel first, never the video itself, at most 12; suggestions: titles that start with the text.
-    const related = call('GET /api/videos/v1/related').body as VideoSummary[];
+    const related = call('GET /api/videos/v1/related').body as MockCard[];
     expect(related.length).toBeGreaterThan(0);
     expect(related.length).toBeLessThanOrEqual(12);
     expect(related[0]?.channel.slug).toBe('orbital-kitchen');
@@ -771,7 +771,7 @@ describe('mock api', () => {
       name: 'Long Take Archive',
       avatarPath: null,
     });
-    const subscribers = () => (call('GET /api/channels/tape-garden').body as ChannelPage).subscribers;
+    const subscribers = () => (call('GET /api/channels/tape-garden').body as Required<ChannelPage>).subscribers;
     const before = subscribers();
     expect(call('PUT /api/channels/c-tape/subscription').status).toBe(204);
     expect(following().map((c) => c.slug)).toContain('tape-garden');

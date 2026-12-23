@@ -87,9 +87,10 @@ describe('video card', () => {
   });
 
   it('A_card_from_a_catalog_before_phase_8a_shows_no_count_and_no_price', () => {
-    // Until Catalog has the new fields, its cards come without them: the card must not break, nor show a made-up zero.
+    // Until A9 and A8 reach the running Catalog its cards come without them (optional in models.ts): the card must not
+    // break, nor show a made-up zero.
     const { category: _c, cheapestEdition: _e, views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
-    const card = renderCard(older as VideoSummary);
+    const card = renderCard(older);
 
     expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
     expect(within(card).queryByTestId('card-views')).toBeNull();

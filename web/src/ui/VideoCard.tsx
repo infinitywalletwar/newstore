@@ -25,10 +25,8 @@ export interface VideoCardProps {
  * the lowest price and the copies left of that edition.
  */
 export function VideoCard({ video, channelLink = true }: VideoCardProps) {
-  // Catalog sends the counts and the edition from Phase 8a on. A card from a Catalog before it has neither field, so
-  // both are read as "not known": no count and no price, never a zero that was not sent.
-  const views = video.views as number | undefined;
-  const edition = video.cheapestEdition ?? null;
+  // Absent until Catalog sends Phase 8a's fields (models.ts): no count and no price then, never a zero that was not sent.
+  const { views, cheapestEdition: edition } = video;
   return (
     <li data-testid="video-card" className="group relative flex flex-col gap-3">
       <VideoCover
