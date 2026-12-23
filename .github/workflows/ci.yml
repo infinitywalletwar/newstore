@@ -274,7 +274,10 @@ jobs:
         run: docker compose -f compose.yaml -f compose.e2e.yaml down --volumes
 
   kind-smoke:
-    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). Later tasks add their checks.
+    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). The final order (Phase 5,
+    # Task 12): what the cluster refuses, the data layer, the front door, routing and the seed, Keycloak, the policies,
+    # the stops and the rollback, the last copy, telemetry and the dashboards, then the autoscalers' proof and the rollout
+    # proof, which replace pods, and last the check that every Deployment is Available and nothing restarted.
     runs-on: ubuntu-24.04
     # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
     # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
@@ -382,6 +385,27 @@ jobs:
             [ "$answer" = REFUSED ]
           done
           curl -fsS --cacert ca.crt 'https://localhost:8443/api/videos?q=sourdough' | jq -e '.total == 1'
+      - name: Inventory, Orders and Payments run on the cluster
+        # Their three migration hooks completed, and at least two pods of Inventory and of Orders (their HPAs' minimum) and
+        # one of Payments are ready.
+        run: |
+          kubectl -n newstore wait --for=condition=Complete job/inventory-migrate job/orders-migrate job/payments-migrate --timeout=60s
+          for deployment in inventory orders payments; do
+            kubectl -n newstore rollout status "deploy/$deployment" --timeout=180s
+          done
+          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o wide
+          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o json | jq -e '
+            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.labels["app.kubernetes.io/name"]]
+            | (map(select(. == "inventory")) | length >= 2) and (map(select(. == "orders")) | length >= 2)
+              and (map(select(. == "payments")) | length == 1)' > /dev/null
+      - name: The routing checks have their services
+        # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
+        # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
+        run: tests/smoke/routing.sh https://localhost:8443 ca.crt
+      - name: The seed left the sample video and its files
+        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
+        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
+        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: Keycloak is ready and issues a service token
         # In production mode (ADR 0033). The port-forward is on 18180: 8180 is the Gateway's listener, which docker publishes
         # on the runner. The secret is the one Orders reads, so the realm's import and the service's setting are one value.
@@ -444,10 +468,9 @@ jobs:
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null -w '%{http_code}\n' http://localhost:8105/health/ready | grep -qx 200
       - name: Telemetry reaches the stores on the cluster
         # ADR 0027 on the cluster, asked through Grafana on 3000 as telemetry.sh asks: the three data sources are healthy;
-        # a search through the front door leaves a trace in which Envoy's front-door span is the gateway's ancestor; Loki
-        # has a line from the Postgres pod, which only the agents read (Postgres does not speak OTLP); and the cluster
-        # dashboard is loaded with every metric it names in Prometheus. No step of this job buys anything, so the
-        # metrics of Compose's two dashboards (checkout, Kafka) are absent, and only a complaint about them is let through.
+        # a search through the front door leaves a trace in which Envoy's front-door span is the gateway's ancestor; and Loki
+        # has a line from the Postgres pod, which only the agents read (Postgres does not speak OTLP). The dashboards are
+        # checked after the last copy's load, which makes the metrics of Compose's two (checkout, Kafka).
         run: |
           kubectl get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > ca.crt
           grafana=http://localhost:3000/api/datasources
@@ -468,35 +491,12 @@ jobs:
             "$grafana/proxy/uid/tempo/api/v2/traces/$trace"
           poll '.data.result | length > 0' "$grafana/proxy/uid/loki/loki/api/v1/query_range" \
             --data-urlencode 'query={k8s_namespace_name="data", k8s_container_name="postgres"}' --data-urlencode limit=1
-          deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards \
-            2> dashboards.txt || true
-          cat dashboards.txt
-          # A missing dashboard, a name of cluster.json or a failed request is any other line. (Not "! grep": bash's
-          # set -e ignores a command whose status ! inverts.)
-          if grep -v -E '^(checkout|kafka)\.json, panel ' dashboards.txt; then exit 1; fi
       - name: Tempo runs with its GOMEMLIMIT
         # Go's soft memory limit, 90 % of Tempo's 512 MiB limit (deploy/helm/addons/tempo.yaml, ADR 0035's note of
         # 2026-12-22): the value in the running pod's spec and in its Go runtime (go_gc_gomemlimit_bytes).
         run: |
           . deploy/kind/lib.sh
           check_tempo_memory
-      - name: Inventory, Orders and Payments run on the cluster
-        # Their three migration hooks completed, and at least two pods of Inventory and of Orders (their HPAs' minimum) and
-        # one of Payments are ready.
-        run: |
-          kubectl -n newstore wait --for=condition=Complete job/inventory-migrate job/orders-migrate job/payments-migrate --timeout=60s
-          for deployment in inventory orders payments; do
-            kubectl -n newstore rollout status "deploy/$deployment" --timeout=180s
-          done
-          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o wide
-          kubectl -n newstore get pods -l 'app.kubernetes.io/name in (inventory,orders,payments),app.kubernetes.io/component=api' -o json | jq -e '
-            [.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.labels["app.kubernetes.io/name"]]
-            | (map(select(. == "inventory")) | length >= 2) and (map(select(. == "orders")) | length >= 2)
-              and (map(select(. == "payments")) | length == 1)' > /dev/null
-      - name: The routing checks have their services
-        # All four of routing.sh's checks now: the search (Catalog), the anonymous upload refused, the warehouse (Delivery,
-        # one address for its two pods) and the anonymous upgrade to the tracking hub refused. The same script as compose-smoke.
-        run: tests/smoke/routing.sh https://localhost:8443 ca.crt
       - name: The worker's image has FFmpeg
         # The seed's encode ran with it; here the running worker answers, as a pod with a read-only root filesystem.
         run: kubectl -n newstore exec deploy/media-worker -- ffmpeg -version | head -n 1
@@ -524,10 +524,6 @@ jobs:
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         run: deploy/kind/check-rollback.sh
-      - name: The seed left the sample video and its files
-        # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
-        # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
-        run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
       - name: The last copy within CI's bounds, through the front door
         # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (250 buyers
         # for the 10 copies since 2026-12-23, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's bounds (P99_MS=3500,
@@ -580,17 +576,43 @@ jobs:
           query "$table" | jq -r '.data.result[] | "\(.metric.job) \(.metric.instance) \(.metric.http_route) \(.value[1])"' | sort
           [ "$(pods orders '/orders')" -ge 2 ]
           [ "$(pods inventory '.*/reservations')" -ge 2 ]
+      - name: Telemetry reached its stores after the load test, through Grafana
+        # The same script as compose-smoke, after the last copy as there: a trace, a log line and the request histogram of
+        # orders, three healthy data sources, and consumer lag for NewStore.Orders, which the winners' payments made.
+        run: tests/smoke/telemetry.sh http://localhost:3000
+      - name: The dashboards are in Grafana and every metric they name is in Prometheus
+        # The same script as compose-smoke, after the load test as there, with the cluster's own dashboard as its third
+        # argument; so every name of all three must be in Prometheus. A service exports its metrics every 60 s, so retry 60
+        # times, 2 s apart (about 2 minutes with the script's own run time), and show the last answer, which names the panel.
+        run: |
+          for attempt in $(seq 1 60); do
+            if deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards \
+              > "$RUNNER_TEMP/check.txt" 2>&1; then
+              cat "$RUNNER_TEMP/check.txt"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/check.txt"
+          echo "check-dashboards.sh still fails after 60 attempts (about 2 minutes)" >&2
+          exit 1
       - name: The autoscalers act
         # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
         # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
         # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
         run: deploy/kind/autoscaling-proof.sh
+      - name: A rolling restart drops no request
+        # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
+        # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
+        # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
+        # depends on where the scheduler put the pods.
+        run: deploy/kind/rollout-proof.sh
       - name: Every Deployment is Available and no pod of ours has restarted
-        # After every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of the
-        # courier, the worker, Orders and Delivery, Catalog's failed release, the load test, the autoscalers' proof), in
-        # newstore and stubs. An OOM kill shows here as a restart whose last state is OOMKilled. After the proof, which
-        # ends with every autoscaler at its minimum: right after the load test an HPA can still want a third copy that
-        # the quota refused while the Job ran, and its Deployment is not Available until it comes (run 50757207986).
+        # Last, after every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of
+        # the courier, the worker, Orders and Delivery, Catalog's failed release, the load test, the autoscalers' proof,
+        # the rolling restart), in newstore and stubs. An OOM kill shows here as a restart whose last state is OOMKilled.
+        # Not right after the load test: an HPA can still want a third copy that the quota refused while the Job ran, and
+        # its Deployment is not Available until it comes (run 50757207986); the proofs after the Job leave the quota free.
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
@@ -602,17 +624,6 @@ jobs:
               | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
           done | tee restarts.txt
           [ ! -s restarts.txt ]
-      - name: A rolling restart drops no request
-        # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
-        # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
-        # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
-        # depends on where the scheduler put the pods.
-        run: deploy/kind/rollout-proof.sh
-      - name: Telemetry reached its stores after the load test and the proofs, through Grafana
-        # The same script as compose-smoke: a trace, a log line and the request histogram of orders, three healthy data
-        # sources, and consumer lag for NewStore.Orders, which the winners' payments made. Last, as the plan orders it: it
-        # only reads the stores.
-        run: tests/smoke/telemetry.sh http://localhost:3000
       - name: Tempo's memory over the run
         # Whatever happened before: Tempo's restarts, why it last stopped, and its working set's peak as Prometheus
         # sampled it (cAdvisor, every scrape), against its 512 MiB limit and its GOMEMLIMIT (ADR 0035).
@@ -623,6 +634,11 @@ jobs:
           curl -fsS --get http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
             --data-urlencode 'query=max_over_time(container_memory_working_set_bytes{namespace="observability", pod="tempo-0", container="tempo"}[2h])' \
             | jq -r '.data.result[] | "tempo: peak working set \((.value[1] | tonumber) / 1048576 | floor) MiB (limit 512, GOMEMLIMIT 460)"' || true
+      - name: Show the disk at the end
+        # kind-up prints it after up.sh; the checks pull more images since (k6's among them), so the lowest free space
+        # can be here.
+        if: always()
+        run: df -h /
       - name: Show the cluster
         if: failure()
         run: |
@@ -726,6 +742,41 @@ jobs:
         # video.spec.ts and trace.spec.ts (one purchase is one trace from front-door to Delivery).
         working-directory: tests/e2e
         run: npx playwright test
+      - name: The dashboards are in Grafana and every metric they name is in Prometheus
+        # The same script as compose-smoke, with the cluster's own dashboard as its third argument. The browser tests bought
+        # copies, so checkout.json's and kafka.json's names exist too. A service exports its metrics every 60 s, so retry 60
+        # times, 2 s apart (about 2 minutes with the script's own run time), and show the last answer, which names the panel.
+        run: |
+          for attempt in $(seq 1 60); do
+            if deploy/compose/grafana/check-dashboards.sh http://localhost:3000 http://localhost:9090 deploy/helm/addons/dashboards \
+              > "$RUNNER_TEMP/check.txt" 2>&1; then
+              cat "$RUNNER_TEMP/check.txt"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/check.txt"
+          echo "check-dashboards.sh still fails after 60 attempts (about 2 minutes)" >&2
+          exit 1
+      - name: The gateway refuses a flood, with two gateway pods
+        # tests/smoke/flood.sh: 400 anonymous searches, 100 at a time, from one address. Each gateway pod has its own token
+        # bucket (ADR 0025), and the script's arithmetic is for two (2 x (60 + 20 x seconds), well under 400). The HPA may
+        # have added a third copy for the browser tests (2 to 3 by CPU, ADR 0035) and removes it only after its 300 s
+        # window, so first wait, up to 7 minutes, until it wants two and two are ready. The e2e values leave the limiter
+        # on; values-load.yaml turns it off.
+        run: |
+          two() {
+            [ "$(kubectl -n newstore get hpa gateway -o jsonpath='{.status.desiredReplicas}')" = 2 ] \
+              && [ "$(kubectl -n newstore get deploy gateway -o jsonpath='{.status.readyReplicas}')" = 2 ]
+          }
+          for _ in $(seq 42); do two && break; sleep 10; done
+          kubectl -n newstore get hpa gateway
+          two
+          tests/smoke/flood.sh https://localhost:8443 ca.crt
+      - name: Show the disk at the end
+        # kind-up prints it after up.sh; Chromium, Chrome and the test's files come after, so the lowest free space can be here.
+        if: always()
+        run: df -h /
       - name: Upload the report and traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
