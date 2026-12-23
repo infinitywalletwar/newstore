@@ -1,5 +1,5 @@
 import { Dialog as RadixDialog } from 'radix-ui';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { cx } from './cx';
 import { CloseIcon } from './icons';
 
@@ -15,17 +15,46 @@ export interface DialogProps {
   size?: keyof typeof SIZES;
   /** Buttons under the content, the main one last. */
   footer?: ReactNode;
-  children: ReactNode;
+  /**
+   * What takes the focus when the dialog opens, instead of its first field: the safe button of a question
+   * (`ConfirmDialog`'s Cancel).
+   */
+  initialFocus?: RefObject<HTMLElement | null>;
+  /**
+   * Where the focus goes when the dialog closes and the control that opened it is no longer in the page: ending a sale
+   * removes the "End sale" button that asked. Without it, and without the opener, the focus would fall to `<body>` and
+   * a keyboard user would start again from the top of the page.
+   */
+  fallbackFocus?: () => HTMLElement | null | undefined;
+  /** The content. Without any (a question whose title and description say it all) the dialog has no body. */
+  children?: ReactNode;
 }
 
 /**
  * A task that takes over the page until it is done or dismissed. Radix's Dialog does the hard part: focus moves in and
- * is kept in, Escape closes, the page behind is inert, and focus returns to the button that opened it. On a phone it
- * is a sheet from the bottom edge; from `sm` up a centred panel.
+ * is kept in, Escape closes, and the page behind is inert. On a phone it is a sheet from the bottom edge; from `sm` up
+ * a centred panel.
+ *
+ * Giving the focus back is this component's own work. Radix's modal content returns it to its `Dialog.Trigger`
+ * (`onCloseAutoFocus` in @radix-ui/react-dialog focuses `context.triggerRef`), and this dialog has none: a page opens
+ * it from state. So it remembers what had the focus when it opened and returns the focus there when it closes, or to
+ * `fallbackFocus` when that control is gone.
  *
  * The content is mounted only while the dialog is open, so a form inside starts empty every time.
  */
-export function Dialog({ open, onOpenChange, title, description, size = 'md', footer, children }: DialogProps) {
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  size = 'md',
+  footer,
+  initialFocus,
+  fallbackFocus,
+  children,
+}: DialogProps) {
+  // What had the focus when the dialog opened: the button that opened it.
+  const opener = useRef<Element | null>(null);
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
@@ -34,17 +63,29 @@ export function Dialog({ open, onOpenChange, title, description, size = 'md', fo
           // Without a description Radix warns unless told there is none on purpose.
           {...(description ? {} : { 'aria-describedby': undefined })}
           // Radix focuses the first thing that can take focus, which is the close button. A dialog with a form starts in
-          // its first field instead, so the user can type at once. A form that is loaded lazily is not here yet the first
-          // time: its first field takes the focus itself when it mounts (`autoFocus`, as the delivery form's address).
+          // its first field instead, so the user can type at once; a question starts where `initialFocus` says. A form
+          // that is loaded lazily is not here yet the first time: its first field takes the focus itself when it mounts
+          // (`autoFocus`, as the delivery form's address). The event comes before the focus moves, so the element that
+          // has it now is the opener.
           onOpenAutoFocus={(event) => {
-            const field =
-              event.currentTarget instanceof HTMLElement
+            opener.current = document.activeElement;
+            const target =
+              initialFocus?.current ??
+              (event.currentTarget instanceof HTMLElement
                 ? event.currentTarget.querySelector<HTMLElement>('input, textarea, select')
-                : null;
-            if (field) {
+                : null);
+            if (target) {
               event.preventDefault();
-              field.focus();
+              target.focus();
             }
+          }}
+          // Runs after the dialog left the page, so the page behind already shows what the dialog's action changed.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            // <body> as the opener means nothing had the focus: that is no place to return to.
+            const had = opener.current;
+            const back = had instanceof HTMLElement && had !== document.body && had.isConnected ? had : null;
+            (back ?? fallbackFocus?.())?.focus();
           }}
           className={cx(
             'fixed z-50 flex max-h-[92dvh] w-full flex-col border border-line bg-surface shadow-pop outline-none',
@@ -67,7 +108,7 @@ export function Dialog({ open, onOpenChange, title, description, size = 'md', fo
               <CloseIcon className="size-4.5" />
             </RadixDialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
+          {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>}
           {footer && (
             <div className="flex flex-col-reverse gap-2 border-t border-line px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
               {footer}

@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react';
 import type { OrderStatus, ShipmentStatus, UploadStatus } from '../api/models';
+import type { EditionState } from '../editions/edition-state';
 import { TONES, type Tone } from './Badge';
 import { cx } from './cx';
 
@@ -57,4 +58,12 @@ export const UPLOAD_STATUS: Record<UploadStatus | 'Draft', { tone: Tone; live: b
   Published: { tone: 'success', live: false },
   Failed: { tone: 'danger', live: false },
   Expired: { tone: 'neutral', live: false },
+};
+
+/** An edition as its creator sees it (src/editions/edition-state.ts). `SoldOut` is live: an expired reservation puts a copy back. */
+export const EDITION_STATE: Record<EditionState, { tone: Tone; live: boolean }> = {
+  Open: { tone: 'success', live: false },
+  Locked: { tone: 'success', live: false },
+  SoldOut: { tone: 'info', live: false },
+  Ended: { tone: 'neutral', live: false },
 };

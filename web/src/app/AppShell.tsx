@@ -56,13 +56,14 @@ export function AppShell() {
               !isSignedIn && 'max-md:hidden',
             )}
           >
-            {/* A video's page is one of the videos, so the link stays current there. */}
-            <NavItem to="/" also={['/videos/:id']} icon={<HomeIcon />}>
+            {/* A video's page is one of the videos, and a channel is a list of them: the link stays current there. */}
+            <NavItem to="/" also={['/videos/:id', '/channels/:slug']} icon={<HomeIcon />}>
               Videos
             </NavItem>
             {isSignedIn && (
               <>
-                <NavItem to="/studio" icon={<FilmIcon />} data-testid="studio-link">
+                {/* The management page of one video is part of the studio. */}
+                <NavItem to="/studio" also={['/studio/videos/:id']} icon={<FilmIcon />} data-testid="studio-link">
                   Studio
                 </NavItem>
                 <NavItem to="/me/copies" icon={<DiscIcon />} data-testid="my-copies-link">
