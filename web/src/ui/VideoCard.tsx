@@ -13,6 +13,11 @@ export interface VideoCardProps {
   video: VideoSummary;
   /** The channel's name is a link to `/channels/{slug}`. False on the channel's own page, where it would lead nowhere new. */
   channelLink?: boolean;
+  /**
+   * The card's own id, `video-card` unless given. tests/e2e finds a video by `video-card` and its title, and refuses a
+   * match of two elements, so a card that may repeat one of the grid's (a shelf's) takes another id.
+   */
+  'data-testid'?: string;
 }
 
 /**
@@ -24,11 +29,11 @@ export interface VideoCardProps {
  * cover-all would take its clicks. Under it: the views and the age, then the shop's line when an edition is on sale,
  * the lowest price and the copies left of that edition.
  */
-export function VideoCard({ video, channelLink = true }: VideoCardProps) {
+export function VideoCard({ video, channelLink = true, 'data-testid': testId = 'video-card' }: VideoCardProps) {
   // Absent until Catalog sends Phase 8a's fields (models.ts): no count and no price then, never a zero that was not sent.
   const { views, cheapestEdition: edition } = video;
   return (
-    <li data-testid="video-card" className="group relative flex flex-col gap-3">
+    <li data-testid={testId} className="group relative flex flex-col gap-3">
       <VideoCover
         src={video.thumbnailUrl}
         seed={video.id}

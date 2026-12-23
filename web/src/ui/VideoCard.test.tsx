@@ -98,6 +98,31 @@ describe('video card', () => {
   });
 });
 
+describe('a card on a shelf', () => {
+  it('The_card_is_a_video_card_unless_a_shelf_gives_it_another_id', () => {
+    // tests/e2e finds a video by `video-card` and its title, and refuses a locator that matches two elements. A shelf
+    // can show a video the grid shows too, so its cards take another id.
+    renderPage(
+      <ul>
+        <VideoCard video={video} />
+        <VideoCard video={{ ...video, id: 'v2' }} data-testid="shelf-card" />
+      </ul>,
+    );
+
+    const cards = screen.getAllByTestId('video-card');
+    expect(cards).toHaveLength(1);
+    expect(within(cards[0]!).getByRole('link', { name: 'Sourdough in Zero Gravity' })).toHaveAttribute(
+      'href',
+      '/videos/v1',
+    );
+    const shelf = screen.getByTestId('shelf-card');
+    expect(within(shelf).getByRole('link', { name: 'Sourdough in Zero Gravity' })).toHaveAttribute(
+      'href',
+      '/videos/v2',
+    );
+  });
+});
+
 function renderCard(card: VideoSummary): HTMLElement {
   renderPage(
     <ul>
