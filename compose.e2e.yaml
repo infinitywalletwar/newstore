@@ -1,4 +1,5 @@
-# Overlay for CI's e2e job (tests/e2e/delivery.spec.ts):
+# Overlay for nightly.yml's e2e job, Compose's browser tests (tests/e2e/delivery.spec.ts); on the cluster,
+# deploy/helm/services/delivery/values-e2e.yaml sets the same two times for ci.yml's kind-e2e:
 #   docker compose -f compose.yaml -f compose.e2e.yaml up --build --detach --wait --wait-timeout 240
 # It shortens the courier's trip from 5 minutes to 30 seconds: 5 s of preparing and 25 s on the road. With the default tick of 2 s
 # that is LastSeq 15 (ceil(30 / 2)), PickedUp at seq 3 and eleven InTransit positions (seq 4 to 14), so the browser sees the marker

@@ -10,7 +10,7 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | 2 Video pipeline (done 2026-11-15; the owner's checks and mock interview to come) | [`2026-11-14-phase-2-video-pipeline.md`](plans/2026-11-14-phase-2-video-pipeline.md) | [`sprint-04.md`](sprints/sprint-04.md) |
 | 3 Delivery tracking (done 2026-12-05; the owner's checks and mock interview to come) | [`2026-11-24-phase-3-delivery.md`](plans/2026-11-24-phase-3-delivery.md) | [`sprint-05.md`](sprints/sprint-05.md) |
 | 4 Front door and monitoring (done 2026-12-08; the owner's checks and mock interview to come) | [`2026-12-06-phase-4-front-door.md`](plans/2026-12-06-phase-4-front-door.md) | [`sprint-06.md`](sprints/sprint-06.md) |
-| 5 Kubernetes (planned 2026-12-10) | [`2026-12-10-phase-5-kubernetes.md`](plans/2026-12-10-phase-5-kubernetes.md) | [`sprint-07.md`](sprints/sprint-07.md) for waves A to C; sprint 8 for waves D and E |
+| 5 Kubernetes (built 2026-12-23; not done: the nightly drain proof, which has failed six nights in three ways, #258 among them, and Compose's nightly browser run must each pass once on `main`, then the owner's checks and the mock interviews) | [`2026-12-10-phase-5-kubernetes.md`](plans/2026-12-10-phase-5-kubernetes.md) | [`sprint-07.md`](sprints/sprint-07.md) for waves A to C; [`sprint-08.md`](sprints/sprint-08.md) for waves D and E |
 
 ## Already decided
 
