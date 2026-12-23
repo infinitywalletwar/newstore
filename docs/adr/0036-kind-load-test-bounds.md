@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below). Amended on 2026-12-23: kind's burst is 250 buyers, the bounds unchanged ("kind's burst is 250 buyers", below).
+Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below). Amended on 2026-12-23: kind's burst is 250 buyers, the bounds unchanged ("kind's burst is 250 buyers", below). Amended again the same day: on kind the burst's p99 is printed and warns, and no longer fails the run ("kind's burst p99 is a warning", below).
 
 ## Date
 
@@ -152,3 +152,38 @@ Run 51142346253 attempt 1 (head f9810d9, a commit that changed only documents; A
 - On kind the burst proves the last copy with 250 buyers for 10 copies; the 1,000-buyer burst is proved on Compose (`compose-smoke` and the Mac).
 - The gate's runs with 250 buyers are in Task 11's pull request (#259).
 - The interview question this answers: "Your latency gate fails now and then on the slower CI runners, on commits that change no code. Do you raise the bound, shrink the load or rerun until green, and what does each cost?"
+
+## kind's burst p99 is a warning (the owner, 2026-12-23)
+
+### Context
+
+With 250 buyers, the front door's burst p99 (`http_req_duration{name:reserve}`, bound `BURST_P99_MS=8000`), as the owner was shown it:
+
+| The runner's cloud and CPU | Burst p99 |
+|---|---|
+| AWS, Intel Xeon 6975P-C | 2.46, 2.90, 3.43 s |
+| Azure, AMD EPYC 9V74 | 3.16, 3.42 s |
+| Azure, AMD EPYC 7763 | 5.91, 8.52 s |
+
+Run 51368605127 attempt 2 (Azure, AMD EPYC 7763) failed at 8.52 s: "thresholds on metrics 'http_req_duration{name:reserve}' have been crossed". Everything else held in that run: 10 copies confirmed, 240 sold out, 0 of 3,063 requests failed, no 5xx, no dropped arrival, and the steady p99 2.48 s against its 3.5 s. Halving the burst had not been enough on the slowest runner: the same 8 s bound that 250 buyers were meant to keep real was crossed on a run whose every check passed.
+
+### Decision
+
+- **On kind the burst's p99 is printed and does not fail the run.** CI's front-door run passes `LATENCY_BOUNDS=steady`: `last-copy.js` then gates on the steady load's p99 (`P99_MS=3500`), on `dropped_iterations` and on every correctness threshold, and gives the burst's reserves a threshold that cannot fail, `p(99)>=0`, so that k6 keeps them as a metric of their own and prints their p99. `k6-front-door.sh --summary` keeps k6's summary export, and `report_burst_p99` (`deploy/kind/lib.sh`) prints the p99 next to its bound of 8 s; when it is at or over, it adds a GitHub Actions warning that names the runner's cloud and CPU, as the Job's result on AWS is reported. The step ends with k6's own exit code, and the report never fails.
+- **kind keeps gating correctness and the steady bound:** exactly 10 sold, every copy number once, no server error, nothing dropped, steady p99 under 3.5 s.
+- **Compose keeps gating the burst's latency** at `BURST_P99_MS=8000` under the full load (1,000 buyers): `compose-smoke` does not set `LATENCY_BOUNDS`, so it is `on`.
+- **The bound stays 8,000 ms everywhere**; nothing is raised. The in-cluster Job is unchanged: it never gated latency (`LATENCY_BOUNDS=off`), so `job_blocks` and #261 are untouched.
+- `tests/load/check-thresholds.sh` proves it from the options k6 reads: with the front door's options the steady bound, `dropped_iterations` and every correctness threshold are there and the burst's is `p(99)>=0`; with `compose-smoke`'s bounds the burst's is `p(99)<8000`. It also checks `report_burst_p99` on summary exports written in k6's format: under the bound no warning, at or over a warning with the cloud and the CPU, no summary a warning that it could not be read, and a zero exit every time.
+
+**Why.** A gate that turns red on a run whose every copy sold right, on unchanged code, on one kind of runner, teaches everyone to rerun it. The burst's latency on a 4-CPU runner that hosts the whole cluster measures that runner more than the code; the burst's correctness and the steady load's latency are what kind is there to prove. The warning keeps the number in front of the reader, and the run's summary shows it.
+
+### Alternatives considered
+
+- **Raise kind's burst bound to 12 s.** The worst run so far, 8.52 s, would pass. But on the AWS-hosted runners, where the burst took 2.46 to 3.43 s, a burst 3.5 times slower than their slowest would still pass, kind's bound would no longer be `compose-smoke`'s 8 s, and the next slower runner would bring the same question back.
+- **Leave it and rerun a red run.** Nothing changes, and on the slowest Azure runner (AMD EPYC 7763: 5.91 and 8.52 s) a red run comes back now and then; a gate that turns green on a rerun stops being read.
+
+### Consequences
+
+- **What is lost:** on kind a real regression of the burst's latency is now caught only on Compose. A change that slows the burst on kind alone (Envoy, the Gateway, two copies of each service) shows as a warning, not a red run.
+- `compose-smoke` still fails a burst p99 at or over 8 s under the full 1,000-buyer load.
+- The interview question this answers: "Which performance checks belong on a shared CI runner?"
