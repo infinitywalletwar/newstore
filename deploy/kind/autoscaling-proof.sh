@@ -40,12 +40,10 @@ bootstrap=kafka-kafka-bootstrap.data:9092
 tools=autoscaling-kafka-tools
 work="$(mktemp -d)"
 producer_pid=""
-sampler_pid=""   # DIAGNOSTIC (#292)
 cleanup() {
     stop_load
     k -n newstore exec "$tools" -- touch /tmp/stop > /dev/null 2>&1 || true
     [[ -n "$producer_pid" ]] && kill "$producer_pid" 2> /dev/null || true
-    [[ -n "$sampler_pid" ]] && kill "$sampler_pid" 2> /dev/null || true
     k -n newstore delete pod "$tools" --ignore-not-found --wait=false > /dev/null 2>&1 || true
     rm -rf "$work"
 }
@@ -152,120 +150,37 @@ for _ in $(seq 6); do
     printf '{"ShipmentId":"%s","Seq":1,"Status":"InTransit","Latitude":0,"Longitude":0,"RecordedAt":"%s"}\n' "$id" "$since"
 done | k -n newstore exec -i "$tools" -- sh -c 'cat > /tmp/positions.txt'
 echo "lag of $group before the backlog: $(lag)"
-# ---- DIAGNOSTIC ROUND for #292 (temporary): measurements, not the proof's verdict; the fix replaces this block. ----
-diag_t() { date -u +%T.%3N; }
-# The group's committed and end offsets by partition, uncapped, with the time before and after the describe.
-group_table() {
-    local before after
-    before="$(diag_t)"
-    k -n newstore exec "$tools" -- /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server "$bootstrap" \
-        --describe --group "$group" > "$work/describe.txt" 2> /dev/null || true
-    after="$(diag_t)"
-    awk -v t="$before..$after" '$1 == "GROUP" { for (i = 1; i <= NF; i++) c[$i] = i; next }
-        ("PARTITION" in c) && NF >= 6 { printf "  p%s committed=%s end=%s lag=%s\n", $c["PARTITION"], $c["CURRENT-OFFSET"], $c["LOG-END-OFFSET"], $c["LAG"]; s += $c["LAG"] }
-        END { printf "%s group lag (sum, uncapped) %d\n", t, s }' "$work/describe.txt"
-}
-group_lag_now() { group_table | tail -n 1 | awk '{ print $NF }'; }
-echo "-- diag 0: what samples the lag, and how often"
-k -n kube-system get pods -l component=kube-controller-manager -o json \
-    | jq -r '.items[0].spec.containers[0].command[]' | grep -i 'horizontal-pod-autoscaler' \
-    || echo "kube-controller-manager sets no --horizontal-pod-autoscaler-* flag: its defaults"
-k -n newstore get scaledobject delivery -o json \
-    | jq -c '{pollingInterval: .spec.pollingInterval, advanced: .spec.advanced, triggers: [.spec.triggers[] | {type, useCachedMetrics, metadata}]}' || true
-k -n newstore get hpa keda-hpa-delivery -o json \
-    | jq -c '{behavior: .spec.behavior, external: [.spec.metrics[] | select(.type == "External") | .external]}' || true
-metric_name="$(k -n newstore get hpa keda-hpa-delivery -o json | jq -r '.spec.metrics[] | select(.type == "External") | .external.metric.name')"
-metric_path="/apis/external.metrics.k8s.io/v1beta1/namespaces/newstore/$metric_name?labelSelector=scaledobject.keda.sh%2Fname%3Ddelivery"
-k get --raw "$metric_path" | jq -c . || true
-k -n data top pods || true
-echo "newstore's requests quota now (used/hard): $(k -n newstore get resourcequota memory -o jsonpath='{.status.used.requests\.memory}/{.status.hard.requests\.memory}')"
-hpa_lines || true
-# Every half second, from the runner: KEDA's value now (the external metrics API; KEDA asks Kafka at each request), and
-# the HPA's status (its last sample, a copy; its CPU; its copies and wish).
-sampler() {
-    local keda hpa
-    while [[ ! -f "$work/sampler.stop" ]]; do
-        keda="$(k get --raw "$metric_path" 2> /dev/null | jq -r '.items[0].value' 2> /dev/null)" || keda="?"
-        hpa="$(k -n newstore get hpa keda-hpa-delivery -o json 2> /dev/null | jq -r '"lag/copy=\([.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue] | first // "-") cpu=\([.status.currentMetrics[]? | select(.type == "Resource") | .resource.current.averageUtilization] | first // "-")% copies=\(.status.currentReplicas) wants=\(.status.desiredReplicas)"' 2> /dev/null)" || hpa="?"
-        echo "$(diag_t) keda=$keda $hpa"
-        sleep 0.5
-    done
-}
-sampler > "$work/samples.txt" 2>&1 &
-sampler_pid=$!
-
-echo "-- diag 1: the proof's backlog as it is (rounds of 500,000 at the tool's top speed, 20 at most, 120 s at most), each round timed in the pod"
-group_table
-echo "$(diag_t) diag 1 starts"
+# Rounds of 500,000 records at the tool's top speed until /tmp/stop exists, and 10 million at most (about 1.3 GB of
+# log on the runner's disk). --bootstrap-server and --command-property are the tool's options since Kafka 4.2 (KIP-1147).
 k -n newstore exec "$tools" -- sh -c '
     rounds=0
     while [ ! -f /tmp/stop ] && [ $rounds -lt 20 ]; do
-        from=$(date -u +%T.%3N)
-        out=$(/opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
+        /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
             --num-records 500000 --throughput -1 --payload-file /tmp/positions.txt \
-            --command-property acks=1 --command-property linger.ms=20 2>&1 | tail -n 1)
-        echo "round $rounds $from -> $(date -u +%T.%3N): $out"
+            --command-property acks=1 --command-property linger.ms=20 2>&1 | tail -n 1
         rounds=$((rounds + 1))
     done' > "$work/producer.txt" 2>&1 &
 producer_pid=$!
 backlog_started=$SECONDS
-wait_for_lag_to_want 3 120 || true
-while kill -0 "$producer_pid" 2> /dev/null && (( SECONDS - backlog_started < 120 )); do sleep 2; done
+# The lag trigger, judged on its own: the copies KEDA's kafka metric alone asks for, by the HPA's rule, from its status.
+# CPU may bring the third copy first (run 51059019346: CPU at +27 s, the lag still unread at +16 s); the proof then
+# still waits for the lag to ask for 3, and fails if it never does.
+wait_for_lag_to_want 3 "$wait_limit" || { cat "$work/producer.txt"; hpa_lines; fail "the lag did not ask for Delivery's third copy within ${wait_limit} s of the backlog"; }
+while [[ "$(wants delivery)" -lt 3 || "$(ready delivery)" -lt 3 ]]; do
+    (( SECONDS - backlog_started < wait_limit )) || { hpa_lines; fail "delivery did not reach 3 ready copies within ${wait_limit} s of the backlog"; }
+    sleep 5
+done
+echo "delivery has 3 ready copies, $((SECONDS - backlog_started)) s after the backlog started: $(hpa_lines | grep '^keda-hpa')"
+# Which trigger moved first, for the log only: the HPA's events name the metric of each rescale.
+k -n newstore get events --field-selector involvedObject.name=keda-hpa-delivery,reason=SuccessfulRescale \
+    --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,MESSAGE:.message'
+echo "the lag asked for the third copy (KEDA's kafka metric, from the HPA's status), and the third copy is ready"
 k -n newstore exec "$tools" -- touch /tmp/stop
 wait "$producer_pid" || true
 producer_pid=""
-echo "$(diag_t) diag 1 ends"
+echo "the producer tool's rounds (records sent, records a second, …):"
 cat "$work/producer.txt"
-group_table
 k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
-
-echo "-- diag 2: how fast Delivery drains: 1,000,000 records in one transaction, readable to a read_committed consumer only from its commit"
-k -n newstore exec "$tools" -- sh -c '
-    echo "$(date -u +%T.%3N) the transaction starts"
-    /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
-        --num-records 1000000 --throughput -1 --payload-file /tmp/positions.txt \
-        --transactional-id autoscaling-proof-diag --transaction-duration-ms 50000 --command-property linger.ms=20 \
-        --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner 2>&1 | tail -n 3
-    echo "$(date -u +%T.%3N) committed: the tool has exited"' || echo "diag 2: the producer tool failed"
-for _ in $(seq 8); do
-    current="$(group_lag_now)"
-    echo "$(diag_t) group lag (sum, uncapped) $current"
-    (( current <= 12 )) && break
-done
-group_table
-
-echo "-- diag 3: a backlog Delivery cannot read: 30,000 records at 1,000 a second in one transaction of about 30 s"
-k -n newstore exec "$tools" -- sh -c '
-    echo "$(date -u +%T.%3N) the transaction starts"
-    /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
-        --num-records 30000 --throughput 1000 --payload-file /tmp/positions.txt \
-        --transactional-id autoscaling-proof-diag --transaction-duration-ms 50000 --command-property linger.ms=20 \
-        --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner 2>&1 | tail -n 3
-    echo "$(date -u +%T.%3N) committed: the tool has exited"' || echo "diag 3: the producer tool failed"
-echo "-- diag 4: after the commits, by partition (does a commit marker leave a lag of 1?); then 12 records, round-robin, outside a transaction"
-group_table
-k -n newstore exec "$tools" -- /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server "$bootstrap" --topic "$topic" \
-    --num-records 12 --throughput -1 --payload-file /tmp/positions.txt --command-property acks=1 \
-    --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner 2>&1 | tail -n 1 || true
-sleep 3
-group_table
-touch "$work/sampler.stop"
-wait "$sampler_pid" || true
-sampler_pid=""
-echo "-- diag: the samples (time, KEDA's value now, the HPA's last sample a copy, its CPU, copies, wish)"
-cat "$work/samples.txt"
-echo "-- diag: lines of Delivery's handler warning 'Dropped … positions' in the last 15 minutes (a record the handler saw)"
-k -n newstore logs -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api --since=15m --tail=-1 2> /dev/null \
-    | grep -c 'Dropped' || true
-k -n newstore get events --field-selector involvedObject.name=keda-hpa-delivery,reason=SuccessfulRescale \
-    --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,MESSAGE:.message' || true
-k -n data top pods || true
-k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
-echo "-- diag: newstore's requests quota now (used/hard): $(k -n newstore get resourcequota memory -o jsonpath='{.status.used.requests\.memory}/{.status.hard.requests\.memory}')"
-echo "-- diag: ReplicaSet events of delivery that refused a pod (FailedCreate), the last 5"
-k -n newstore get events --field-selector reason=FailedCreate --sort-by=.lastTimestamp \
-    -o custom-columns='TIME:.lastTimestamp,OBJECT:.involvedObject.name,COUNT:.count,MESSAGE:.message' | grep -E '^TIME|delivery' | tail -n 6 || true
-# ---- end of the diagnostic block ----
 # The drain: the lag every 10 s until it is 0 (or 3 minutes pass), with the copies reading it.
 echo "the backlog drains (lag every 10 s):"
 for _ in $(seq 1 18); do
