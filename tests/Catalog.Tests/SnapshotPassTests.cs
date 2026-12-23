@@ -23,7 +23,9 @@ namespace NewStore.Catalog.Tests;
 /// <summary>
 /// Catalog on its own empty database with a clock the test moves. The snapshot pass's timer runs on it, so a pass starts only
 /// when a test advances the clock by <see cref="Interval"/>, and a second host (<see cref="TwoHosts"/>) shares it, so one advance
-/// wakes both copies' passes at the same moment.
+/// wakes both copies' passes at the same moment. Each host's timer exists once the host has started: <c>SnapshotPass</c> makes it
+/// in <c>StartAsync</c>, because since .NET 10 all of <c>ExecuteAsync</c> runs on a background thread
+/// (https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task).
 /// </summary>
 public sealed class SnapshotPassAppFactory(PostgresServer postgres, KafkaServer kafka) : NewStoreAppFactory<Program>, IAsyncLifetime
 {
@@ -68,12 +70,10 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
     /// <summary>Sends whatever an earlier test left behind, so a pass in this test counts only this test's rows.</summary>
     public async ValueTask InitializeAsync()
     {
-        int? sent;
-        do
+        while (await PassOnceAsync() == SnapshotPass.BatchSize)
         {
-            sent = await PassOnceAsync();
+            // A full batch: more rows may be waiting.
         }
-        while (sent == SnapshotPass.BatchSize);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -83,9 +83,8 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
     {
         var rows = await InsertAsync(factory, videos: 50, channels: 5);
 
-        factory.Clock.Advance(SnapshotPassAppFactory.Interval);
+        await TickUntilSentAsync(factory, rows);
 
-        await WaitUntilSentAsync(factory, rows);
         await AssertSentOnceAsync(factory, rows);
     }
 
@@ -100,10 +99,10 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
         {
             var rows = await InsertAsync(factory, videos: 50, channels: 5);
 
-            // Both copies' passes wake on this one advance; the advisory lock lets one of them send.
-            factory.Clock.Advance(SnapshotPassAppFactory.Interval);
+            // Both copies' passes wake on each advance, run 0's too (both timers exist once StartSecondHost has returned);
+            // the advisory lock lets one of them send.
+            await TickUntilSentAsync(factory, rows);
 
-            await WaitUntilSentAsync(factory, rows);
             await AssertSentOnceAsync(factory, rows);
         }
 
@@ -114,8 +113,7 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
     public async Task A_row_that_is_up_to_date_is_left_alone()
     {
         var rows = await InsertAsync(factory, videos: 3, channels: 1);
-        factory.Clock.Advance(SnapshotPassAppFactory.Interval);
-        await WaitUntilSentAsync(factory, rows);
+        await TickUntilSentAsync(factory, rows);
 
         Assert.Equal(0, await PassOnceAsync());
 
@@ -126,7 +124,7 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
     public async Task Resetting_snapshot_version_sends_the_row_again_with_the_same_version()
     {
         var rows = await InsertAsync(factory, videos: 1, channels: 1);
-        Assert.Equal(2, await PassOnceAsync());
+        await TickUntilSentAsync(factory, rows);
 
         // The replay of ADR 0042, for these two rows.
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -136,7 +134,7 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
             await db.Database.ExecuteSqlAsync($"UPDATE channels SET snapshot_version = 0 WHERE id = ANY({rows.Channels})", Ct);
         }
 
-        Assert.Equal(2, await PassOnceAsync());
+        await TickUntilSentAsync(factory, rows);
 
         var videos = await SnapshotsAsync<VideoSnapshot>(factory, rows.Videos[0]);
         Assert.Equal([1L, 1L], videos.Select(s => s.Version));
@@ -174,9 +172,9 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
         }
 
         Assert.Equal((48, 6), (rows.Videos.Length, rows.Channels.Length));
-        factory.Clock.Advance(SnapshotPassAppFactory.Interval);
 
-        await WaitUntilSentAsync(seeded, rows);
+        await TickUntilSentAsync(seeded, rows);
+
         await AssertSentOnceAsync(seeded, rows);
     }
 
@@ -205,23 +203,46 @@ public sealed class SnapshotPassTests(SnapshotPassAppFactory factory, PostgresSe
         return new Rows(videoIds, channelIds);
     }
 
-    /// <summary>One pass, called the way the loop calls it. The loop itself waits for the clock, which this does not move.</summary>
-    private async Task<int?> PassOnceAsync()
-    {
-        await using var scope = factory.Services.CreateAsyncScope();
-        return await SnapshotPass.PublishBatchAsync(
-            scope.ServiceProvider.GetRequiredService<CatalogDbContext>(),
-            scope.ServiceProvider.GetRequiredService<IOutbox>(),
-            factory.Clock.GetUtcNow(),
-            Ct);
-    }
-
-    /// <summary>Polls until every row's snapshot_version has reached its version: the pass's transaction has committed.</summary>
-    private static async Task WaitUntilSentAsync(WebApplicationFactory<Program> app, Rows rows)
+    /// <summary>
+    /// One pass, called the way the loop calls it, and how many rows it sent. A loop's pass may still be running from the last
+    /// ticks (a tick that comes while a pass runs is kept for the next wait, as PeriodicTimer coalesces ticks), so when the lock
+    /// is taken this tries again until it gets it.
+    /// </summary>
+    private async Task<int> PassOnceAsync()
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (DateTime.UtcNow < deadline)
         {
+            await using var scope = factory.Services.CreateAsyncScope();
+            if (await SnapshotPass.PublishBatchAsync(
+                    scope.ServiceProvider.GetRequiredService<CatalogDbContext>(),
+                    scope.ServiceProvider.GetRequiredService<IOutbox>(),
+                    factory.Clock.GetUtcNow(),
+                    Ct) is { } sent)
+            {
+                return sent;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        }
+
+        Assert.Fail("Another pass held the lock for 30 s.");
+        return 0;
+    }
+
+    /// <summary>
+    /// Moves the shared clock one interval, then looks whether every row's snapshot_version has reached its version (the pass's
+    /// transaction has committed), and again until it has. A tick per poll, not one before the wait: a host that has not made its
+    /// timer by the first move still gets a tick (since .NET 10 all of ExecuteAsync runs on a background thread,
+    /// https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task), and more passes
+    /// only make "exactly one snapshot" a stronger claim.
+    /// </summary>
+    private async Task TickUntilSentAsync(WebApplicationFactory<Program> app, Rows rows)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            factory.Clock.Advance(SnapshotPassAppFactory.Interval);
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
             var behind = await db.Videos.CountAsync(v => rows.Videos.Contains(v.Id) && v.SnapshotVersion < v.Version, Ct)

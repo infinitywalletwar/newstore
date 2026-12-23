@@ -22,6 +22,8 @@ public sealed partial class SnapshotPass(
     // One key per purpose in Catalog's database: the ADR's number and the purpose's, as Inventory's 11_001 (ADR 0011).
     private const long AdvisoryLockKey = 42_001;
 
+    private PeriodicTimer? _timer;
+
     /// <summary>
     /// One pass, in one transaction: enqueues a snapshot of up to <see cref="BatchSize"/> rows whose snapshot is behind,
     /// channels first. Returns how many it enqueued, or null when another copy's pass holds the lock.
@@ -42,7 +44,8 @@ public sealed partial class SnapshotPass(
             return null;
         }
 
-        // Plain reads, no row locks: an edit never waits for the pass. An edit that commits meanwhile has sent its own snapshot.
+        // The ids are read without locks; each mark locks its row until this batch commits, so an edit of a row in the batch
+        // waits at most one batch. An edit that commits between this read and the mark has sent its own snapshot.
         var channelIds = await db.Channels
             .Where(c => c.SnapshotVersion < c.Version)
             .OrderBy(c => c.Id)
@@ -70,9 +73,27 @@ public sealed partial class SnapshotPass(
         return channelIds.Count + videoIds.Count;
     }
 
+    /// <summary>
+    /// Makes the timer before the host has started, so the first pass is due one interval after the start. Since .NET 10 all of
+    /// <see cref="ExecuteAsync"/> runs on a background thread
+    /// (https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task), so a timer made
+    /// there would start at some later moment, and a test that moves the clock right after the start could move it too early.
+    /// </summary>
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        _timer = new PeriodicTimer(options.Value.SnapshotPassInterval, time);
+        return base.StartAsync(cancellationToken);
+    }
+
+    public override void Dispose()
+    {
+        _timer?.Dispose();
+        base.Dispose();
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(options.Value.SnapshotPassInterval, time);
+        var timer = _timer ?? throw new InvalidOperationException("StartAsync makes the timer before ExecuteAsync runs.");
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
