@@ -98,6 +98,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
   - Test revenue is the sum of the prices of the edition's completed orders.
   - The video's page in the studio already shows copies sold, left and held, and each sold copy's number and time, from Inventory. Revenue has no API yet, so the page shows none (Phase 7).
   - The figures may lag behind real sales by a few seconds.
+  - Until a sales read model exists, Inventory's `GET /me/editions` answers all of a creator's editions in one call. A copy is sold when its reservation is confirmed after the payment, and its test revenue is copies sold × price: the same number as the sum of completed orders, because the price is fixed from the first reservation and a completed order is never refunded (ADR 0038).
 
 ### Checkout
 
