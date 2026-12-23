@@ -232,6 +232,24 @@ runner_cloud() { # [<.setup_info file>]; without one, the running runner's
 job_blocks() { # <cloud>
     [ "${1:-}" != AWS ]
 }
+# kind's latency gate measures the burst's p99 without gating on it (last-copy.js with LATENCY_BOUNDS=steady; the
+# owner, 2026-12-23, ADR 0036). This prints that p99, from k6's summary export, next to its bound, and when it is at or
+# over the bound (k6's rule would be p(99)<bound) a GitHub Actions warning that names the runner's cloud and CPU, as the
+# Job's result on AWS is reported. It never fails: k6's exit code gates. A summary it cannot read is a warning too, so
+# a missing number shows. k6 writes each Trend's statistics in milliseconds under .metrics[<name>] (grafana/k6:2.4.0).
+report_burst_p99() { # <summary export> <bound in ms> <cloud> <CPU model>
+    local p99="" under="" runner="a runner in ${3:-an unknown cloud} (${4:-an unknown CPU})"
+    read -r p99 under <<< "$(jq -r --argjson bound "$2" '.metrics["http_req_duration{name:reserve}"]["p(99)"] // empty
+        | "\(. * 10 | round / 10) \(. < $bound)"' "$1" 2> /dev/null || true)"
+    if [ -z "$p99" ]; then
+        echo "::warning title=The burst's p99 could not be read (ADR 0036)::no p(99) of http_req_duration{name:reserve} in $1 on $runner; the burst's latency on kind went unreported"
+    elif [ "$under" = true ]; then
+        echo "the burst's reserve p99: $p99 ms, under its bound of $2 ms"
+    else
+        echo "the burst's reserve p99: $p99 ms, at or over its bound of $2 ms"
+        echo "::warning title=The burst's p99 is over its bound (ADR 0036)::the burst's reserve p99 was $p99 ms against BURST_P99_MS=$2 on $runner; on kind it does not fail the run, and compose-smoke still gates it"
+    fi
+}
 # How long since the load started, for the log: "+37 s".
 since_load() { echo "+$((SECONDS - load_started)) s"; }
 
