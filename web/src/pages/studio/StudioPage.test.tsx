@@ -731,15 +731,18 @@ describe('studio list', () => {
   it('A_published_row_links_to_its_public_page', async () => {
     await openSeven();
 
-    const watch = screen.getAllByRole('link', { name: /^Watch / });
+    // One per published row, and no other link of a row leads to /videos/.
+    const watch = screen.getAllByTestId('view-video-link');
     expect(watch.map((link) => link.closest('[data-testid="studio-row"]')?.getAttribute('data-video-id'))).toEqual([
       'v4',
       'v1',
     ]);
-    expect(screen.getByRole('link', { name: 'Watch Bread Proofing on the Night Shift' })).toHaveAttribute(
-      'href',
-      '/videos/v4',
+    expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/videos/'))).toEqual(
+      watch,
     );
+    const bread = screen.getByRole('link', { name: 'Watch Bread Proofing on the Night Shift' });
+    expect(bread).toHaveAttribute('data-testid', 'view-video-link');
+    expect(bread).toHaveAttribute('href', '/videos/v4');
   });
 
   it('A_new_video_is_listed_at_once_when_no_filter_is_on', async () => {

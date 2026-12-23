@@ -128,7 +128,7 @@ The rows are `GET /api/me/videos` joined with `GET /api/me/uploads` by `videoId`
 - **A count per status**, counted after the search and before the status filter, so each pill says how many rows it would show.
 - **Empty states**: no videos at all (as now); nothing matches the filters (`studio-no-match`, with `clear-filters`).
 - A row that is filtered out keeps uploading: the runs live in the page (`useUploadRuns`), not in the row.
-- **A row links to its management page** by its title (`manage-link`). A published video's public page is one click further (`view-video-link`); a draft has no public page, because `GET /api/videos/{id}` answers 404 for it, "its creator's included" (`src/Services/Catalog/Videos/VideoQueries.cs:56-65`).
+- **A row links to its management page** by its title (`manage-link`). A published row also links straight to its public page (`view-video-link`, "Watch"); a draft has no public page, because `GET /api/videos/{id}` answers 404 for it, "its creator's included" (`src/Services/Catalog/Videos/VideoQueries.cs:56-65`).
 
 ## A channel's page
 
@@ -188,6 +188,7 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 | `clear-filters`   | Clear filters                                  | Inside `studio-no-match`.                                                          |
 | `manage-link`     | the row's title, a link to its management page | Every row.                                                                         |
 | `sell-link`       | Sell copies                                    | Published rows: the same address.                                                  |
+| `view-video-link` | Watch                                          | Published rows: `/videos/{id}`.                                                    |
 
 ### A channel (`src/pages/channel/`) and the links to it
 

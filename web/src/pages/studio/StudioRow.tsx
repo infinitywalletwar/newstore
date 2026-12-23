@@ -119,6 +119,7 @@ export function StudioRow({ video, upload, status, run, onUpload, onResume, onCa
             {published && (
               <Link
                 to={`/videos/${video.id}`}
+                data-testid="view-video-link"
                 aria-label={`Watch ${video.title}`}
                 className={buttonClass({ variant: 'ghost' })}
               >
