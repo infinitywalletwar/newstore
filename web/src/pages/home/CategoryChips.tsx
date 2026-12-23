@@ -40,7 +40,7 @@ export function CategoryChips() {
           data-category={category ?? ''}
           aria-current={category === chosen ? 'true' : undefined}
           className={cx(
-            'inline-flex h-9 shrink-0 items-center rounded-full border px-3.5 text-sm font-semibold whitespace-nowrap',
+            'inline-flex h-10 shrink-0 items-center rounded-full border px-3.5 text-sm font-semibold whitespace-nowrap',
             'transition-[background-color,border-color,color] duration-(--duration-fast) ease-out',
             category === chosen
               ? 'border-ink bg-ink text-canvas'
