@@ -71,7 +71,7 @@ jobs:
       - run: deploy/helm/tests/check-charts.sh
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
-      - name: last-copy.js gates on correctness alone in kind's Job, and on its bounds too everywhere else
+      - name: last-copy.js gates on correctness alone in kind's Job, on the steady bound too on kind's front door, and on every bound elsewhere
         # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment (on kind's
         # front door the burst's p99 is measured, not gated) and the steady load's VUs; the Job blocks kind-smoke on every
         # runner whose cloud is not AWS, an unknown one included (set-up files written there); and report_burst_p99 warns
