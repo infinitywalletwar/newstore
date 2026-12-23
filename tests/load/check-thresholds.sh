@@ -3,16 +3,20 @@
 # the pinned image K6_IMAGE): no stack and no cluster. CI's charts job runs it.
 #
 #   - Compose and the Mac (the script's defaults): the full load (1,000 buyers, 300 buys a second), the correctness
-#     thresholds and the latency bounds.
+#     thresholds and the latency bounds. compose-smoke's bounds (P99_MS=3500, BURST_P99_MS=8000) keep all three, the
+#     burst's p99 among them.
 #   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: kind's load (250 buyers, 100 buys a second) and
 #     the correctness thresholds only. kind's latency gate runs from k6 on the runner through the front door instead
 #     (deploy/kind/k6-front-door.sh, ADR 0036).
-#   - LATENCY_BOUNDS=on with CI's bounds, as kind's front-door run passes them: the same load, and the latency bounds
-#     come back, with the numbers given.
+#   - LATENCY_BOUNDS=steady with CI's steady bound, as kind's front-door run passes it: the same load; the steady load's
+#     p99 and dropped_iterations gate, and the burst's reserves keep a threshold that cannot fail, p(99)>=0, so k6 still
+#     measures their p99, which CI prints against 8 s (the owner, 2026-12-23; ADR 0036).
 #
 # The correctness thresholds are the same everywhere; only sold_out follows the number of buyers (all but the 10 winners:
 # 990 by default, 240 on kind).
-# A value of LATENCY_BOUNDS other than on or off must stop the script, not run it without its bounds.
+# The steady load's VUs follow its rate and its bound P99_MS: the rate times the bound, plus 1 % of its arrivals and one
+# (last-copy.js, STEADY_VUS).
+# A value of LATENCY_BOUNDS other than on, steady or off must stop the script, not run it without its bounds.
 #
 # Whether the Job blocks kind-smoke (deploy/kind/lib.sh, runner_cloud and job_blocks): it does everywhere but on a
 # runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
@@ -42,6 +46,8 @@ options() {
 thresholds() { options "$@" | jq -c '.thresholds'; }
 # Their load: the burst's buyers (the VUs of last_copy) and the steady load's top rate a second.
 load() { options "$@" | jq -r '"\(.scenarios.last_copy.vus) buyers, \(.scenarios.steady.stages[-1].target) a second"'; }
+# The steady load's VUs: preallocated and the most it may have.
+vus() { options "$@" | jq -r '"\(.scenarios.steady.preAllocatedVUs) preallocated, at most \(.scenarios.steady.maxVUs)"'; }
 
 correctness='["checks","copies_confirmed","http_req_duration{name:fakepay-pay}","http_req_duration{name:login}",
   "http_req_duration{name:pay}","http_req_duration{name:poll}","http_req_failed","server_errors","sold_out","steady_vu_turns"]'
@@ -67,11 +73,17 @@ expect_value() {
 expect_load() {
     if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else fail "$1: runs $2, wanted $3"; fi
 }
+# $1 what, $2 the steady load's VUs (vus's output), $3 the VUs it must have.
+expect_vus() {
+    if [ "$2" = "$3" ]; then echo "ok   $1: steady VUs $2"; else fail "$1: steady VUs $2, wanted $3"; fi
+}
 
 docker pull --quiet "$K6_IMAGE" > /dev/null
 
 echo "== Compose and the Mac: the script's defaults"
 expect_load "defaults" "$(load)" "1000 buyers, 300 a second"
+# 300 a second for P99_MS's 1 s, plus 1 % of the 5,325 arrivals and one: 300 + 54 + 1.
+expect_vus "defaults" "$(vus)" "355 preallocated, at most 355"
 defaults="$(thresholds)"
 expect_names "defaults" "$defaults" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "defaults" "$defaults" sold_out "count==990"
@@ -79,11 +91,25 @@ expect_value "defaults" "$defaults" "http_req_duration{name:reserve}" "p(99)<300
 expect_value "defaults" "$defaults" "http_req_duration{name:reserve-steady}" "p(99)<1000"
 expect_value "defaults" "$defaults" dropped_iterations "count==0"
 
+echo "== compose-smoke: the defaults with CI's bounds"
+compose_options=(-e P99_MS=3500 -e BURST_P99_MS=8000)
+expect_load "compose-smoke" "$(load "${compose_options[@]}")" "1000 buyers, 300 a second"
+# 300 a second for 3.5 s, plus 1 % of the 5,325 arrivals and one: 1,050 + 54 + 1 (#102).
+expect_vus "compose-smoke" "$(vus "${compose_options[@]}")" "1105 preallocated, at most 1105"
+compose="$(thresholds "${compose_options[@]}")"
+expect_names "compose-smoke" "$compose" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
+# Compose keeps gating the burst's latency under the full load (the owner, 2026-12-23).
+expect_value "compose-smoke" "$compose" "http_req_duration{name:reserve}" "p(99)<8000"
+expect_value "compose-smoke" "$compose" "http_req_duration{name:reserve-steady}" "p(99)<3500"
+expect_value "compose-smoke" "$compose" dropped_iterations "count==0"
+
 echo "== kind's Job k6: deploy/kind/k6-job.yaml's environment"
 job_env=()
 while IFS= read -r line; do job_env+=(-e "$line"); done < <(k6_job_env)
 # kind's burst is 250 buyers and its steady load 100 buys a second (the owner, 2026-12-23; ADR 0036).
 expect_load "the Job" "$(load "${job_env[@]}")" "250 buyers, 100 a second"
+# No bound gates here, and P99_MS keeps its default of 1 s: 100 + 1 % of the 1,825 arrivals (19) + 1.
+expect_vus "the Job" "$(vus "${job_env[@]}")" "120 preallocated, at most 120"
 job="$(thresholds "${job_env[@]}")"
 expect_names "the Job" "$job" "$correctness"
 expect_value "the Job" "$job" sold_out "count==240"
@@ -94,17 +120,25 @@ else
     fail "the Job: a correctness threshold differs from the defaults'"
 fi
 
-echo "== kind's front door: the Job's environment with LATENCY_BOUNDS=on and CI's bounds"
-door_options=("${job_env[@]}" -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000)
+echo "== kind's front door: the Job's environment with LATENCY_BOUNDS=steady and CI's steady bound"
+door_options=("${job_env[@]}" -e LATENCY_BOUNDS=steady -e P99_MS=3500)
 expect_load "the front door" "$(load "${door_options[@]}")" "250 buyers, 100 a second"
+# 100 a second for 3.5 s, plus 1 % of the 1,825 arrivals and one: 350 + 19 + 1.
+expect_vus "the front door" "$(vus "${door_options[@]}")" "370 preallocated, at most 370"
 door="$(thresholds "${door_options[@]}")"
 expect_names "the front door" "$door" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "the front door" "$door" sold_out "count==240"
-expect_value "the front door" "$door" "http_req_duration{name:reserve}" "p(99)<8000"
 expect_value "the front door" "$door" "http_req_duration{name:reserve-steady}" "p(99)<3500"
 expect_value "the front door" "$door" dropped_iterations "count==0"
+# On kind the burst's p99 is measured, not gated (the owner, 2026-12-23): a threshold that cannot fail keeps its metric.
+expect_value "the front door" "$door" "http_req_duration{name:reserve}" "p(99)>=0"
+if [ "$(jq -c --argjson l "$latency" 'del(.sold_out) | delpaths($l | map([.]))' <<< "$door")" = "$(jq -c --argjson l "$latency" 'del(.sold_out) | delpaths($l | map([.]))' <<< "$defaults")" ]; then
+    echo "ok   the front door: every other correctness threshold is the defaults' own"
+else
+    fail "the front door: a correctness threshold differs from the defaults'"
+fi
 
-echo "== a value of LATENCY_BOUNDS that is neither on nor off"
+echo "== a value of LATENCY_BOUNDS that is neither on, steady nor off"
 if thresholds -e LATENCY_BOUNDS=of > /dev/null 2>&1; then
     fail "LATENCY_BOUNDS=of: k6 read the script; it must refuse it"
 else
