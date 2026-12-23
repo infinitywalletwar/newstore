@@ -27,7 +27,8 @@ export function ChannelPage() {
   const goTo = (next: number) => setParams(next > 1 ? { page: String(next) } : {});
 
   // Another page of the same channel keeps the last one on screen, dimmed, so the header does not blink. Another
-  // channel's address starts from skeletons: it must never show the last channel's name and videos.
+  // channel's address starts from skeletons: it must never show the last channel's name and videos. The last answer's
+  // slug is the one its address asked for: Catalog finds a channel by its exact slug (ChannelEndpoints.cs, LoadAsync).
   const channel = useQuery({
     ...queries.channel({ slug, page }),
     placeholderData: (previous) => (previous?.slug === slug ? previous : undefined),
