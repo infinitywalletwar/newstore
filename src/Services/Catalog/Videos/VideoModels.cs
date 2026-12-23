@@ -15,6 +15,14 @@ public sealed record CreateVideoRequest(string Title, string? Description);
 public sealed record MyVideo(
     Guid Id, string Title, string Status, DateTimeOffset CreatedAt, DateTimeOffset? PublishedAt, string? ThumbnailUrl);
 
+/// <summary>One of the caller's videos in any status, with what the studio shows and edits (<c>GET /me/videos/{id}</c>).</summary>
+public sealed record MyVideoDetails(
+    Guid Id, string Title, string Description, string Status, DateTimeOffset CreatedAt, DateTimeOffset? PublishedAt,
+    int DurationSeconds, string? ThumbnailUrl, string? PlaybackUrl);
+
+/// <summary>A change to a video's text (<c>PATCH /videos/{id}</c>). A null field stays as it is.</summary>
+public sealed record UpdateVideoRequest(string? Title, string? Description);
+
 /// <summary>
 /// Who owns a video: the creator of its channel, and the video's status. Inventory asks before it lets a creator sell
 /// the video (only a published one, ADR 0019); Media asks before it lets a creator upload.

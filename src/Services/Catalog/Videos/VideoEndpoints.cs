@@ -46,11 +46,23 @@ public static class VideoEndpoints
             return Results.Ok(video);
         });
 
-        // A draft is invisible here: /videos/{id} answers 404 for it, and the creator reads it in /me/videos.
+        // A draft is invisible here: /videos/{id} answers 404 for it, and the creator reads it in /me/videos and /me/videos/{id}.
         app.MapPost("/videos", CreateAsync).RequireAuthorization(Policies.SignedIn);
         app.MapGet("/me/videos", async (ClaimsPrincipal user, CatalogDbContext db, IOptions<CatalogOptions> options, CancellationToken ct) =>
             Results.Ok(await VideoQueries.OfCreatorAsync(db, options.Value.MediaBaseUrl, user.UserId(), ct)))
             .RequireAuthorization(Policies.SignedIn);
+
+        // One of the caller's videos, a draft included, read straight from the database. Someone else's video is a 404, the same
+        // answer as an unknown id: a draft's existence is its creator's business. No :guid constraint, so a malformed id gets the
+        // same typed 404 instead of the bare one of a route that does not match.
+        app.MapGet("/me/videos/{id}", async (
+            string id, ClaimsPrincipal user, CatalogDbContext db, IOptions<CatalogOptions> options, CancellationToken ct) =>
+            Guid.TryParse(id, out var videoId)
+            && await VideoQueries.FindMineAsync(db, options.Value.MediaBaseUrl, user.UserId(), videoId, ct) is { } video
+                ? Results.Ok(video)
+                : Problems.NotFound("Video"))
+            .RequireAuthorization(Policies.SignedIn);
+        app.MapPatch("/videos/{id}", UpdateAsync).RequireAuthorization(Policies.SignedIn);
 
         // For Inventory and Media only. Read straight from the database: ownership decides who may sell or upload, so no cache.
         app.MapGet("/videos/{id:guid}/owner", async (CatalogDbContext db, Guid id, CancellationToken ct) =>
@@ -98,19 +110,99 @@ public static class VideoEndpoints
             $"/videos/{video.Id}", new MyVideo(video.Id, video.Title, video.Status.ToString(), video.CreatedAt, null, null));
     }
 
+    private static async Task<IResult> UpdateAsync(
+        string id, UpdateVideoRequest request, ClaimsPrincipal user, CatalogDbContext db, HybridCache cache,
+        IOptions<CatalogOptions> options, CancellationToken ct)
+    {
+        if (!Guid.TryParse(id, out var videoId))
+        {
+            return Problems.NotFound("Video");
+        }
+
+        if (Validate(request) is { Count: > 0 } errors)
+        {
+            return Problems.Validation(errors);
+        }
+
+        // The creator's videos are their channel's. A channel's creator and a video's channel never change, so this read
+        // cannot go stale before the UPDATE uses it.
+        var creatorId = user.UserId();
+        var channel = await db.Channels.Where(c => c.CreatorId == creatorId).Select(c => new { c.Id, c.Slug }).FirstOrDefaultAsync(ct);
+
+        // One UPDATE with the owner in its WHERE that sets only the fields the request names: two edits at once keep each other's
+        // field, and on the same field the last one wins. The search column is generated from the title and the description,
+        // so PostgreSQL rewrites it in the same statement and search finds the new words at once.
+        var title = request.Title?.Trim();
+        var changed = channel is null ? 0 : await db.Videos
+            .Where(v => v.Id == videoId && v.ChannelId == channel.Id)
+            .ExecuteUpdateAsync(set =>
+            {
+                if (title is not null)
+                {
+                    set.SetProperty(v => v.Title, title);
+                }
+
+                if (request.Description is not null)
+                {
+                    set.SetProperty(v => v.Description, request.Description);
+                }
+            }, ct);
+        if (channel is null || changed == 0)
+        {
+            // Not one of the caller's videos. Someone else's video, a draft too, is a 403 not-your-video, the answer Inventory and
+            // Media already give for it (ADR 0016), so a 404 here would hide nothing. An unknown id is a 404.
+            return await db.Videos.AnyAsync(v => v.Id == videoId, ct)
+                ? Problems.Forbidden("not-your-video", "This video belongs to another creator.")
+                : Problems.NotFound("Video");
+        }
+
+        // After the UPDATE has committed, not before (see ChannelEndpoints): the video page and its channel's pages show the
+        // title. Search and the list are not cached (ADR 0009).
+        await cache.RemoveByTagAsync([$"video:{videoId}", $"channel:{channel.Slug}"], ct);
+        return await VideoQueries.FindMineAsync(db, options.Value.MediaBaseUrl, creatorId, videoId, ct) is { } video
+            ? Results.Ok(video)
+            : Problems.NotFound("Video");
+    }
+
     private static Dictionary<string, string[]> Validate(CreateVideoRequest request)
     {
         var errors = new Dictionary<string, string[]>();
-        if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Trim().Length > Video.TitleMaxLength)
+        CheckTitle(request.Title, errors);
+        CheckDescription(request.Description, errors);
+        return errors;
+    }
+
+    /// <summary>The rules of create for each field the edit names, and at least one field.</summary>
+    private static Dictionary<string, string[]> Validate(UpdateVideoRequest request)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (request.Title is null && request.Description is null)
+        {
+            errors["request"] = ["title or description is required."];
+        }
+
+        if (request.Title is not null)
+        {
+            CheckTitle(request.Title, errors);
+        }
+
+        CheckDescription(request.Description, errors);
+        return errors;
+    }
+
+    private static void CheckTitle(string? title, Dictionary<string, string[]> errors)
+    {
+        if (string.IsNullOrWhiteSpace(title) || title.Trim().Length > Video.TitleMaxLength)
         {
             errors["title"] = [$"title must be 1 to {Video.TitleMaxLength} characters."];
         }
+    }
 
-        if (request.Description?.Length > Video.DescriptionMaxLength)
+    private static void CheckDescription(string? description, Dictionary<string, string[]> errors)
+    {
+        if (description?.Length > Video.DescriptionMaxLength)
         {
             errors["description"] = [$"description must be at most {Video.DescriptionMaxLength} characters."];
         }
-
-        return errors;
     }
 }

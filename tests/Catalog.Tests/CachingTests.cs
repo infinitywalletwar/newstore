@@ -76,6 +76,26 @@ public class CachingTests(PostgresServer postgres, KafkaServer kafka, RedisCatal
         Assert.Equal("Healthy", await ready.Content.ReadAsStringAsync(ct));
     }
 
+    [Fact]
+    public async Task An_edit_reaches_this_copy_and_a_second_copy_that_shares_redis()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var studio = await Studio.OpenAsync(factory);
+        var video = await studio.AddVideoAsync("Shared before");
+        await Studio.PublishAsync(factory, video.Id);
+        using var client = factory.CreateClient();
+        // This copy now holds the page in its memory and in Redis.
+        Assert.Equal("Shared before", (await client.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", ct))!.Title);
+
+        (await studio.Client.PatchAsJsonAsync($"/videos/{video.Id}", new { title = "Shared after" }, ct)).EnsureSuccessStatusCode();
+
+        // The second copy has never read the page: its memory is empty, and Redis still holds the old answer.
+        await using var second = factory.StartSecondHost();
+        using var secondClient = second.CreateClient();
+        Assert.Equal("Shared after", (await secondClient.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", ct))!.Title);
+        Assert.Equal("Shared after", (await client.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", ct))!.Title);
+    }
+
     private async Task WaitForServerSpansAsync(string path, int count)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);

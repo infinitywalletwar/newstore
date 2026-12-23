@@ -17,7 +17,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
 
-// Reads stay anonymous. Opening a channel or adding a video needs a signed-in user; the owner lookup is for the clients "inventory" and "media".
+// Public reads stay anonymous. Opening a channel, adding a video, and reading or editing one's own channel and videos need a
+// signed-in user; the owner lookup is for the clients "inventory" and "media".
 builder.AddNewStoreAuth().AddClientsPolicy("inventory", "media");
 builder.Services.AddOptions<CatalogOptions>()
     .BindConfiguration(CatalogOptions.SectionName)
