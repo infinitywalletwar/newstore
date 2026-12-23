@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { replaceBrowserLocation } from '../api/browser-location';
 import { http } from '../api/http';
@@ -220,5 +220,98 @@ describe('app shell', () => {
 
     // The message is the whole page, so it is the page's heading.
     expect(await screen.findByRole('heading', { level: 1, name: 'There is no such page.' })).toBeInTheDocument();
+  });
+});
+
+describe('my channel in the account menu', () => {
+  const MY_CHANNEL = 'GET /api/me/channel';
+  const annBakes = {
+    id: 'c1',
+    name: 'Ann Bakes',
+    slug: 'ann-bakes',
+    description: 'Bread.',
+    createdAt: '2026-11-01T09:00:00Z',
+  };
+
+  it('A_user_with_a_channel_finds_my_channel_in_the_account_menu', async () => {
+    const fake = api(ann);
+    fake.on(MY_CHANNEL, json(annBakes));
+    fake.on(
+      'GET /api/channels/ann-bakes',
+      json({ ...annBakes, videos: { items: [], page: 1, pageSize: 20, total: 0 } }),
+    );
+    const { user, router } = renderApp('/');
+
+    await user.click(await screen.findByRole('button', { name: /Ann Lee/ }));
+    const item = await screen.findByRole('menuitem', { name: 'My channel' });
+    expect(item).toHaveAttribute('data-testid', 'my-channel-link');
+    expect(item).toHaveAttribute('href', '/channels/ann-bakes');
+    // The menu asked once, when it was first shown: not again when it opened.
+    expect(fake.calls(MY_CHANNEL)).toHaveLength(1);
+    await user.click(item);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/channels/ann-bakes'));
+    // The channel's page knows it is Ann's from the menu's answer: the question is asked once per visit.
+    expect(await screen.findByTestId('channel-owner')).toHaveTextContent('Your channel');
+    expect(fake.calls(MY_CHANNEL)).toHaveLength(1);
+  });
+
+  it('My_channel_opens_with_the_keyboard', async () => {
+    const fake = api(ann);
+    fake.on(MY_CHANNEL, json(annBakes));
+    fake.on(
+      'GET /api/channels/ann-bakes',
+      json({ ...annBakes, videos: { items: [], page: 1, pageSize: 20, total: 0 } }),
+    );
+    const { user, router } = renderApp('/');
+    await waitFor(() => expect(fake.calls(MY_CHANNEL)).toHaveLength(1));
+
+    (await screen.findByRole('button', { name: /Ann Lee/ })).focus();
+    await user.keyboard('{Enter}');
+    // Enter on the trigger opens the menu on its first item (Radix's keyboard table); Enter on a link item follows it.
+    const item = await screen.findByRole('menuitem', { name: 'My channel' });
+    await waitFor(() => expect(item).toHaveFocus());
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByTestId('sign-out')).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(item).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/channels/ann-bakes'));
+  });
+
+  it('A_user_without_a_channel_has_no_my_channel_in_the_menu', async () => {
+    const fake = api(ann);
+    fake.on(MY_CHANNEL, problem(404, { type: 'urn:newstore:problem:no-channel', title: 'You have no channel.' }));
+    const { user } = renderApp('/');
+    await waitFor(() => expect(fake.calls(MY_CHANNEL)).toHaveLength(1));
+
+    await user.click(await screen.findByRole('button', { name: /Ann Lee/ }));
+
+    expect(await screen.findByTestId('sign-out')).toBeInTheDocument();
+    expect(screen.queryByTestId('my-channel-link')).toBeNull();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  });
+
+  it('A_user_without_a_channel_is_asked_once_and_the_studio_does_not_ask_again', async () => {
+    const fake = api(ann);
+    fake.on(MY_CHANNEL, problem(404, { type: 'urn:newstore:problem:no-channel', title: 'You have no channel.' }));
+    fake.on('GET /api/me/videos', json([]));
+    fake.on('GET /api/me/uploads', json([]));
+    const { router } = renderApp('/');
+    await waitFor(() => expect(fake.calls(MY_CHANNEL)).toHaveLength(1));
+
+    // A second page: the studio uses the answer the menu got, and still shows the channel step first.
+    await act(() => router.navigate('/studio'));
+    expect(await screen.findByTestId('channel-step')).toBeInTheDocument();
+    expect(fake.calls(MY_CHANNEL)).toHaveLength(1);
+  });
+
+  it('A_signed_out_visitor_does_not_ask_for_a_channel', async () => {
+    const fake = api({ isAuthenticated: false });
+    renderApp('/');
+
+    await screen.findByTestId('sign-in');
+    expect(fake.calls(MY_CHANNEL)).toHaveLength(0);
   });
 });

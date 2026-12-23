@@ -1,22 +1,25 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { CreatorEdition } from '../../api/models';
+import type { MyEdition } from '../../api/models';
 import { json, problem } from '../../test/fake-api';
 import { formatDateTime } from '../../ui/format';
 import {
   CHANGE,
   COPIES,
-  EDITION,
   END_SALE,
   ENDED,
   ENDED_AT,
   fakeStudio,
   LOCKED,
   LOCKED_AT,
+  MY_EDITIONS,
+  myEditions,
   OPEN,
   renderManage,
   rowOf,
+  SOLD_OUT,
+  writeAnswer,
 } from './fixtures';
 
 const priceInput = () => screen.getByTestId('edition-price-input');
@@ -28,11 +31,18 @@ async function retype(user: UserEvent, input: HTMLElement, value: string) {
 }
 
 /** Clicks one of a row's buttons. */
-async function clickIn(user: UserEvent, edition: CreatorEdition, testId: string) {
+async function clickIn(user: UserEvent, edition: MyEdition, testId: string) {
   await user.click(within(await rowOf(edition.id)).getByTestId(testId));
 }
 
-const stateOf = async (edition: CreatorEdition) => (await rowOf(edition.id)).dataset.state;
+const stateOf = async (edition: MyEdition) => (await rowOf(edition.id)).dataset.state;
+
+/** Inventory's list with `changed` in place of the edition of the same id. */
+const listWith = (changed: MyEdition) =>
+  myEditions([OPEN, LOCKED, SOLD_OUT, ENDED].map((e) => (e.id === changed.id ? changed : e)));
+
+/** The open edition after a buyer reserved a copy of it: still on sale, no longer changeable. */
+const OPEN_LOCKED: MyEdition = { ...OPEN, copiesLeft: 999, copiesHeld: 1, canChange: false, lockedAt: LOCKED_AT };
 
 describe('changing an edition', () => {
   it('Editing_sends_only_what_changed', async () => {
@@ -46,7 +56,9 @@ describe('changing an edition', () => {
     expect(priceInput()).toHaveValue('4.99');
     expect(copiesInput()).toHaveValue('1000');
 
-    api.on(CHANGE(OPEN.id), json({ ...OPEN, price: 5.5 }));
+    const repriced = { ...OPEN, price: 5.5 };
+    api.on(CHANGE(OPEN.id), json(writeAnswer(repriced)));
+    api.on(MY_EDITIONS, listWith(repriced));
     await retype(user, priceInput(), '5.5');
     await user.click(screen.getByTestId('save-edition'));
 
@@ -54,7 +66,9 @@ describe('changing an edition', () => {
     expect(await screen.findByText('Edition saved')).toBeInTheDocument();
     expect(within(await rowOf(OPEN.id)).getByTestId('edition-price')).toHaveTextContent('5.50');
 
-    api.on(CHANGE(OPEN.id), json({ ...OPEN, price: 5.5, copiesTotal: 500, copiesLeft: 500 }));
+    const resized = { ...repriced, copiesTotal: 500, copiesLeft: 500 };
+    api.on(CHANGE(OPEN.id), json(writeAnswer(resized)));
+    api.on(MY_EDITIONS, listWith(resized));
     await clickIn(user, OPEN, 'edit-edition');
     expect(await screen.findByTestId('edition-price-input')).toHaveValue('5.50');
     await retype(user, copiesInput(), '500');
@@ -96,7 +110,7 @@ describe('changing an edition', () => {
         title: 'The price and the number of copies are fixed once a copy is reserved.',
       }),
     );
-    api.on(EDITION(OPEN.id), json({ ...OPEN, copiesLeft: 999, lockedAt: LOCKED_AT }));
+    api.on(MY_EDITIONS, listWith(OPEN_LOCKED));
     await user.click(screen.getByTestId('save-edition'));
 
     expect(await screen.findByTestId('edition-error')).toHaveTextContent(
@@ -107,7 +121,8 @@ describe('changing an edition', () => {
     expect(screen.queryByTestId('save-edition')).toBeNull();
     expect(screen.getByTestId('cancel-edition')).toHaveTextContent('Close');
     await waitFor(async () => expect(await stateOf(OPEN)).toBe('Locked'));
-    expect(api.calls(EDITION(OPEN.id))).toHaveLength(2);
+    // The list is read again after the refusal, so the row shows the edition as it is now.
+    expect(api.calls(MY_EDITIONS)).toHaveLength(2);
 
     await user.click(screen.getByTestId('cancel-edition'));
     await waitFor(() => expect(screen.queryByTestId('edition-form')).toBeNull());
@@ -126,7 +141,7 @@ describe('changing an edition', () => {
       CHANGE(OPEN.id),
       problem(409, { type: 'urn:newstore:problem:sale-ended', title: "This edition's sale has ended." }),
     );
-    api.on(EDITION(OPEN.id), json({ ...OPEN, copiesLeft: 0, endedAt: ENDED_AT }));
+    api.on(MY_EDITIONS, listWith({ ...OPEN, copiesLeft: 0, state: 'SaleEnded', canChange: false, endedAt: ENDED_AT }));
     await user.click(screen.getByTestId('save-edition'));
 
     expect(await screen.findByTestId('edition-error')).toHaveTextContent("This edition's sale has ended.");
@@ -177,7 +192,9 @@ describe('ending a sale', () => {
     await user.click(await screen.findByTestId('confirm-end-sale'));
     await held.request;
     expect(screen.getByTestId('confirm-end-sale')).toHaveAttribute('aria-busy', 'true');
-    held.respond(json({ ...LOCKED, copiesLeft: 0, endedAt: ENDED_AT }));
+    const ended: MyEdition = { ...LOCKED, copiesLeft: 0, state: 'SaleEnded', endedAt: ENDED_AT };
+    api.on(MY_EDITIONS, listWith(ended));
+    held.respond(json(writeAnswer(ended)));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     // The toast; "Sale ended" is also the row's chip now.
@@ -185,7 +202,8 @@ describe('ending a sale', () => {
     expect(await stateOf(LOCKED)).toBe('Ended');
     const row = within(await rowOf(LOCKED.id));
     expect(row.queryByTestId('end-sale')).toBeNull();
-    expect(row.queryByTestId('edition-held')).toBeNull();
+    // The three buyers who were paying keep their reservations: Inventory still counts them as held.
+    expect(row.getByTestId('edition-held')).toHaveTextContent('Held3');
     expect(api.calls(END_SALE(LOCKED.id))).toHaveLength(1);
   });
 
