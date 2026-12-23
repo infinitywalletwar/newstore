@@ -176,7 +176,15 @@ function About({ video }: { video: VideoDetails }) {
       <div className="mt-4 flex items-center gap-3">
         <Avatar name={video.channel.name} />
         <div className="min-w-0">
-          <p className="truncate text-base font-semibold text-ink">{video.channel.name}</p>
+          <p className="truncate text-base font-semibold text-ink">
+            <Link
+              to={`/channels/${video.channel.slug}`}
+              data-testid="channel-link"
+              className="rounded-sm underline-offset-2 hover:underline"
+            >
+              {video.channel.name}
+            </Link>
+          </p>
           <p className="tabular text-sm text-ink-muted">
             <time dateTime={video.publishedAt}>{formatDate(video.publishedAt)}</time>
             <span aria-hidden="true"> · </span>

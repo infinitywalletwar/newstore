@@ -324,4 +324,15 @@ describe('video page', () => {
     // A screen reader that reaches the video hears which one it is, not just "video".
     expect(await screen.findByTestId('player')).toHaveAccessibleName('Sourdough in Zero Gravity');
   });
+
+  it('The_channels_name_links_to_its_page', async () => {
+    const { user, router } = await open();
+
+    const channel = await screen.findByTestId('channel-link');
+    expect(channel).toHaveAccessibleName('Bakery');
+    expect(channel).toHaveAttribute('href', '/channels/bakery');
+
+    await user.click(channel);
+    expect(router.state.location.pathname).toBe('/channels/bakery');
+  });
 });
