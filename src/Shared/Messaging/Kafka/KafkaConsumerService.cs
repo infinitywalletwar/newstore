@@ -26,6 +26,7 @@ internal sealed class KafkaConsumerService<TContext>(
     MessagingRegistry registry,
     IdempotentDispatcher<TContext> dispatcher,
     KafkaProducer producer,
+    TopicsState topics,
     TimeProvider timeProvider,
     IOptions<MessagingOptions> options,
     ILogger<KafkaConsumerService<TContext>> logger) : BackgroundService
@@ -45,15 +46,27 @@ internal sealed class KafkaConsumerService<TContext>(
     private int _uncommitted;
     private long _lastCommitAt;
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (registry.Handlers.Count == 0)
         {
-            return Task.CompletedTask;
+            return;
+        }
+
+        // A consumer does not auto-create a missing topic (librdkafka's allow.auto.create.topics is false for a consumer,
+        // https://github.com/confluentinc/librdkafka/blob/v2.16.0/CONFIGURATION.md), so subscribing early would only report
+        // an unknown topic until it exists. Wait until TopicCreator has made them. A stop ends the wait.
+        try
+        {
+            await topics.Ready.WaitAsync(stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
 
         // Consume blocks its thread, so the loop gets a thread of its own instead of a thread-pool thread.
-        return Task.Factory.StartNew(
+        await Task.Factory.StartNew(
             () => Run(stoppingToken), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 

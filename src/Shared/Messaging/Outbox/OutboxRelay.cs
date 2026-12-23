@@ -22,6 +22,7 @@ internal sealed class OutboxRelay<TContext>(
     IServiceScopeFactory scopeFactory,
     KafkaProducer producer,
     RelayHeartbeat heartbeat,
+    TopicsState topics,
     TimeProvider timeProvider,
     IOptions<MessagingOptions> options,
     ILogger<OutboxRelay<TContext>> logger) : BackgroundService
@@ -31,6 +32,24 @@ internal sealed class OutboxRelay<TContext>(
     {
         var settings = options.Value;
         heartbeat.Stamp(timeProvider.GetUtcNow());
+
+        // Send nothing before the topics exist: the broker's auto-creation would make a topic of a first produce with its
+        // default partition count (ADR 0008). The loop is alive while it waits, so it stamps the heartbeat.
+        while (!topics.IsReady)
+        {
+            try
+            {
+                await topics.Ready.WaitAsync(settings.RelayInterval, timeProvider, stoppingToken);
+            }
+            catch (TimeoutException)
+            {
+                heartbeat.Stamp(timeProvider.GetUtcNow());
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
 
         while (!stoppingToken.IsCancellationRequested)
         {
