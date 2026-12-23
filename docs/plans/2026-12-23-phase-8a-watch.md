@@ -253,7 +253,7 @@ Declare the topic with `AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)`
 
 Expected: all pass. Commit: `feat(catalog): a pass that publishes the rows whose snapshot is behind`.
 
-- [ ] **Step 4: ADR 0042, pull request**
+- [x] **Step 4: ADR 0042, pull request**
 
 **ADR 0042, "Catalog publishes snapshots; lists are ids from Community and cards from Catalog":** a snapshot against an event per kind of change (`VideoRemoved`, which the earlier creator-admin design planned and this replaces); against Community asking Catalog on each write; why a version and not a timestamp; why the pass exists next to the write path, and the replay with its SQL. Walkthrough: a sequence diagram of an edit (the UPDATE, the outbox row, the relay, the topic) and of the pass. Hands-on change for the owner: remove `version + 1` from one write and see which test fails. Interview questions: "Event-carried state transfer against asking the owner on every request: what do you pay for each?"; "How does a consumer cope with snapshots that arrive out of order?"; "You add an event to a system with a year of rows. How do the old rows reach the new consumer?"
 
