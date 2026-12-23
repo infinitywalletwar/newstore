@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -60,6 +61,72 @@ public class EditionTests(ConditionalUpdateFixture fixture) : IClassFixture<Cond
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         Assert.True(body.RootElement.GetProperty("errors").TryGetProperty("copies", out _));
+    }
+
+    /// <summary>The prices the column <c>numeric(10,2)</c> cannot hold: nine digits before the point, or a third decimal.</summary>
+    public static TheoryData<string> PricesTheColumnCannotHold => ["100000000", "4.999"];
+
+    [Theory]
+    [MemberData(nameof(PricesTheColumnCannotHold))]
+    public async Task Create_edition_with_a_price_the_column_cannot_hold_returns_400(string price)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.CreateClient();
+        var creator = Guid.NewGuid();
+        var video = Guid.NewGuid();
+        FakeCatalog.SetOwner(video, creator);
+
+        var response = await client.SendAsUserAsync(creator, HttpMethod.Post, "/editions", new
+        {
+            videoId = video,
+            format = "Digital",
+            price = decimal.Parse(price, CultureInfo.InvariantCulture),
+            copies = 5,
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:validation", (await response.ReadProblemAsync()).Type);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.True(body.RootElement.GetProperty("errors").TryGetProperty("price", out _));
+    }
+
+    [Fact]
+    public async Task Create_edition_with_the_largest_price_the_column_holds_returns_201()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.CreateClient();
+        var creator = Guid.NewGuid();
+        var video = Guid.NewGuid();
+        FakeCatalog.SetOwner(video, creator);
+
+        var response = await client.SendAsUserAsync(creator, HttpMethod.Post, "/editions", new
+        {
+            videoId = video,
+            format = "Digital",
+            price = 99_999_999.99m,
+            copies = 5,
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<EditionDto>(ct))!;
+        Assert.Equal(99_999_999.99m, (await client.GetEditionAsync(created.Id)).Price);
+    }
+
+    [Theory]
+    [MemberData(nameof(PricesTheColumnCannotHold))]
+    public async Task Edit_with_a_price_the_column_cannot_hold_returns_400(string price)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync();
+
+        var response = await client.UpdateEditionAsync(edition.Id, price: decimal.Parse(price, CultureInfo.InvariantCulture));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:validation", (await response.ReadProblemAsync()).Type);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.True(body.RootElement.GetProperty("errors").TryGetProperty("price", out _));
+        Assert.Equal(edition, await client.GetEditionAsync(edition.Id));
     }
 
     [Fact]
