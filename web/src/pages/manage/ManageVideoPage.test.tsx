@@ -282,7 +282,8 @@ describe('a video, managed', () => {
     expect(screen.getByTestId('sales-total-revenue')).toHaveTextContent('Test revenue1,300.00');
     expect(within(await rowOf(LOCKED.id)).getByTestId('edition-revenue')).toHaveTextContent('Test revenue700.00');
     expect(screen.getByTestId('sales-revenue-note')).toHaveTextContent(
-      'Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its buyer’s payment succeeded.',
+      // ADR 0038's meaning of sold: a held copy whose payment came too late is refunded, not sold.
+      'Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its reservation is confirmed after the buyer’s payment succeeded.',
     );
   });
 

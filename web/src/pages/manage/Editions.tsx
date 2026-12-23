@@ -186,7 +186,8 @@ function SalesTotals({ totals }: { totals: MyEditions['totals'] }) {
         <StatTile data-testid="sales-total-revenue" label="Test revenue" value={formatPrice(totals.revenue)} />
       </dl>
       <p data-testid="sales-revenue-note" className="mt-2 max-w-2xl text-xs text-ink-muted">
-        Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its buyer’s payment succeeded.
+        Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its reservation is confirmed
+        after the buyer’s payment succeeded.
       </p>
     </div>
   );
