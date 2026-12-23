@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { replaceBrowserLocation } from '../api/browser-location';
 import { http } from '../api/http';
@@ -107,6 +107,51 @@ describe('app shell', () => {
     expect(notice).toHaveAttribute('role', 'status');
     expect(notice).toHaveTextContent('Your session ended. Sign in again.');
     await waitFor(() => expect(screen.getByTestId('sign-in')).toBeInTheDocument());
+  });
+
+  it('Says_when_the_sign_in_did_not_finish_and_offers_sign_in', async () => {
+    const location = replaceBrowserLocation({ origin: 'http://localhost:3000', pathname: '/', search: '', href: '' });
+    api({ isAuthenticated: false });
+    // Where the gateway sends the browser when Keycloak refused the sign-in (src/Gateway/Auth/SignInFailure.cs).
+    const { user } = renderApp('/?signin=failed');
+
+    const notice = await screen.findByTestId('sign-in-notice');
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent('Sign-in did not finish. Try again.');
+    await user.click(within(notice).getByRole('button', { name: 'Sign in' }));
+
+    expect(location.href).toBe('/auth/login?returnUrl=%2F');
+  });
+
+  it('Says_quietly_when_the_sign_in_was_cancelled', async () => {
+    api({ isAuthenticated: false });
+    renderApp('/?signin=cancelled');
+
+    const notice = await screen.findByTestId('sign-in-notice');
+    expect(notice).toHaveTextContent('Sign-in was cancelled.');
+    // The header's Sign in is enough after a cancel: no second button.
+    expect(within(notice).queryByRole('button')).toBeNull();
+  });
+
+  it('Takes_the_sign_in_flag_out_of_the_address_so_a_reload_does_not_repeat_it', async () => {
+    api({ isAuthenticated: false });
+    const { router } = renderApp('/?q=bread&signin=failed');
+
+    await screen.findByTestId('sign-in-notice');
+    await waitFor(() => expect(router.state.location.search).toBe('?q=bread'));
+    // Replaced, not pushed: Back does not bring the flag back either.
+    expect(router.state.historyAction).toBe('REPLACE');
+    expect(screen.getByTestId('sign-in-notice')).toBeInTheDocument();
+  });
+
+  it('A_signed_in_viewer_gets_no_sign_in_notice', async () => {
+    // The Back button can post the callback again after a sign-in that worked: the gateway says "failed", the session is fine.
+    api(ann);
+    const { router } = renderApp('/?signin=failed');
+
+    await screen.findByTestId('user-name');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByTestId('sign-in-notice')).toBeNull();
   });
 
   it('A_signed_in_route_opens_for_a_signed_in_viewer', async () => {

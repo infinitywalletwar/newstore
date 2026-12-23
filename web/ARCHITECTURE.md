@@ -114,6 +114,7 @@ The app never sees a token. The gateway keeps the session; the browser has an Ht
 - `auth/session.ts` is the one store: `user`, `ready` (false until `/auth/user` answered), `notice`. Components read it with `useSession()`; code outside React with `session.getState()`.
 - `session.signIn(returnUrl?)` and `session.signOut()` are full-page navigations to the gateway.
 - **A 401 from any call** signs the user out in the store (the header shows "Sign in"). When the problem's type ends with `session-expired`, the shell also shows the notice "Your session ended. Sign in again." The page still gets the error and decides what to show in its own place; it never shows a second "session ended" banner. The tracking page has a notice of its own for a session that ends while it tracks (`tracking-signed-out`), and shows it only when the shell's notice is not there.
+- **A sign-in that did not finish** comes back from the gateway as `/?signin=failed` or `/?signin=cancelled` (`src/Gateway/Auth/SignInFailure.cs`). The shell reads the flag once (`app/use-sign-in-flag.ts`), replaces the address without it so a reload does not repeat it, and shows the `sign-in-notice` to a signed-out viewer: a warning with Sign in, or a quieter line for a cancel.
 - **Until `ready`**, show neither a signed-in nor a signed-out control (the video page's Buy and "Sign in to buy" are both absent until then).
 - **The guard** is `loader: requireSignedIn` on the route. It runs when the route is entered: a signed-out viewer is sent to the sign-in and comes back to the same address. It does not run again while the page is shown, so a session that ends later leaves the page where it is.
 
@@ -227,14 +228,15 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 ### Shell (`src/app/`)
 
-| Id               | Element                       | Notes                                                                   |
-| ---------------- | ----------------------------- | ----------------------------------------------------------------------- |
-| `sign-in`        | the header's Sign in button   | **e2e** clicks it. Only when signed out and `ready`.                    |
-| `user-name`      | the user's name in the header | **e2e**: contains the token's name ("Ada").                             |
-| `studio-link`    | nav link to `/studio`         | **e2e** clicks it: visible in the header on a desktop, never in a menu. |
-| `my-copies-link` | nav link to `/me/copies`      | **e2e** clicks it, same rule.                                           |
-| `sign-out`       | the user menu's Sign out item | In the DOM while the menu is open.                                      |
-| `session-notice` | the "session ended" notice    | New in React. `role="status"`.                                          |
+| Id               | Element                             | Notes                                                                                                                                                                              |
+| ---------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sign-in`        | the header's Sign in button         | **e2e** clicks it. Only when signed out and `ready`.                                                                                                                               |
+| `user-name`      | the user's name in the header       | **e2e**: contains the token's name ("Ada").                                                                                                                                        |
+| `studio-link`    | nav link to `/studio`               | **e2e** clicks it: visible in the header on a desktop, never in a menu.                                                                                                            |
+| `my-copies-link` | nav link to `/me/copies`            | **e2e** clicks it, same rule.                                                                                                                                                      |
+| `sign-out`       | the user menu's Sign out item       | In the DOM while the menu is open.                                                                                                                                                 |
+| `session-notice` | the "session ended" notice          | New in React. `role="status"`.                                                                                                                                                     |
+| `sign-in-notice` | the "sign-in did not finish" notice | `?signin=failed`: "Sign-in did not finish. Try again." with a Sign in button; `cancelled`: "Sign-in was cancelled.", no button. `role="status"`. Only when signed out and `ready`. |
 
 ### Home (`src/pages/home/`)
 
