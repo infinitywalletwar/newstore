@@ -52,6 +52,10 @@ spec:
             - { name: LATENCY_BOUNDS, value: "off" }
             - { name: BUYERS, value: "250" }
             - { name: STEADY_RATE, value: "100" }
+            # The Job's own steady VUs, the 200 it has had (2 for each buy a second): no latency bound is in force here,
+            # so the script's count, which follows P99_MS, does not apply (the owner, 2026-12-23). k6-front-door.sh
+            # leaves this one out, so the front door gets the count its steady bound needs (k6_front_door_env, lib.sh).
+            - { name: STEADY_VUS, value: "200" }
             # setup() creates the client k6 and the buyers through Keycloak's admin API (tests/load/keycloak.js).
             - name: KEYCLOAK_ADMIN_USER
               valueFrom: { secretKeyRef: { name: k6-keycloak-admin, key: username } }

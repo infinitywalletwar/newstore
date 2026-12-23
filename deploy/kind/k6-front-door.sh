@@ -6,15 +6,15 @@
 #        e.g. deploy/kind/k6-front-door.sh last-copy.js -e LATENCY_BOUNDS=steady -e P99_MS=3500
 #        (needs the cluster up with --values load, as deploy/kind/k6.sh does; needs Docker, kubectl, jq and ruby)
 #        With --summary, k6 also writes its end-of-test summary to <file> as JSON (k6's --summary-export), from which
-#        CI's report_burst_p99 (lib.sh) reads the burst's p99.
+#        CI's report_latency (lib.sh) reads the burst's p99.
 #
 # The same test as k6.sh runs in the Job k6, from another place. The environment is the Job's (deploy/kind/k6-job.yaml),
-# so the buyers and the rates are the same (the steady load's VUs follow P99_MS, which CI passes here only), and its
-# Secret's values (the Keycloak admin) come from the cluster. Only the addresses change to the ones the runner reaches:
-# the gateway through the front door, Keycloak through the Gateway on 8180, FakePay on its node port 8105 (AGENTS.md,
-# "Cluster"). kind's latency gate runs here (the steady load's bound; the burst's p99 is measured, not gated), because on
-# GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod stalls for about a minute in the
-# burst (ADR 0036).
+# so the buyers and the rates are the same, but not the Job's own STEADY_VUS: here the steady load's VUs follow P99_MS,
+# which CI passes here only (k6_front_door_env in lib.sh). Its Secret's values (the Keycloak admin) come from the
+# cluster. Only the addresses change to the ones the runner reaches: the gateway through the front door, Keycloak
+# through the Gateway on 8180, FakePay on its node port 8105 (AGENTS.md, "Cluster"). kind's latency gate runs here (the
+# steady load's bound; the burst's p99 is measured, not gated), because on GitHub's AWS-hosted runners the pod network
+# between the gateway and the Job's pod stalls for about a minute in the burst (ADR 0036).
 #
 # The Job's environment goes in as the container's environment, and the addresses and the options given here as k6's -e
 # options: k6 reads the container's environment as __ENV, a -e option wins over it, and the last -e of a name wins
@@ -55,11 +55,12 @@ mkdir "$work/out"
 chmod 777 "$work/out"
 [ -z "$summary" ] || rm -f "$summary"
 
-# The Job's own values, then its Secret's: exported, and named to docker without a value, so no secret is on a command line.
+# The Job's own values but its VU count (k6_front_door_env), then its Secret's: exported, and named to docker without a value,
+# so no secret is on a command line.
 container_env=()
 while IFS= read -r line; do
     container_env+=(-e "$line")
-done < <(k6_job_env)
+done < <(k6_front_door_env)
 while read -r name secret key; do
     value="$(k -n newstore get secret "$secret" -o json | jq -r --arg key "$key" '.data[$key] // empty | @base64d')"
     [ -n "$value" ] || { echo "no key $key in the Secret $secret of newstore: install with deploy/kind/up.sh --values load" >&2; exit 1; }

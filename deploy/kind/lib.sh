@@ -212,6 +212,11 @@ k6_job_json() {
 k6_job_env() {
     k6_job_json | jq -r '.spec.template.spec.containers[0].env[] | select(has("value")) | "\(.name)=\(.value)"'
 }
+# The environment k6-front-door.sh gives the same script: the Job's, without the Job's own STEADY_VUS, so the front door's
+# steady load gets the VUs its bound needs (last-copy.js) and the Job keeps its 200 (the owner, 2026-12-23).
+k6_front_door_env() {
+    k6_job_env | grep -v '^STEADY_VUS='
+}
 # The cloud a GitHub-hosted runner runs in, as the job log's set-up step prints it ("Cloud: AWS"): the runner prints each
 # group of the file .setup_info in its root directory, the parent of the directory that holds Runner.Worker
 # (actions/runner, ADR 0354 and HostContext.cs). Prints nothing when the file is missing, unreadable or has no such line.
