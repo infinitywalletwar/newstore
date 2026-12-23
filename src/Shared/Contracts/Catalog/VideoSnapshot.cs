@@ -5,7 +5,8 @@ namespace NewStore.Contracts.Catalog;
 /// <summary>
 /// A video as Catalog holds it after a change (ADR 0042), on <see cref="CatalogEvents.Topic"/> with the key
 /// <see cref="VideoId"/>. Catalog sends one with every change of the row. A consumer keeps the snapshot with the highest
-/// <see cref="Version"/> and ignores an older or a repeated one, which may arrive later.
+/// <see cref="Version"/> and ignores an older or a repeated one, which may arrive later. Versions can skip numbers, so it
+/// never waits for a missing version and never rejects one that skips.
 /// </summary>
 public sealed record VideoSnapshot : IIntegrationEvent
 {
@@ -39,6 +40,6 @@ public sealed record VideoSnapshot : IIntegrationEvent
     /// <summary>Null until Media publishes the video.</summary>
     public DateTimeOffset? PublishedAt { get; init; }
 
-    /// <summary>1 for the row's first state, then one more for each change.</summary>
+    /// <summary>1 for the row's first state, then one more for each change. A consumer may not see every one.</summary>
     public required long Version { get; init; }
 }
