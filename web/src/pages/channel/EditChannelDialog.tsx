@@ -57,9 +57,13 @@ export function EditChannelDialog({ channel, onClose }: { channel: MyChannel; on
 
   const name = draft.name.trim();
   const description = draft.description.trim();
+  // Catalog stores a description as it was sent, spaces around it included (it trims only a name). So the two are
+  // compared without the spaces around them: a stored description with a trailing line break is no change, and a
+  // changed one is sent trimmed, as the channel step sends it.
+  const descriptionChanged = description !== channel.description.trim();
   const change: ChannelChange = {
     ...(name !== channel.name && { name }),
-    ...(description !== channel.description && { description }),
+    ...(descriptionChanged && { description }),
   };
   const canSave = name !== '' && Object.keys(change).length > 0;
 

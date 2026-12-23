@@ -121,6 +121,24 @@ describe('a channel and its owner', () => {
     expect(await screen.findByText('Channel saved')).toBeInTheDocument();
   });
 
+  it('A_description_with_spaces_around_it_opens_with_nothing_to_save', async () => {
+    // Catalog stores a description as it was sent; another client may have sent spaces or a line break around it.
+    const stored = '  Bread that takes all night.\n';
+    const { api, user } = await open({ myChannel: json(mine({ description: stored })) });
+    api.on(PATCH_CHANNEL, json(mine({ name: 'Night Bakery', description: stored })));
+    await openTheForm(user);
+
+    expect(descriptionInput()).toHaveValue(stored);
+    expect(screen.getByTestId('save-channel')).toBeDisabled();
+    await user.type(descriptionInput(), '  ');
+    expect(screen.getByTestId('save-channel')).toBeDisabled();
+
+    await retype(user, nameInput(), 'Night Bakery');
+    await user.click(screen.getByTestId('save-channel'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.calls(PATCH_CHANNEL).map((r) => r.body)).toEqual([{ name: 'Night Bakery' }]);
+  });
+
   it('The_edit_form_has_catalogs_limits', async () => {
     const { user } = await open();
     await openTheForm(user);

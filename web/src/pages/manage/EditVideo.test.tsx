@@ -62,6 +62,27 @@ describe('editing a video', () => {
     expect(save).toBeEnabled();
   });
 
+  it('A_description_with_spaces_around_it_opens_with_nothing_to_save', async () => {
+    // Catalog stores a description as it was sent; another client may have sent spaces or a line break around it.
+    const stored = '  Dough that rises while the bakery sleeps.\n';
+    const api = fakeStudio([], myVideo({ description: stored }));
+    api.on(PATCH_VIDEO(), json(myVideo({ title: 'Bread at Night', description: stored })));
+    const { user } = renderManage();
+    await openTheForm(user);
+
+    expect(descriptionInput()).toHaveValue(stored);
+    expect(screen.getByTestId('save-video')).toBeDisabled();
+    // Spaces added around the same text change nothing that would be sent.
+    await user.type(descriptionInput(), '  ');
+    expect(screen.getByTestId('save-video')).toBeDisabled();
+
+    await retype(user, titleInput(), 'Bread at Night');
+    await user.click(screen.getByTestId('save-video'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // A title-only save leaves the stored description as it is.
+    expect(api.calls(PATCH_VIDEO()).map((r) => r.body)).toEqual([{ title: 'Bread at Night' }]);
+  });
+
   it('Clearing_the_description_sends_an_empty_one', async () => {
     const api = fakeStudio([]);
     api.on(PATCH_VIDEO(), json(myVideo({ description: '' })));

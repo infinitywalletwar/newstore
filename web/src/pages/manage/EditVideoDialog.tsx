@@ -46,9 +46,13 @@ export function EditVideoDialog({
 
   const title = draft.title.trim();
   const description = draft.description.trim();
+  // Catalog stores a description as it was sent, spaces around it included (it trims only a title). So the two are
+  // compared without the spaces around them: a stored description with a trailing line break is no change, and a
+  // changed one is sent trimmed, as the create form sends it.
+  const descriptionChanged = description !== video.description.trim();
   const change: VideoChange = {
     ...(title !== video.title && { title }),
-    ...(description !== video.description && { description }),
+    ...(descriptionChanged && { description }),
   };
   const canSave = title !== '' && Object.keys(change).length > 0;
 
