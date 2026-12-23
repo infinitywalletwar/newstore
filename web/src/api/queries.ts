@@ -1,0 +1,46 @@
+import { queryOptions } from '@tanstack/react-query';
+import { api } from './endpoints';
+
+/**
+ * The cache key and the read of every GET, in one place. A page spreads one into `useQuery` and adds what is its own
+ * (polling, `enabled`): `useQuery({ ...queries.order(id), refetchInterval: ... })`. To refresh after a write,
+ * invalidate by the same key: `queryClient.invalidateQueries({ queryKey: queries.myUploads().queryKey })`.
+ *
+ * Keys go from general to specific, so `['videos']` invalidates every video read and `['me']` everything of the user.
+ */
+export const queries = {
+  videos: (params: { q: string; page: number }) =>
+    queryOptions({ queryKey: ['videos', 'list', params], queryFn: ({ signal }) => api.videos.list(params, signal) }),
+  video: (id: string) =>
+    queryOptions({ queryKey: ['videos', 'detail', id], queryFn: ({ signal }) => api.videos.get(id, signal) }),
+  editions: (videoId: string) =>
+    queryOptions({
+      queryKey: ['videos', 'detail', videoId, 'editions'],
+      queryFn: ({ signal }) => api.videos.editions(videoId, signal),
+    }),
+  order: (id: string) =>
+    queryOptions({ queryKey: ['orders', id], queryFn: ({ signal }) => api.orders.get(id, signal) }),
+  myCopies: () => queryOptions({ queryKey: ['me', 'copies'], queryFn: ({ signal }) => api.me.copies(signal) }),
+  myShipments: () => queryOptions({ queryKey: ['me', 'shipments'], queryFn: ({ signal }) => api.me.shipments(signal) }),
+  myVideos: () => queryOptions({ queryKey: ['me', 'videos'], queryFn: ({ signal }) => api.me.videos(signal) }),
+  myUploads: () => queryOptions({ queryKey: ['me', 'uploads'], queryFn: ({ signal }) => api.me.uploads(signal) }),
+  shipment: (id: string) =>
+    queryOptions({ queryKey: ['shipments', id], queryFn: ({ signal }) => api.shipments.get(id, signal) }),
+  warehouse: () =>
+    queryOptions({
+      queryKey: ['delivery', 'warehouse'],
+      queryFn: ({ signal }) => api.delivery.warehouse(signal),
+      // The warehouse does not move: one read serves every delivery form of the visit.
+      staleTime: Infinity,
+    }),
+};
+
+/**
+ * When a query last got an answer, good or bad: what a page's polling measures its limits from, so a failed poll moves
+ * the clock as a good one does. TanStack Query stamps a success with `dataUpdatedAt` and a failure with
+ * `errorUpdatedAt` (both `Date.now()` when the answer arrived), so the larger one is the latest answer. A query that
+ * has never been answered has both at 0.
+ */
+export function answeredAt(state: { dataUpdatedAt: number; errorUpdatedAt: number }): number {
+  return Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
+}

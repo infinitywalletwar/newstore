@@ -6,8 +6,9 @@ namespace NewStore.Messaging.Outbox;
 /// <summary>
 /// Liveness of the relay loop: <c>Unhealthy</c> when the last pass ended more than
 /// <c>3 × RelayInterval + ProduceTimeout</c> ago. A pass that fails because Kafka is down still ends, so an
-/// outage keeps this check <c>Healthy</c>; only a loop that is stuck or dead fails it. Kafka is deliberately
-/// in no readiness check.
+/// outage keeps this check <c>Healthy</c>; only a loop that is stuck or dead fails it. While the topics do not exist yet the
+/// relay waits and still stamps, so the check stays <c>Healthy</c>. Kafka is in no readiness check except <c>topics</c>, which is
+/// Unhealthy only until the topics have been made once (ADR 0008).
 /// </summary>
 public sealed class OutboxRelayHealthCheck(
     RelayHeartbeat heartbeat, IOptions<MessagingOptions> options, TimeProvider timeProvider) : IHealthCheck

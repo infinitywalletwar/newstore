@@ -18,6 +18,12 @@ public sealed class MessagingOptions
     /// <summary>How long Kafka may take to acknowledge a message before the relay counts it as failed (Confluent <c>MessageTimeoutMs</c>).</summary>
     public TimeSpan ProduceTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// How long one attempt to create the topics may take (the admin request's <c>RequestTimeout</c> and <c>OperationTimeout</c>).
+    /// The topic creator tries again after a pause, without a limit, so this only bounds one attempt.
+    /// </summary>
+    public TimeSpan TopicCreationTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     public int MaxHandlerAttempts { get; set; } = 3;
 
     /// <summary>

@@ -18,7 +18,7 @@ step="the front door is healthy"
 curl --fail --silent --show-error --retry "$retries" --retry-delay 2 --retry-all-errors --cacert "$ca" "$origin/healthz"
 
 step="the front door serves the app and an app route"
-# An app route is not a file: Nginx falls back to index.html, and the Angular router takes it from there.
+# An app route is not a file: Nginx falls back to index.html, and the app's router (React Router) takes it from there.
 for path in / /orders/x; do
   page="$(curl --fail --silent --show-error --cacert "$ca" "$origin$path")"
   grep -q '<app-root' <<<"$page"

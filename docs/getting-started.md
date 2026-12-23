@@ -26,7 +26,7 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | Docker is running, on arm64 | `docker version --format '{{.Server.Arch}}'` | `arm64` (Docker runs on OrbStack) |
 | gh account and scopes | `gh auth status` | account `infinitywalletwar`, with `project`, `repo` and `workflow` among the scopes |
 | Tools | `command -v jq curl nc` | three paths |
-| Node, for the Angular app (from Phase 1b) | `node --version` | `v26.` followed by any version; Angular 22.2 supports `>=26.0.0` |
+| Node, for the web app (from Phase 1b) | `node --version` | `v26.12.1` or later: `web/package.json` asks for `>=26.12.1`, the version CI uses |
 | FFmpeg, for Media's tests (from Phase 2) | `ffmpeg -version` | a first line starting with `ffmpeg version`; install it with `brew install ffmpeg` |
 | kind, Helm and kubectl (from Phase 5) | `kind version`, `helm version --short`, `kubectl version --client` | `kind v0.33.0`, `v4.3.2`, and a client `v1.33.9`. Nothing else is installed for Phase 5: any other tool runs in a container. |
 | Room for the cluster (from Phase 5) | `docker compose ls` and `docker ps` | The Compose project `newstore` is not running: the cluster uses the same ports and the same memory. Other projects' containers (`sql-labs`, `azure-local`) stay as they are. |

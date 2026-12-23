@@ -41,8 +41,13 @@ jobs:
           node-version: 26.12.1
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm test -- --watch=false
+      # --ignore-scripts: no package's install script runs (ADR 0037).
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      # Type-checks, bundles, and fails when the first load passes 500 kB or contains Leaflet, hls.js or the SignalR client
+      # (web/build/bundle-budget.ts).
       - run: npm run build
 
   charts:
