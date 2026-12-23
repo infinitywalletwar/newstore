@@ -152,6 +152,7 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
         { "DELETE", $"/api/uploads/{UploadId}", "media.test" },
         { "GET", "/api/me/uploads", "media.test" },
         { "POST", "/api/downloads", "media.test" },
+        { "GET", "/api/me/editions", "inventory.test" },
     };
 
     [Theory]
