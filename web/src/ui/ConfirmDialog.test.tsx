@@ -126,4 +126,32 @@ describe('confirm dialog', () => {
 
     await waitFor(() => expect(screen.getByTestId('row')).toHaveFocus());
   });
+
+  it('Opened_while_nothing_had_the_focus_it_closes_to_the_fallback', async () => {
+    // A dialog can open with the focus on <body>: a script opened it, or a pointer did without focusing the button.
+    function Page() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <p tabIndex={-1} data-testid="row">
+            The edition
+          </p>
+          {open && (
+            <ConfirmDialog
+              {...base}
+              onConfirm={() => {}}
+              onOpenChange={setOpen}
+              fallbackFocus={() => screen.getByTestId('row')}
+            />
+          )}
+        </>
+      );
+    }
+    render(<Page />);
+    expect(screen.getByTestId('cancel-end-sale')).toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.getByTestId('row')).toHaveFocus());
+  });
 });

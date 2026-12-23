@@ -177,7 +177,9 @@ export function Editions({ video }: { video: MyVideo }) {
       {dialog?.kind === 'end-sale' && dialogEdition && (
         <EndSaleDialog edition={dialogEdition} onClose={close} fallbackFocus={rowOfDialog} />
       )}
-      {dialog?.kind === 'copies' && dialogEdition && <SoldCopiesDialog edition={dialogEdition} onClose={close} />}
+      {dialog?.kind === 'copies' && dialogEdition && (
+        <SoldCopiesDialog edition={dialogEdition} onClose={close} fallbackFocus={rowOfDialog} />
+      )}
     </section>
   );
 }

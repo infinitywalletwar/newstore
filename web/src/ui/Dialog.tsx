@@ -82,7 +82,9 @@ export function Dialog({
           // Runs after the dialog left the page, so the page behind already shows what the dialog's action changed.
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            const back = opener.current instanceof HTMLElement && opener.current.isConnected ? opener.current : null;
+            // <body> as the opener means nothing had the focus: that is no place to return to.
+            const had = opener.current;
+            const back = had instanceof HTMLElement && had !== document.body && had.isConnected ? had : null;
             (back ?? fallbackFocus?.())?.focus();
           }}
           className={cx(

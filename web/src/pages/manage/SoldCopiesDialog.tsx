@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import type { CreatorEdition } from '../../api/models';
 import { queries } from '../../api/queries';
 import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
@@ -7,6 +6,7 @@ import { formatDateTime, formatLabel } from '../../ui/format';
 import { RefreshIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { Skeleton } from '../../ui/Skeleton';
+import type { EditionDialogProps } from './ChangeEditionDialog';
 import { copiesErrorMessage, copiesCount } from './messages';
 
 const COPY = 'flex items-baseline justify-between gap-3 rounded-md bg-raised px-3.5 py-2.5';
@@ -16,7 +16,7 @@ const COPY = 'flex items-baseline justify-between gap-3 rounded-md bg-raised px-
  * mounted only while it is open), never before. The buyer is not shown: Inventory sends a bare user id, and no API
  * turns it into a name.
  */
-export function SoldCopiesDialog({ edition, onClose }: { edition: CreatorEdition; onClose: () => void }) {
+export function SoldCopiesDialog({ edition, onClose, fallbackFocus }: EditionDialogProps) {
   const copies = useQuery(queries.editionCopies(edition.id));
 
   return (
@@ -28,6 +28,7 @@ export function SoldCopiesDialog({ edition, onClose }: { edition: CreatorEdition
         }
       }}
       title="Sold copies"
+      fallbackFocus={fallbackFocus}
       description={`The ${formatLabel(edition.format)} edition: ${copiesCount(edition.copiesSold)} sold, each with its number.`}
       footer={
         <Button variant="secondary" onClick={onClose}>
