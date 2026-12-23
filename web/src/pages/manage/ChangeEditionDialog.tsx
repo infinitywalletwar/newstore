@@ -9,6 +9,13 @@ import { formFieldErrors, useEditionDraft } from './edition-form';
 import { EditionFormDialog } from './EditionFormDialog';
 import { changeErrorMessage, copiesCount, editionMovedOn } from './messages';
 
+export interface EditionDialogProps {
+  edition: CreatorEdition;
+  onClose: () => void;
+  /** Where the focus goes after closing when the button that opened the dialog is gone (`Dialog`'s `fallbackFocus`). */
+  fallbackFocus?: () => HTMLElement | null | undefined;
+}
+
 /**
  * A new price, a new number of copies or both, for an edition nobody has reserved a copy of. Only what differs from the
  * edition is sent, so Save stays disabled until something does.
@@ -17,7 +24,7 @@ import { changeErrorMessage, copiesCount, editionMovedOn } from './messages';
  * page's read and this write: the answer is 409 `edition-locked` (or `sale-ended`). The form then says so, freezes, and
  * the row behind it is read again, so it shows the edition as it is now.
  */
-export function ChangeEditionDialog({ edition, onClose }: { edition: CreatorEdition; onClose: () => void }) {
+export function ChangeEditionDialog({ edition, onClose, fallbackFocus }: EditionDialogProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   // The edition as the dialog opened: what "changed" means, also while the row behind it is read again.
@@ -74,6 +81,7 @@ export function ChangeEditionDialog({ edition, onClose }: { edition: CreatorEdit
       saveLabel="Save"
       onSubmit={submit}
       onClose={onClose}
+      fallbackFocus={fallbackFocus}
     />
   );
 }

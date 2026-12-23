@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/endpoints';
-import type { CreatorEdition } from '../../api/models';
 import { queries } from '../../api/queries';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { formatLabel } from '../../ui/format';
 import { useToast } from '../../ui/Toast';
+import type { EditionDialogProps } from './ChangeEditionDialog';
 import { writeErrorMessage } from './messages';
 
 /** Buyers who reserved before the end still pay and get their number: "Pending reservations made earlier stay valid". */
@@ -24,7 +24,7 @@ function consequences(copiesLeft: number): string {
  * The question before the sale ends. Ending is final: Inventory sets `endedAt` and `copiesLeft = 0`, and no call reopens
  * a sale (EditionEndpoints.cs:168-190). On 200 the row shows Inventory's answer; a failure stays in the dialog.
  */
-export function EndSaleDialog({ edition, onClose }: { edition: CreatorEdition; onClose: () => void }) {
+export function EndSaleDialog({ edition, onClose, fallbackFocus }: EditionDialogProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const label = formatLabel(edition.format);
@@ -55,6 +55,7 @@ export function EndSaleDialog({ edition, onClose }: { edition: CreatorEdition; o
       confirmTestId="confirm-end-sale"
       cancelTestId="cancel-end-sale"
       errorTestId="end-sale-error"
+      fallbackFocus={fallbackFocus}
     />
   );
 }

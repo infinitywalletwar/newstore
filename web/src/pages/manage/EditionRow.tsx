@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { CreatorEdition } from '../../api/models';
 import {
   canEdit,
@@ -36,6 +36,8 @@ export interface EditionRowProps {
   onEdit: () => void;
   onEndSale: () => void;
   onShowCopies: () => void;
+  /** The row's element: the page moves the focus here when a dialog closes and the button that opened it is gone. */
+  ref?: Ref<HTMLLIElement>;
 }
 
 /**
@@ -43,7 +45,7 @@ export interface EditionRowProps {
  * large figure, then what was sold, what is left and what buyers hold, and at the end what the state allows: Edit
  * while nobody reserved a copy, End sale until it ended, Sold copies once one was sold.
  */
-export function EditionRow({ edition, onEdit, onEndSale, onShowCopies }: EditionRowProps) {
+export function EditionRow({ edition, onEdit, onEndSale, onShowCopies, ref }: EditionRowProps) {
   const state = editionState(edition);
   const held = copiesHeld(edition);
   const label = formatLabel(edition.format);
@@ -106,11 +108,15 @@ export function EditionRow({ edition, onEdit, onEndSale, onShowCopies }: Edition
 
   return (
     <li
+      ref={ref}
+      // Not a Tab stop, but it can be given the focus: after End sale the button that asked is gone, and the focus
+      // comes here instead of falling to the top of the page. The radius is the focus ring's.
+      tabIndex={-1}
       data-testid="creator-edition"
       data-edition-id={edition.id}
       data-format={edition.format}
       data-state={state}
-      className="animate-fade-in"
+      className="animate-fade-in rounded-lg"
     >
       {ended ? <div className={ENDED_SURFACE}>{content}</div> : <Card padding="none">{content}</Card>}
     </li>

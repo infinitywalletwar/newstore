@@ -31,10 +31,13 @@ export function CreateEditionDialog({
   video,
   onCreated,
   onClose,
+  fallbackFocus,
 }: {
   video: MyVideo;
   onCreated: (edition: CreatorEdition) => void;
   onClose: () => void;
+  /** Where the focus goes after closing when the button that opened the dialog is gone (`Dialog`'s `fallbackFocus`). */
+  fallbackFocus?: () => HTMLElement | null | undefined;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -86,6 +89,7 @@ export function CreateEditionDialog({
       saveLabel="Create edition"
       onSubmit={submit}
       onClose={onClose}
+      fallbackFocus={fallbackFocus}
     />
   );
 }

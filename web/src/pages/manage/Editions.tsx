@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { MyVideo } from '../../api/models';
 import { queries } from '../../api/queries';
 import { Button } from '../../ui/Button';
@@ -34,6 +34,12 @@ export function Editions({ video }: { video: MyVideo }) {
 
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const close = () => setDialog(null);
+  // Where the focus goes when a dialog closes and the button that opened it is gone (`Dialog`'s `fallbackFocus`): the
+  // edition's row after a sale ended or a change was refused, the header's New edition after the first edition replaced
+  // the empty state's.
+  const rowElements = useRef(new Map<string, HTMLLIElement>());
+  const newEditionButton = useRef<HTMLButtonElement>(null);
+  const rowOfDialog = () => (dialog && dialog.kind !== 'create' ? rowElements.current.get(dialog.editionId) : null);
   const dialogEdition = dialog && dialog.kind !== 'create' ? editionOf(dialog.editionId) : undefined;
 
   const [refreshing, setRefreshing] = useState(false);
@@ -47,8 +53,14 @@ export function Editions({ video }: { video: MyVideo }) {
     }
   };
 
+  // One of the two is on the page at a time: the empty state's while there is no edition, the header's after.
   const newEdition = (
-    <Button variant="primary" data-testid="new-edition" onClick={() => setDialog({ kind: 'create' })}>
+    <Button
+      ref={newEditionButton}
+      variant="primary"
+      data-testid="new-edition"
+      onClick={() => setDialog({ kind: 'create' })}
+    >
       New edition
     </Button>
   );
@@ -116,6 +128,13 @@ export function Editions({ video }: { video: MyVideo }) {
               return (
                 <EditionRow
                   key={id}
+                  ref={(element) => {
+                    if (element) {
+                      rowElements.current.set(id, element);
+                    } else {
+                      rowElements.current.delete(id);
+                    }
+                  }}
                   edition={row.data}
                   onEdit={open('change')}
                   onEndSale={open('end-sale')}
@@ -143,10 +162,15 @@ export function Editions({ video }: { video: MyVideo }) {
           video={video}
           onCreated={(edition) => setCreated((ids) => [...ids, edition.id])}
           onClose={close}
+          fallbackFocus={() => newEditionButton.current}
         />
       )}
-      {dialog?.kind === 'change' && dialogEdition && <ChangeEditionDialog edition={dialogEdition} onClose={close} />}
-      {dialog?.kind === 'end-sale' && dialogEdition && <EndSaleDialog edition={dialogEdition} onClose={close} />}
+      {dialog?.kind === 'change' && dialogEdition && (
+        <ChangeEditionDialog edition={dialogEdition} onClose={close} fallbackFocus={rowOfDialog} />
+      )}
+      {dialog?.kind === 'end-sale' && dialogEdition && (
+        <EndSaleDialog edition={dialogEdition} onClose={close} fallbackFocus={rowOfDialog} />
+      )}
       {dialog?.kind === 'copies' && dialogEdition && <SoldCopiesDialog edition={dialogEdition} onClose={close} />}
     </section>
   );

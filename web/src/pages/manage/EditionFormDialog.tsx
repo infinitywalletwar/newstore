@@ -25,6 +25,8 @@ export interface EditionFormDialogProps {
   saveLabel: string;
   onSubmit: () => void;
   onClose: () => void;
+  /** Where the focus goes after closing when the button that opened the dialog is gone (`Dialog`'s `fallbackFocus`). */
+  fallbackFocus?: () => HTMLElement | null | undefined;
 }
 
 /**
@@ -43,6 +45,7 @@ export function EditionFormDialog({
   saveLabel,
   onSubmit,
   onClose,
+  fallbackFocus,
 }: EditionFormDialogProps) {
   const formId = useId();
   return (
@@ -55,6 +58,7 @@ export function EditionFormDialog({
       }}
       title={title}
       description={description}
+      fallbackFocus={fallbackFocus}
       footer={
         <>
           <Button
