@@ -281,6 +281,46 @@ describe('mock api', () => {
     expect(call('GET /api/channels/ada-workshop').body).not.toHaveProperty('createdAt');
   });
 
+  it('Editing_my_channel_follows_catalogs_rules_and_its_pages_show_it', () => {
+    const { call } = setup();
+    const patch = (body: unknown, flags: Flag[] = []) => call('PATCH /api/me/channel', { flags, body });
+
+    // ChannelEndpoints.Validate: the name 1 to 80 characters once trimmed, the description at most 1000, one of them.
+    expect(patch({})).toMatchObject({
+      status: 400,
+      body: { errors: { request: ['name or description is required.'] } },
+    });
+    expect(patch({ name: ' ', description: 'x'.repeat(1001) })).toMatchObject({
+      status: 400,
+      body: {
+        type: 'urn:newstore:problem:validation',
+        errors: {
+          name: ['name must be 1 to 80 characters.'],
+          description: ['description must be at most 1000 characters.'],
+        },
+      },
+    });
+    expect(patch({ name: 'Mine' }, ['no-channel'])).toMatchObject({
+      status: 404,
+      body: { type: 'urn:newstore:problem:no-channel', title: 'You have no channel.' },
+    });
+    expect(patch({ name: 'Mine' }, ['signed-out']).status).toBe(401);
+
+    // Only the fields sent change, and the slug never does.
+    expect(patch({ name: '  Ada at Night ' })).toMatchObject({
+      status: 200,
+      body: {
+        name: 'Ada at Night',
+        slug: 'ada-workshop',
+        description: 'Bread, benches and things that take all night.',
+      },
+    });
+    // The mock has no cache: the channel's page and its videos' cards show the new name at once.
+    const page = call('GET /api/channels/ada-workshop').body as ChannelPage;
+    expect(page.name).toBe('Ada at Night');
+    expect(page.videos.items.map((v) => v.channel.name)).toEqual(['Ada at Night', 'Ada at Night']);
+  });
+
   it('Opening_a_channel_follows_catalogs_rules', () => {
     const { call } = setup();
     const open = (body: unknown, flags: Flag[] = ['no-channel']) => call('POST /api/channels', { flags, body });

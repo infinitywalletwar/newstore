@@ -108,6 +108,21 @@ function videoChangeErrors(body: { title?: unknown; description?: unknown }): Re
   }
   return errors;
 }
+/** Catalog's `ChannelEndpoints.Validate` for a change: the rules of open for each field sent, and at least one field. */
+function channelChangeErrors(body: { name?: unknown; description?: unknown }): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  if (body.name === undefined && body.description === undefined) {
+    errors['request'] = ['name or description is required.'];
+  }
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (body.name !== undefined && (name.length === 0 || name.length > 80)) {
+    errors['name'] = ['name must be 1 to 80 characters.'];
+  }
+  if (typeof body.description === 'string' && body.description.length > 1000) {
+    errors['description'] = ['description must be at most 1000 characters.'];
+  }
+  return errors;
+}
 /** Catalog's `Paging.Validate`: `page` from 1, `pageSize` 1 to 100 (20 when it is not given). */
 function paging(query: URLSearchParams): { page: number; pageSize: number } | { errors: Record<string, string[]> } {
   const page = query.has('page') ? Number(query.get('page')) : 1;
@@ -514,6 +529,28 @@ const ROUTES: [string, Handler][] = [
       return request.flags.has('no-channel') || !channel
         ? problem(404, 'no-channel', 'You have no channel.')
         : json(channel);
+    }),
+  ],
+  // Catalog's: only the fields sent change; the slug never does. Validation comes before the channel is looked up.
+  [
+    'PATCH /api/me/channel',
+    signedIn((request, _params, world) => {
+      const body = (request.body ?? {}) as { name?: unknown; description?: unknown };
+      const errors = channelChangeErrors(body);
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      const channel = world.channels.find((c) => c.id === world.myChannelId);
+      if (request.flags.has('no-channel') || !channel) {
+        return problem(404, 'no-channel', 'You have no channel.');
+      }
+      if (typeof body.name === 'string') {
+        channel.name = body.name.trim();
+      }
+      if (typeof body.description === 'string') {
+        channel.description = body.description;
+      }
+      return json(channel);
     }),
   ],
   ['GET /api/me/videos', signedIn(list((_request, _params, world) => json(world.myVideos.map(myVideoSummary))))],

@@ -32,20 +32,21 @@ A user with a channel opens it from the account menu (My channel, `my-channel-li
 
 ## Reads, writes and cache keys
 
-| Call                               | `api.*`            | `queries.*` and its key                                 | Used by                |
-| ---------------------------------- | ------------------ | ------------------------------------------------------- | ---------------------- |
-| `GET /api/me/videos`               | `me.videos`        | `myVideos()` `['me','videos']`                          | studio                 |
-| `GET /api/me/channel`              | `me.channel`       | `myChannel()` `['me','channel']`                        | studio, account menu   |
-| `GET /api/me/videos/{id}`          | `me.video`         | `myVideo(id)` `['me','videos',id]`                      | manage                 |
-| `GET /api/me/editions?videoId=`    | `me.editions`      | `myEditions(videoId)` `['me','editions',{videoId}]`     | manage                 |
-| `GET /api/me/uploads`              | `me.uploads`       | `myUploads()` `['me','uploads']`                        | studio, manage (draft) |
-| `GET /api/videos/{id}/editions`    | `videos.editions`  | `editions(videoId)` `['videos','detail',id,'editions']` | video                  |
-| `GET /api/editions/{id}/copies`    | `editions.copies`  | `editionCopies(id)` `['editions',id,'copies']`          | manage (sold copies)   |
-| `PATCH /api/videos/{id}`           | `videos.update`    | a mutation                                              | manage                 |
-| `POST /api/editions`               | `editions.create`  | a mutation                                              | manage                 |
-| `PATCH /api/editions/{id}`         | `editions.update`  | a mutation                                              | manage                 |
-| `POST /api/editions/{id}/end-sale` | `editions.endSale` | a mutation                                              | manage                 |
-| `GET /api/channels/{slug}?page=`   | `channels.get`     | `channel({ slug, page })` `['channels',slug,{page}]`    | channel                |
+| Call                               | `api.*`            | `queries.*` and its key                                 | Used by                                   |
+| ---------------------------------- | ------------------ | ------------------------------------------------------- | ----------------------------------------- |
+| `GET /api/me/videos`               | `me.videos`        | `myVideos()` `['me','videos']`                          | studio                                    |
+| `GET /api/me/channel`              | `me.channel`       | `myChannel()` `['me','channel']`                        | studio, account menu, channel (signed in) |
+| `PATCH /api/me/channel`            | `me.updateChannel` | a mutation                                              | channel (its owner)                       |
+| `GET /api/me/videos/{id}`          | `me.video`         | `myVideo(id)` `['me','videos',id]`                      | manage                                    |
+| `GET /api/me/editions?videoId=`    | `me.editions`      | `myEditions(videoId)` `['me','editions',{videoId}]`     | manage                                    |
+| `GET /api/me/uploads`              | `me.uploads`       | `myUploads()` `['me','uploads']`                        | studio, manage (draft)                    |
+| `GET /api/videos/{id}/editions`    | `videos.editions`  | `editions(videoId)` `['videos','detail',id,'editions']` | video                                     |
+| `GET /api/editions/{id}/copies`    | `editions.copies`  | `editionCopies(id)` `['editions',id,'copies']`          | manage (sold copies)                      |
+| `PATCH /api/videos/{id}`           | `videos.update`    | a mutation                                              | manage                                    |
+| `POST /api/editions`               | `editions.create`  | a mutation                                              | manage                                    |
+| `PATCH /api/editions/{id}`         | `editions.update`  | a mutation                                              | manage                                    |
+| `POST /api/editions/{id}/end-sale` | `editions.endSale` | a mutation                                              | manage                                    |
+| `GET /api/channels/{slug}?page=`   | `channels.get`     | `channel({ slug, page })` `['channels',slug,{page}]`    | channel                                   |
 
 ### One read for a video's editions
 
@@ -172,6 +173,10 @@ Catalog's `GET /api/me/channel` (`src/Services/Catalog/Channels/ChannelEndpoints
 
 **The account menu** has My channel, a link to `/channels/{slug}`, for a user whose read answered; a user without a channel, and a read that failed, get no item. `UserMenu` is a lazy chunk mounted for a signed-in user, and it asks when it is first shown rather than when it opens, so the item is there when the menu is; a signed-out visitor asks nothing. The item is Radix's `DropdownMenu.Item` rendered as the router's `<Link>` (`asChild`): Enter on the trigger opens the menu on it ("opens the dropdown menu and focuses the first item", [Radix, Dropdown Menu, Keyboard Interactions](https://www.radix-ui.com/primitives/docs/components/dropdown-menu#keyboard-interactions)), and Enter follows it (`AppShell.test.tsx`, `My_channel_opens_with_the_keyboard`).
 
+**A channel's page for its owner.** For a signed-in visitor the channel's page also reads `myChannel()`; when it is this channel (by id), the header says "Your channel" (`channel-owner`) and offers Edit channel and a link to the studio. A signed-out visitor asks nothing, and a user without a channel or with another one sees the page as anyone does. For the owner the header's name and description come from `myChannel()`, read straight from Catalog's database, not from the channel's page, which a Catalog copy can hold for up to a minute (ADR 0009): the owner sees their own edit at once.
+
+Edit channel is a dialog with Catalog's limits for opening a channel (`ChannelEndpoints.Validate`; `Channel.NameMaxLength` 80, `Channel.DescriptionMaxLength` 1000): the inputs' `maxlength`, "A channel needs a name." when the name is emptied, and Save disabled until something differs. Only what changed is sent (`PATCH /api/me/channel`, Catalog's `UpdateChannelRequest`); there is no slug, because a channel's address never changes. Catalog answers the channel as it is now: it goes into `myChannel()`'s cache, and the channel's pages (`['channels', slug]`) are read again for their cards. A validation problem shows at its fields; 404 `no-channel`, any other 4xx's title, or "Could not save the channel. Try again." show in `edit-channel-error`; a 401 shows nothing of its own. The dialog says once that the header shows the change at once and that elsewhere (the cards under it, the videos' pages) and for visitors the old text can show for up to a minute.
+
 ## A channel's page
 
 `GET /api/channels/{slug}?page=` (`src/Services/Catalog/Channels/ChannelEndpoints.cs:25-52`) answers the channel (`id`, `name`, `slug`, `description`) and `videos`, a `PagedResult` of its published videos, newest first (`VideoQueries.cs:44-54`), 20 to a page (`Paging.cs:9`). An unknown slug is a 404 "Channel not found." (line 48). The page keeps `page` in the address and shows the grid with `VideoCard channelLink={false}` and `Pager`, as the home page does.
@@ -246,15 +251,23 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 
 ### A channel (`src/pages/channel/`) and the links to it
 
-| Id                    | Element                                 | Notes                                                                                                                |
-| --------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `channel-title`       | the channel's name, the page's `<h1>`   | `channel-name` is taken: it is the studio's input.                                                                   |
-| `channel-about`       | the channel's description               | Absent when the description is empty.                                                                                |
-| `channel-video-count` | "24 videos"                             | `videos.total`.                                                                                                      |
-| `channel-not-found`   | "No such channel."                      | A 404.                                                                                                               |
-| `channel-first-page`  | link to the first page                  | On a page number past the last one.                                                                                  |
-| `video-card`          | each video                              | The shared card, with no `channel-link` here.                                                                        |
-| `channel-link`        | a channel's name that leads to its page | On a home card, on the video page, and once per row of My copies (from the read of the video the row already makes). |
+| Id                         | Element                                        | Notes                                                                                                                |
+| -------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `channel-title`            | the channel's name, the page's `<h1>`          | `channel-name` is taken: it is the studio's input.                                                                   |
+| `channel-about`            | the channel's description                      | Absent when the description is empty.                                                                                |
+| `channel-video-count`      | "24 videos"                                    | `videos.total`.                                                                                                      |
+| `channel-not-found`        | "No such channel."                             | A 404.                                                                                                               |
+| `channel-owner`            | "Your channel", beside Edit channel and Studio | Only for the signed-in owner (`GET /api/me/channel` is this channel, by id).                                         |
+| `edit-channel`             | Edit channel                                   | Opens the dialog below; the focus returns here when it closes.                                                       |
+| `edit-channel-form`        | the edit `<form>`                              | In a `Dialog`, which starts in the name.                                                                             |
+| `edit-channel-name`        | the name `<input>`                             | `maxlength` 80. "A channel needs a name." when emptied.                                                              |
+| `edit-channel-description` | the description `<textarea>`                   | `maxlength` 1000.                                                                                                    |
+| `save-channel`             | Save                                           | Disabled while the name is blank or nothing changed; busy while it is sent.                                          |
+| `cancel-edit-channel`      | Cancel                                         | Disabled while the edit is sent.                                                                                     |
+| `edit-channel-error`       | the failed edit's message                      | `role="alert"`.                                                                                                      |
+| `channel-first-page`       | link to the first page                         | On a page number past the last one.                                                                                  |
+| `video-card`               | each video                                     | The shared card, with no `channel-link` here.                                                                        |
+| `channel-link`             | a channel's name that leads to its page        | On a home card, on the video page, and once per row of My copies (from the read of the video the row already makes). |
 
 ## The mock
 
@@ -262,4 +275,4 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 
 ## Not in this slice
 
-What a full creator admin needs and no API offers is listed in `.superpowers/sdd/creator-tools/backend-gaps.md` (outside the worktree): sales beyond Inventory's count (money per day, refunds, a currency), deleting a video, my channel, server-side filters.
+What a full creator admin needs and no API offers is listed in `.superpowers/sdd/creator-tools/backend-gaps.md` (outside the worktree): sales beyond Inventory's count (money per day, refunds, a currency), deleting a video, a channel's picture, server-side filters.

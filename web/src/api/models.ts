@@ -40,6 +40,16 @@ export interface MyChannel extends Channel {
   createdAt: string;
 }
 
+/** `PATCH /api/me/channel` (Catalog's `UpdateChannelRequest`): a field left out stays. No slug: an address never changes. */
+export interface ChannelChange {
+  name?: string;
+  description?: string;
+}
+
+/** Catalog's limits for a channel's text, on open and on change (`Channel.NameMaxLength`, `Channel.DescriptionMaxLength`). */
+export const CHANNEL_NAME_MAX = 80;
+export const CHANNEL_DESCRIPTION_MAX = 1000;
+
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;

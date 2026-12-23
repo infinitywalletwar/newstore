@@ -201,11 +201,11 @@ describe('my channel in the account menu', () => {
     const item = await screen.findByRole('menuitem', { name: 'My channel' });
     expect(item).toHaveAttribute('data-testid', 'my-channel-link');
     expect(item).toHaveAttribute('href', '/channels/ann-bakes');
+    // The menu asked once, when it was first shown: not again when it opened.
+    expect(fake.calls(MY_CHANNEL)).toHaveLength(1);
     await user.click(item);
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/channels/ann-bakes'));
-    // The menu asked once, when it was first shown: not again when it opened.
-    expect(fake.calls(MY_CHANNEL)).toHaveLength(1);
   });
 
   it('My_channel_opens_with_the_keyboard', async () => {

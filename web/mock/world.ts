@@ -416,6 +416,8 @@ export function createWorld(now: () => number = Date.now): World {
 
 /** Every published video, newest first: the other creators' and the visitor's own published ones. */
 export function catalogVideos(world: World): VideoDetails[] {
+  // Ada's channel as it is now: Edit channel can have renamed it.
+  const ownChannel = world.channels.find((c) => c.id === OWN_CHANNEL.id) ?? OWN_CHANNEL;
   const own = world.myVideos.flatMap((video): VideoDetails[] =>
     video.status === 'Published' && video.publishedAt
       ? [
@@ -425,7 +427,7 @@ export function catalogVideos(world: World): VideoDetails[] {
             description: video.description,
             durationSeconds: 754,
             publishedAt: video.publishedAt,
-            channel: channelRef(OWN_CHANNEL),
+            channel: channelRef(ownChannel),
             thumbnailUrl: video.thumbnailUrl,
             playbackUrl: TEST_STREAM,
           },

@@ -1,5 +1,6 @@
 import { http } from './http';
 import type {
+  ChannelChange,
   ChannelPage,
   CreatorEdition,
   DeliveryDetails,
@@ -82,6 +83,8 @@ export const api = {
     videos: (signal?: Signal) => http.get<MyVideo[]>('/api/me/videos', { signal }),
     /** My channel (Catalog), or 404 `no-channel` for a user who has not opened one. */
     channel: (signal?: Signal) => http.get<MyChannel>('/api/me/channel', { signal }),
+    /** Changes my channel's name, description or both; answers the channel as it is now. 404 `no-channel`. */
+    updateChannel: (change: ChannelChange) => http.patch<MyChannel>('/api/me/channel', change),
     /** One of my videos, a draft included (Catalog). 404 for someone else's video and for an unknown id. */
     video: (id: string, signal?: Signal) => http.get<MyVideoDetails>(`/api/me/videos/${id}`, { signal }),
     /** My editions of one video with their sales figures and totals (Inventory, ADR 0038). Newest first. */
