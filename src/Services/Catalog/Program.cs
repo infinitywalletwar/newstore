@@ -6,6 +6,7 @@ using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
 using NewStore.Catalog.Seed;
 using NewStore.Catalog.Videos;
+using NewStore.Contracts.Catalog;
 using NewStore.Contracts.Inventory;
 using NewStore.Contracts.Media;
 using NewStore.Messaging;
@@ -30,6 +31,7 @@ builder.Services.AddOptions<CatalogOptions>()
 builder.AddPostgresDatabase<CatalogDbContext>("Catalog");
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.AddMessaging<CatalogDbContext>(m => m
+    .AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)
     .AddTopic(EditionSnapshot.Topic, EditionSnapshot.Partitions)
     .AddHandler<EditionSnapshot, EditionSnapshotHandler>(EditionSnapshot.Topic)
     .AddTopic(VideoPublished.Topic, VideoPublished.Partitions)
