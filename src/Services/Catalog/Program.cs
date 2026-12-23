@@ -28,6 +28,9 @@ builder.Services.AddOptions<CatalogOptions>()
     .PostConfigure(o => o.MediaBaseUrl = o.MediaBaseUrl.TrimEnd('/'))
     .Validate(o => Uri.TryCreate(o.MediaBaseUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https",
         "Catalog:MediaBaseUrl must be an absolute http or https URL: every playback and thumbnail URL starts with it.")
+    // PeriodicTimer takes a period of 1 ms or more.
+    .Validate(o => o.SnapshotPassInterval >= TimeSpan.FromMilliseconds(1),
+        "Catalog:SnapshotPassInterval must be at least 1 ms: it is how often the snapshot pass runs.")
     .ValidateOnStart();
 builder.AddPostgresDatabase<CatalogDbContext>("Catalog");
 builder.Services.TryAddSingleton(TimeProvider.System);
