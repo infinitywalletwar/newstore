@@ -266,12 +266,21 @@ describe('a video, managed', () => {
   });
 
   it('The_video_shows_its_sales_totals_and_says_what_test_revenue_is', async () => {
-    fakeStudio();
+    const api = fakeStudio();
+    // Figures no arithmetic of the page could make: totals that are not the rows' sums (59 copies, 1,259.63), and a
+    // row whose revenue is not its price × its copies sold (19.99 × 37 = 739.63). The page shows what Inventory sent.
+    api.on(
+      MY_EDITIONS,
+      json({
+        editions: [OPEN, { ...LOCKED, revenue: 700 }, SOLD_OUT, ENDED],
+        totals: { copiesSold: 61, revenue: 1300 },
+      }),
+    );
     renderManage();
 
-    // Inventory's totals, not a sum the page makes: 37 + 10 + 12 copies, 739.63 + 490 + 30.
-    expect(await screen.findByTestId('sales-total-sold')).toHaveTextContent('Copies sold59');
-    expect(screen.getByTestId('sales-total-revenue')).toHaveTextContent('Test revenue1,259.63');
+    expect(await screen.findByTestId('sales-total-sold')).toHaveTextContent('Copies sold61');
+    expect(screen.getByTestId('sales-total-revenue')).toHaveTextContent('Test revenue1,300.00');
+    expect(within(await rowOf(LOCKED.id)).getByTestId('edition-revenue')).toHaveTextContent('Test revenue700.00');
     expect(screen.getByTestId('sales-revenue-note')).toHaveTextContent(
       'Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its buyer’s payment succeeded.',
     );
