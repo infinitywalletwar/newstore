@@ -81,6 +81,21 @@ public class ChannelCreationTests(SeededCatalogAppFactory factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Too_long_description_is_400()
+    {
+        using var client = ClientFor(Guid.NewGuid());
+
+        var tooLong = await client.PostAsJsonAsync(
+            "/channels", new CreateChannelRequest("Wordy", "wordy-channel", new string('d', Channel.DescriptionMaxLength + 1)), Ct);
+        var limit = await client.PostAsJsonAsync(
+            "/channels", new CreateChannelRequest("Wordy", "wordy-channel", new string('d', Channel.DescriptionMaxLength)), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        Assert.Equal("urn:newstore:problem:validation", (await tooLong.Content.ReadFromJsonAsync<Problem>(Ct))!.Type);
+        Assert.Equal(HttpStatusCode.Created, limit.StatusCode);
+    }
+
+    [Fact]
     public async Task Anonymous_cannot_open_a_channel()
     {
         using var client = factory.CreateClient();

@@ -1,6 +1,9 @@
+using System.ComponentModel;
+using System.Globalization;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
 using NewStore.Messaging;
@@ -12,6 +15,9 @@ public static partial class EditionEndpoints
 {
     public const int MaxCopies = 10_000;
 
+    /// <summary>The largest price the column <c>numeric(10,2)</c> holds: ten digits, two of them after the point.</summary>
+    public const decimal MaxPrice = 99_999_999.99m;
+
     public static IEndpointRouteBuilder MapEditionEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/editions");
@@ -22,6 +28,14 @@ public static partial class EditionEndpoints
         group.MapGet("/{id:guid}/copies", GetCopiesAsync).RequireAuthorization(Policies.SignedIn);
         group.MapPatch("/{id:guid}", UpdateAsync).RequireAuthorization(Policies.SignedIn);
         group.MapPost("/{id:guid}/end-sale", EndSaleAsync).RequireAuthorization(Policies.SignedIn);
+
+        // The creator is the token's subject, never a parameter: the query starts from it, so there is no one else's id to try.
+        routes.MapGet("/me/editions", ListMineAsync)
+            .RequireAuthorization(Policies.SignedIn)
+            .WithSummary("Every edition the caller created, across their videos, with its sales figures.")
+            .WithDescription(
+                "Newest first, not paged. Figures are Inventory's, read now: a copy is sold when its reservation is confirmed "
+                + "after the payment succeeded, and revenue is copiesSold × price.");
         return routes;
     }
 
@@ -107,6 +121,17 @@ public static partial class EditionEndpoints
         await db.Editions.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct) is { } edition
             ? Results.Ok(EditionResponse.From(edition))
             : Problems.NotFound("Edition");
+
+    /// <summary>Returns <see cref="Ok{TValue}"/> rather than <see cref="IResult"/>, so the OpenAPI document gets the response's schema.</summary>
+    private static async Task<Ok<MyEditionsResponse>> ListMineAsync(
+        ClaimsPrincipal user, InventoryDbContext db, CancellationToken ct,
+        [Description("Only the editions of this video. A video that is not the caller's matches nothing.")] Guid? videoId = null)
+    {
+        var rows = await EditionQueries.OfCreator(db, user.UserId(), videoId).ToListAsync(ct);
+        var editions = rows.Select(r => MyEditionResponse.From(r.Edition, r.CopiesHeld)).ToList();
+        var totals = new MyEditionsTotals(editions.Sum(e => e.CopiesSold), editions.Sum(e => e.Revenue));
+        return TypedResults.Ok(new MyEditionsResponse(editions, totals));
+    }
 
     private static async Task<IResult> GetCopiesAsync(
         Guid id, ClaimsPrincipal user, IAuthorizationService authorization, InventoryDbContext db, CancellationToken ct)
@@ -197,10 +222,7 @@ public static partial class EditionEndpoints
             errors["request"] = ["price or copies is required."];
         }
 
-        if (request.Price < 0)
-        {
-            errors["price"] = ["price must not be negative."];
-        }
+        ValidatePrice(request.Price, errors);
 
         if (request.Copies is < 1 or > MaxCopies)
         {
@@ -224,10 +246,7 @@ public static partial class EditionEndpoints
             errors["format"] = [$"format must be one of: {string.Join(", ", Enum.GetNames<EditionFormat>())}."];
         }
 
-        if (request.Price < 0)
-        {
-            errors["price"] = ["price must not be negative."];
-        }
+        ValidatePrice(request.Price, errors);
 
         if (request.Copies is < 1 or > MaxCopies)
         {
@@ -235,5 +254,25 @@ public static partial class EditionEndpoints
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// The price must fit the column <c>numeric(10,2)</c>. PostgreSQL would round a third decimal away without a word and refuse
+    /// a ninth digit before the point with an error, which reached the caller as a 500. Both are the caller's mistake: a 400.
+    /// </summary>
+    private static void ValidatePrice(decimal? price, Dictionary<string, string[]> errors)
+    {
+        if (price < 0)
+        {
+            errors["price"] = ["price must not be negative."];
+        }
+        else if (price > MaxPrice)
+        {
+            errors["price"] = [string.Create(CultureInfo.InvariantCulture, $"price must be at most {MaxPrice}.")];
+        }
+        else if (price is { } value && decimal.Round(value, 2) != value)
+        {
+            errors["price"] = ["price must have at most two decimal places."];
+        }
     }
 }

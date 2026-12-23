@@ -17,7 +17,7 @@ namespace NewStore.Inventory.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -118,6 +118,9 @@ namespace NewStore.Inventory.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_editions");
+
+                    b.HasIndex("CreatorId")
+                        .HasDatabaseName("ix_editions_creator_id");
 
                     b.ToTable("editions", null, t =>
                         {

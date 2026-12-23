@@ -83,6 +83,34 @@ public static class VideoQueries
         return [.. rows.Select(r => new MyVideo(r.Id, r.Title, r.Status.ToString(), r.CreatedAt, r.PublishedAt, r.ThumbnailUrl))];
     }
 
+    /// <summary>
+    /// One of the videos of the channel <paramref name="creatorId"/> owns, in any status. Someone else's video is not found,
+    /// the same as an unknown id.
+    /// </summary>
+    public static async Task<MyVideoDetails?> FindMineAsync(
+        CatalogDbContext db, string mediaBaseUrl, Guid creatorId, Guid id, CancellationToken ct)
+    {
+        var row = await (from v in db.Videos
+                         join c in db.Channels on v.ChannelId equals c.Id
+                         where v.Id == id && c.CreatorId == creatorId
+                         select new
+                         {
+                             v.Id,
+                             v.Title,
+                             v.Description,
+                             v.Status,
+                             v.CreatedAt,
+                             v.PublishedAt,
+                             v.DurationSeconds,
+                             ThumbnailUrl = v.ThumbnailPath == null ? null : mediaBaseUrl + "/" + v.ThumbnailPath,
+                             PlaybackUrl = v.PlaylistPath == null ? null : mediaBaseUrl + "/" + v.PlaylistPath,
+                         }).FirstOrDefaultAsync(ct);
+        return row is null
+            ? null
+            : new MyVideoDetails(row.Id, row.Title, row.Description, row.Status.ToString(), row.CreatedAt, row.PublishedAt,
+                row.DurationSeconds, row.ThumbnailUrl, row.PlaybackUrl);
+    }
+
     private static async Task<PagedResult<TOut>> PageOfAsync<TIn, TOut>(
         IQueryable<TIn> ordered, System.Linq.Expressions.Expression<Func<TIn, TOut>> select,
         int page, int pageSize, CancellationToken ct)
