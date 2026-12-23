@@ -737,6 +737,10 @@ jobs:
             -c:a aac -b:a 128k /out/sample.mp4
           head -c 2097152 /dev/urandom > tests/e2e/fixtures/broken.mp4
           ls -l tests/e2e/fixtures
+      - name: Show the runner's CPU
+        # The job's time depends on it: kind-smoke's burst is slower on some CPU models than on others (#102); the job's
+        # set-up log names the cloud.
+        run: lscpu | grep -E '^(Model name|CPU\(s\)):'
       - name: Run the browser tests
         # checkout.spec.ts, delivery.spec.ts (the courier's live updates over the hub's WebSocket, through Envoy),
         # video.spec.ts and trace.spec.ts (one purchase is one trace from front-door to Delivery).
@@ -761,16 +765,21 @@ jobs:
       - name: The gateway refuses a flood, with two gateway pods
         # tests/smoke/flood.sh: 400 anonymous searches, 100 at a time, from one address. Each gateway pod has its own token
         # bucket (ADR 0025), and the script's arithmetic is for two (2 x (60 + 20 x seconds), well under 400). The HPA may
-        # have added a third copy for the browser tests (2 to 3 by CPU, ADR 0035) and removes it only after its 300 s
-        # window, so first wait, up to 7 minutes, until it wants two and two are ready. The e2e values leave the limiter
-        # on; values-load.yaml turns it off.
+        # have added a third copy for the browser tests (2 to 3 by CPU, ADR 0035; it had in the first run, 51379330021)
+        # and removes it only after its 300 s window, so first wait, up to 7 minutes, until the HPA wants two and exactly
+        # two gateway pods exist, both Ready: a pod that is still terminating may still be sent requests during its preStop
+        # sleep. The e2e values leave the limiter on; values-load.yaml turns it off.
         run: |
           two() {
             [ "$(kubectl -n newstore get hpa gateway -o jsonpath='{.status.desiredReplicas}')" = 2 ] \
-              && [ "$(kubectl -n newstore get deploy gateway -o jsonpath='{.status.readyReplicas}')" = 2 ]
+              && kubectl -n newstore get pods -l app.kubernetes.io/name=gateway,app.kubernetes.io/component=api -o json | jq -e '
+                (.items | length) == 2
+                and all(.items[]; .metadata.deletionTimestamp == null
+                  and any(.status.conditions[]?; .type == "Ready" and .status == "True"))' > /dev/null
           }
           for _ in $(seq 42); do two && break; sleep 10; done
           kubectl -n newstore get hpa gateway
+          kubectl -n newstore get pods -l app.kubernetes.io/name=gateway,app.kubernetes.io/component=api -o wide
           two
           tests/smoke/flood.sh https://localhost:8443 ca.crt
       - name: Show the disk at the end
