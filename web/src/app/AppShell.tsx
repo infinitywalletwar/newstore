@@ -6,6 +6,7 @@ import { cx } from '../ui/cx';
 import { DiscIcon, FilmIcon, HomeIcon, LogoMark } from '../ui/icons';
 import { Notice } from '../ui/Notice';
 import { Skeleton } from '../ui/Skeleton';
+import { useSignInFlag } from './use-sign-in-flag';
 
 // Lazy: only a signed-in user needs the menu, and Radix's dropdown with its positioning code is the largest thing the
 // shell would otherwise put in the first load (`npm run build` prints the size of the UserMenu chunk).
@@ -15,14 +16,15 @@ const UserMenu = lazy(async () => ({ default: (await import('./UserMenu')).UserM
 const FRAME = 'gutter mx-auto w-full max-w-[100rem]';
 
 /**
- * The frame around every page: the header with the brand, the navigation and the user, the session notice, and the
- * page itself in `<main>`.
+ * The frame around every page: the header with the brand, the navigation and the user, the session notice, the notice
+ * for a sign-in that did not finish, and the page itself in `<main>`.
  *
  * Each `data-testid` exists once. The navigation is one `<nav>` that CSS moves: a tab bar on the bottom edge of a
  * phone, links in the header from `md` up. Two copies (one hidden) would make `getByTestId('studio-link')` ambiguous.
  */
 export function AppShell() {
   const { user, ready, notice, isSignedIn } = useSession();
+  const signInFlag = useSignInFlag();
   // Asks the gateway who is signed in, once: `load` returns the same promise to every caller (the guard is another).
   useEffect(() => void session.load(), []);
   return (
@@ -103,6 +105,30 @@ export function AppShell() {
           >
             {notice}
           </Notice>
+        </div>
+      )}
+
+      {/* After the session answered, and only to someone signed out: the Back button can post a callback again after a
+          sign-in that worked, and the gateway then says "failed" to a browser whose session is fine. */}
+      {signInFlag && ready && !isSignedIn && (
+        <div className={cx(FRAME, 'pt-4')}>
+          {signInFlag === 'failed' ? (
+            <Notice
+              tone="warning"
+              data-testid="sign-in-notice"
+              action={
+                <Button size="sm" onClick={() => session.signIn()}>
+                  Sign in
+                </Button>
+              }
+            >
+              Sign-in did not finish. Try again.
+            </Notice>
+          ) : (
+            <Notice tone="info" data-testid="sign-in-notice">
+              Sign-in was cancelled.
+            </Notice>
+          )}
         </div>
       )}
 
