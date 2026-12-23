@@ -105,6 +105,31 @@ internal sealed partial class Browser
     /// </summary>
     public async Task<HttpResponseMessage> SignInAsync(string username, string returnUrl = "/")
     {
+        var posted = await SubmitCredentialsAsync(username, returnUrl);
+        if (posted.StatusCode == HttpStatusCode.OK)
+        {
+            var (action, fields) = await ReadFormPostAsync(posted);
+            posted = await SendAsync(HttpMethod.Post, action, content: new FormUrlEncodedContent(fields));
+        }
+
+        Assert.Equal(HttpStatusCode.Found, posted.StatusCode);
+        return await FollowAsync(posted, posted.RequestMessage!.RequestUri!);
+    }
+
+    /// <summary>
+    /// The sign-in up to Keycloak's <c>form_post</c> page, without posting it: returns the hidden fields (the code and the state)
+    /// the page's script would post to <c>/signin-oidc</c>, so a test can change them or post them from another browser.
+    /// </summary>
+    public async Task<Dictionary<string, string>> CallbackFieldsAsync(string username)
+    {
+        var page = await SubmitCredentialsAsync(username, "/");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        return (await ReadFormPostAsync(page)).Fields;
+    }
+
+    /// <summary><c>/auth/login</c> to Keycloak's form, and the form posted with the user's name and password. Returns Keycloak's answer.</summary>
+    private async Task<HttpResponseMessage> SubmitCredentialsAsync(string username, string returnUrl)
+    {
         var start = await GetAsync($"/auth/login?returnUrl={Uri.EscapeDataString(returnUrl)}");
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         var loginPage = await FollowAsync(start, start.RequestMessage!.RequestUri!);
@@ -118,21 +143,14 @@ internal sealed partial class Browser
             ["username"] = username,
             ["password"] = RealmFile.UserPassword(username),
         });
-        var posted = await SendAsync(HttpMethod.Post, action, content: credentials);
-        if (posted.StatusCode == HttpStatusCode.OK)
-        {
-            posted = await SubmitFormPostAsync(posted);
-        }
-
-        Assert.Equal(HttpStatusCode.Found, posted.StatusCode);
-        return await FollowAsync(posted, posted.RequestMessage!.RequestUri!);
+        return await SendAsync(HttpMethod.Post, action, content: credentials);
     }
 
     /// <summary>
     /// Keycloak's answer in <c>form_post</c> mode: a page whose script posts a form of hidden fields (the code and the state) to the
-    /// gateway's <c>/signin-oidc</c>. Posts those fields there, as the page's script would, and returns the gateway's response.
+    /// gateway's <c>/signin-oidc</c>. Returns where the form posts and its fields, as the page's script would send them.
     /// </summary>
-    private async Task<HttpResponseMessage> SubmitFormPostAsync(HttpResponseMessage page)
+    private async Task<(string Action, Dictionary<string, string> Fields)> ReadFormPostAsync(HttpResponseMessage page)
     {
         var html = await page.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         var action = WebUtility.HtmlDecode(FormAction().Match(html).Groups[1].Value);
@@ -143,7 +161,7 @@ internal sealed partial class Browser
         var fields = HiddenInput().Matches(html).ToDictionary(
             input => WebUtility.HtmlDecode(Attribute(input.Value, "name")),
             input => WebUtility.HtmlDecode(Attribute(input.Value, "value")));
-        return await SendAsync(HttpMethod.Post, action, content: new FormUrlEncodedContent(fields));
+        return (action, fields);
     }
 
     private static string Attribute(string tag, string name) =>

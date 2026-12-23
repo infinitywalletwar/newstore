@@ -59,6 +59,7 @@ public static class GatewayAuthExtensions
         services.AddOptions<KeyManagementOptions>().Configure<IConnectionMultiplexer>((keys, redis) =>
             keys.XmlRepository = new RedisXmlRepository(() => redis.GetDatabase(), "newstore:data-protection-keys"));
         services.AddSingleton<RedisTicketStore>();
+        services.AddSingleton<SignInFailure>();
         services.TryAddSingleton(TimeProvider.System);
 
         // Bearer requests: JwtBearer, from AddNewStoreAuth. The gateway only passes the token on, so it does not check the audience;
@@ -110,7 +111,13 @@ public static class GatewayAuthExtensions
             .Configure<IOptions<GatewayOptions>>((cookie, gateway) => ConfigureSessionCookie(cookie.Cookie, gateway.Value.SecureCookies));
         services.AddOptions<OpenIdConnectOptions>(OidcScheme)
             .Configure<IOptions<OidcOptions>, IOptions<GatewayOptions>>((oidc, settings, gateway) =>
-                ConfigureOidc(oidc, settings.Value, gateway.Value.SecureCookies));
+                ConfigureOidc(oidc, settings.Value, gateway.Value.SecureCookies))
+            // A callback that does not end in a session goes back to the app with a short reason, never a 500.
+            .Configure<SignInFailure>((oidc, failure) =>
+            {
+                oidc.Events.OnRemoteFailure = failure.OnRemoteFailure;
+                oidc.Events.OnAccessDenied = failure.OnAccessDenied;
+            });
 
         // Refreshes the user's access token shortly before it expires. The challenge scheme is named because the default one is
         // the policy scheme above, which has no OpenID Connect options.

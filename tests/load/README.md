@@ -2,7 +2,7 @@
 
 ## rollout.js: a steady load while pods are replaced (Phase 5, ADR 0034)
 
-50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
+50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. `RATE` and `DURATION` change the rate and the length; `deploy/kind/autoscaling-proof.sh` runs it at 200 a second to make an HPA act (ADR 0035), with two VUs for each request a second. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
 
 - `deploy/kind/rollout-proof.sh`: a rolling restart of `gateway` and `catalog`;
 - `deploy/kind/check-consumer-stop.sh`: one pod of `orders` and one of `delivery` deleted;
@@ -30,6 +30,39 @@ Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 | Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
 
 The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain, whose cause is not known yet (#258). The drain runs nightly, not on pull requests (ADR 0034).
+
+## last-copy.js on kind (Phase 5, ADR 0036)
+
+kind runs the script twice, with two copies of Orders and of Inventory and the same lighter load, from two places (the owner, 2026-12-21; ADR 0036):
+
+| Run | From | Gates on |
+|---|---|---|
+| `deploy/kind/k6-front-door.sh last-copy.js -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000` | k6 in a container on the runner, through `https://localhost:8443` (Envoy, then the gateway) | every correctness threshold and CI's bounds: burst p99 under 8 s, steady p99 under 3.5 s, no dropped arrival |
+| `deploy/kind/k6.sh last-copy.js` | the Job `k6` in `newstore`, against `http://gateway:8080` | every correctness threshold; no latency bound (`LATENCY_BOUNDS=off` in `deploy/kind/k6-job.yaml`); in CI it does not block on an AWS-hosted runner (below) |
+
+CI's `kind-smoke` runs the front door's first, then the Job, after the smoke checks and before the autoscalers' proof. The latency gate is not in the Job because on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod stalls for about a minute during the burst, while every service has finished (#261). On an AWS-hosted runner the stall also breaks the Job's correctness, so there CI prints the Job's result as a warning naming #261 and does not fail the run; on every other runner, and when the cloud cannot be read, the Job blocks (the owner, 2026-12-21; `runner_cloud` and `job_blocks` in `deploy/kind/lib.sh`). `k6-front-door.sh` takes the Job's environment from `k6-job.yaml`, so both runs carry the same load, and changes only the addresses. `k6.sh` first waits until every autoscaler is back at its minimum, because the Job's 512 MiB of requests comes from the same quota headroom as the autoscalers' extra copies (ADR 0035); the front door's run needs no quota.
+
+`LATENCY_BOUNDS` is `on` by default (`off` drops the two p99 bounds and `dropped_iterations` and keeps every correctness threshold; any other value stops the script). `tests/load/check-thresholds.sh` checks what each place gates on with `k6 inspect`, without a stack (CI's `charts` job runs it).
+
+**kind runs a lighter load under CI's bounds** (the owner, 2026-12-21): `deploy/kind/k6-job.yaml` sets `BUYERS=250` (250 buyers for the 10 copies, since 2026-12-23; 500 before) and `STEADY_RATE=100` (100 buys a second, 200 VUs). The script's defaults stay 1,000 buyers and 300 buys a second, so Compose and the Mac run the full load with every bound. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (240 on kind).
+
+**The burst went from 500 to 250 buyers** (the owner, 2026-12-23; ADR 0036, "kind's burst is 250 buyers"). With 500, the front door's burst p99 in 17 runs was 3.17 to 4.48 s on the AWS-hosted runners (8 runs) and 3.28 s once, then 5.17 to 8.02 s, on the Azure-hosted ones (9 runs). Run 51142346253 failed at 8.02 s against the 8 s bound on a commit that changed only documents, with every correctness threshold met, and passed at 7.11 s on its rerun.
+- Why: the bound must stay a real bound. On the slow runners it had become a coin toss on unchanged code; half the buyers is half the burst's arrival rate, and 240 losers still make the race real.
+- Alternatives: raise `BURST_P99_MS` to 12 s for kind (a burst 2.7 times slower than the slowest AWS run would pass, and kind's bound would differ from `compose-smoke`'s), or merge as it is and rerun each red run (a gate that turns green on a rerun stops being read).
+- Interview: "Your latency gate fails now and then on the slower CI runners, on commits that change no code. Do you raise the bound, shrink the load or rerun until green, and what does each cost?"
+
+Why: one 4-CPU CI runner hosts the whole cluster (about 40 pods). With the full load the runner read 0 % idle with up to 98 runnable threads, Postgres's sessions waited on the WAL flush, and the steady p99 was 4.6 to 11.6 s with up to 3,459 arrivals not started (ADR 0036 has the eight runs). Measured with the lighter load:
+
+| Run | Runner CPU | Buyers | Correct | burst p99 | steady p99 | dropped |
+|---|---|---|---|---|---|---|
+| 50795608627 job-1 | AMD EPYC 9V45 | 250 | yes | 1.71 s | 59 ms | 0 |
+| 50795608627 job-2 | AMD EPYC 9V45 | 250 | yes | 1.70 s | 62 ms | 0 |
+| 50795608627 job-3 | AMD EPYC 9V45 | 500 | yes | 1.96 s | 49 ms | 0 |
+| 50786688077 runs 1–3 | Intel Xeon 6975P-C | 500 | no | 60 s | 19–38 ms | 0 |
+
+The rows above are the Job's, when it still gated on latency. On the Intel Xeon 6975P-C runners, which are GitHub's AWS-hosted ones, the Job's burst stalls (reserves wait until k6's 60 s timeout), with the full load and with this one: the stall is in the pod network between the gateway and the Job (#261). The front door's runs are in Task 11's pull request (#259).
+
+Two copies took part: CI checks in Prometheus that two processes of Orders counted `POST /orders` and two of Inventory counted reservations (each process reports its own `service.instance.id`, the label `instance`).
 
 ## last-copy.js: 1000 buyers, 10 copies, through the gateway
 

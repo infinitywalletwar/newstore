@@ -1,0 +1,2 @@
+# Wrong values the library must refuse (check-charts.sh): helm template options, " # ", and the sentence it must print.
+--set workloads.delivery.autoscaling.max=4 # workloads.delivery.autoscaling.max (4) is above the 3 partitions of orders.orders, the smallest topic it consumes: with more than 3 copies, one gets no partition of it. Lower max to 3, or add partitions to the topic first.

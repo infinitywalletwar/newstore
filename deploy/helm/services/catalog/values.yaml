@@ -9,7 +9,7 @@ workloads:
     service: true
     nodePort: 0
     replicas: 2
-    resources: { requests: { cpu: 100m, memory: 192Mi }, limits: { memory: 192Mi } }
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
     config:
       Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
       # Where a browser reaches the public media files; playback and thumbnail URLs start with it.
@@ -24,7 +24,8 @@ workloads:
     clients: { postgres: true, kafka: true, redis: true }
     # The gateway routes the shop's reads; Inventory and Media look up a video's owner (AddClientsPolicy in Program.cs).
     callers: { workloads: [gateway, inventory, media], envoy: false, k6: false, anyone: false }
-    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    # 2 to 3 copies by CPU, at 70 % of the CPU request (ADR 0035). The Deployment then names no replicas; the HPA does.
+    autoscaling: { mode: hpa, min: 2, max: 3, cpuPercent: 70, kafka: {} }
     routes: []
     probes: {}
     shutdown: {}
