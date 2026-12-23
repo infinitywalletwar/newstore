@@ -21,11 +21,14 @@ const BURST_P99_MS = __ENV.BURST_P99_MS || '3000';
 //  - steady (kind's latency gate, from k6 on the runner through the front door): the steady load's p99 and
 //    dropped_iterations. The burst's p99 is measured, and CI prints it against BURST_P99_MS, with a warning when it is
 //    over (the owner, 2026-12-23): on the slowest shared runners it passed 8 s while every copy sold right.
+//  - report (compose-smoke on a CPU model of slow_cpu_models in deploy/kind/lib.sh, the AMD EPYC 7763): none. All three are
+//    measured, and CI prints them against their bounds, with a warning when one is over (the owner, 2026-12-23): there
+//    the stack served fewer buys a second than offered while every copy sold right.
 //  - off (kind's Job k6, deploy/kind/k6-job.yaml): none. On GitHub's AWS-hosted runners the pod network between the
 //    gateway and the Job stalls for about a minute (#261).
 const LATENCY_BOUNDS = __ENV.LATENCY_BOUNDS || 'on';
-if (!['on', 'steady', 'off'].includes(LATENCY_BOUNDS)) {
-  throw new Error(`LATENCY_BOUNDS is on, steady or off, not '${LATENCY_BOUNDS}'`);
+if (!['on', 'steady', 'report', 'off'].includes(LATENCY_BOUNDS)) {
+  throw new Error(`LATENCY_BOUNDS is on, steady, report or off, not '${LATENCY_BOUNDS}'`);
 }
 // The overlay's one source for the reservation TTL (compose.load.yaml gives the same number to Inventory). 30 s, not 3 s: a
 // winner's 201 arrives after Inventory committed the hold (Orders saves its order after reserving), and on a slow CI runner the
@@ -61,12 +64,19 @@ const STEADY_ARRIVALS = ((STEADY_START_RATE + STEADY_RATE) / 2) * STEADY_RAMP_SE
 // Enough VUs that k6 runs out of them only after the steady bound P99_MS is broken, so "nothing dropped" is no stricter than
 // the bound (#102). k6 starts the arrivals evenly and a VU runs one at a time (k6 docs, arrival-rate VU allocation): when every
 // VU is busy, at most STEADY_RATE × the bound of them started within the last bound's length, and the others have run longer
-// than the bound. Make those others 1 % of the arrivals and one more: that many buys at or over the bound put the p99 there too.
+// than the bound. Make those others 1 % of the arrivals and one more: that many buys at or over the bound put the p99 there too,
+// up to what a VU's first turn adds, its sign-in and its new connection, which the reserve's duration does not count.
 // It is k6's estimate "[median_iteration_duration * rate] + constant_for_variance" with the bound as the duration and the p99's
 // 1 % as the constant: 1,105 VUs in compose-smoke (300 a second, 3.5 s), 370 on kind's front door (100, 3.5 s), 355 on the Mac
-// (300, 1 s), 120 in kind's Job (100; no bound gates there, so P99_MS keeps its 1 s). A VU's first turn also signs it in, which
-// the reserve's duration does not count.
-const STEADY_VUS = Math.ceil((STEADY_RATE * Number(P99_MS)) / 1000) + Math.ceil(STEADY_ARRIVALS / 100) + 1;
+// (300, 1 s). k6 gives each arrival to the VU idle longest, so every VU makes its first turn, sign-in included, before any makes
+// a second: the first STEADY_VUS arrivals (until about 10 s into compose-smoke's ramp) carry a sign-in each.
+// kind's Job sets STEADY_VUS itself (deploy/kind/k6-job.yaml): it gates no latency, so it keeps the 200 it had.
+const STEADY_VUS = __ENV.STEADY_VUS
+  ? Number(__ENV.STEADY_VUS)
+  : Math.ceil((STEADY_RATE * Number(P99_MS)) / 1000) + Math.ceil(STEADY_ARRIVALS / 100) + 1;
+if (!Number.isInteger(STEADY_VUS) || STEADY_VUS < 1) {
+  throw new Error(`STEADY_VUS is a whole number above 0, not '${__ENV.STEADY_VUS}'`);
+}
 // A buyer for every VU: the burst's BUYERS, the expiry scenario's ten holders and ten new buyers, and one for each steady VU, which
 // signs in as buyer (its VU id - 1). k6 numbers VUs from 1 ("sequentially generated starting from ... one", k6-execution), and
 // this test has BUYERS + COPIES + STEADY_VUS of them, so no two steady VUs share a buyer and meet each other's open order.
@@ -99,9 +109,10 @@ http.setResponseCallback(http.expectedStatuses(200, 201, 204, 409));
 const steadyBounds = {
   'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
   // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
-  // With STEADY_VUS a drop means more than 1 % of the steady buys took longer than P99_MS, so it fails with the p99 bound, not
-  // before it; it also says the run measured fewer buys than it asked for. Before, the steady load had 2 VUs for each buy a
-  // second (600 at 300), all busy once the buys averaged 2 s: CI failed on drops alone with the p99 at 2.16 to 2.5 s (#102).
+  // With STEADY_VUS a drop means, up to the sign-in and connection time of a VU's first turn, that over 1 % of the steady
+  // buys reached P99_MS, so it fails with the p99 bound, not before it; it also says the run measured fewer buys than asked.
+  // Before, the steady load had 2 VUs for each buy a second (600 at 300), all busy once the buys averaged 2 s: CI failed on
+  // drops alone with the p99 at 2.16 to 2.5 s (#102).
   dropped_iterations: ['count==0'],
 };
 const latencyThresholds = {
@@ -114,6 +125,12 @@ const latencyThresholds = {
     // Cannot fail: it only makes k6 keep the burst's reserves as a metric of their own, so the summary prints their p99.
     'http_req_duration{name:reserve}': ['p(99)>=0'],
     ...steadyBounds,
+  },
+  // None can fail; each keeps its metric in the summary, which CI reads (report_latency in deploy/kind/lib.sh).
+  report: {
+    'http_req_duration{name:reserve}': ['p(99)>=0'],
+    'http_req_duration{name:reserve-steady}': ['p(99)>=0'],
+    dropped_iterations: ['count>=0'],
   },
   off: {},
 }[LATENCY_BOUNDS];
