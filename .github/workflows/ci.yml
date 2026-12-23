@@ -581,7 +581,8 @@ jobs:
     # (the Gateway; ADR 0032). Installed with the e2e values and never switched (Decision 19): they shorten the courier's
     # trip for delivery.spec.ts, as compose.e2e.yaml does, and leave the gateway's rate limiter on.
     runs-on: ubuntu-24.04
-    # A new job: 60 minutes, as kind-smoke (the owner, 2026-12-22). up.sh alone took up to 842 s there.
+    # A new job: 60 minutes, as kind-smoke (the owner, 2026-12-22). Measured: 21 to 22 minutes, of which up.sh took 13 to 14
+    # (runs 51379330021 and 51391140167; up.sh took 13 to 18 minutes in kind-smoke).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
