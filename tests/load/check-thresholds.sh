@@ -5,7 +5,7 @@
 #   - Compose and the Mac (the script's defaults): the full load (1,000 buyers, 300 buys a second), the correctness
 #     thresholds and the latency bounds. compose-smoke's bounds (P99_MS=3500, BURST_P99_MS=8000) keep all three, the
 #     burst's p99 among them.
-#   - compose-smoke on a CPU model of slow_cpu_models (deploy/kind/lib.sh), with LATENCY_BOUNDS=report: the same load and
+#   - compose-smoke on a CPU model of slow_cpu_models (tests/load/lib.sh), with LATENCY_BOUNDS=report: the same load and
 #     correctness thresholds; the three latency thresholds cannot fail, so k6 still measures what CI prints against the
 #     bounds, with a warning (the owner, 2026-12-23; ADR 0036). Which models get report, and that an unknown one does not.
 #   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: kind's load (250 buyers, 100 buys a second, its own
@@ -23,11 +23,11 @@
 # A value of LATENCY_BOUNDS other than on, steady, report or off must stop the script, not run it without its bounds,
 # and so must a STEADY_VUS that is not a whole number above 0.
 #
-# Whether the Job blocks kind-smoke (deploy/kind/lib.sh, runner_cloud and job_blocks): it does everywhere but on a
+# Whether the Job blocks kind-smoke (runner_cloud in tests/load/lib.sh, job_blocks in deploy/kind/lib.sh): it does everywhere but on a
 # runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
 # unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
 #
-# And runner_cpu_model (lib.sh): the first model lscpu names, or nothing. And report_latency (lib.sh), with which CI
+# And runner_cpu_model (tests/load/lib.sh): the first model lscpu names, or nothing. And report_latency (the same file), with which CI
 # prints a latency that does not gate against its bound (kind's burst everywhere; every latency bound and the drops of
 # compose-smoke on a slow CPU model): a warning that names the runner and the values when one is at or over, a warning
 # when the summary lacks one, and never a failure. Checked on lscpu outputs and summary exports written here.

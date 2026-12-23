@@ -123,16 +123,16 @@ jobs:
         run: |
           lscpu > "$RUNNER_TEMP/lscpu.txt"
           grep -E '^(Model name|CPU\(s\)):' "$RUNNER_TEMP/lscpu.txt"
-          . deploy/kind/lib.sh
+          . tests/load/lib.sh
           echo "RUNNER_CPU_MODEL=$(runner_cpu_model "$RUNNER_TEMP/lscpu.txt")" >> "$GITHUB_ENV"
       - name: Run the last-copy load test
         # The runner is slower than the Mac, so the latency threshold is looser (tests/load/README.md).
-        # On a CPU model of slow_cpu_models (deploy/kind/lib.sh: the AMD EPYC 7763) the latency only warns (the owner,
+        # On a CPU model of slow_cpu_models (tests/load/lib.sh: the AMD EPYC 7763) the latency only warns (the owner,
         # 2026-12-23; ADR 0036): LATENCY_BOUNDS=report leaves the steady and the burst's p99 and the drops out of k6's gate,
         # and report_latency prints each against its bound, with a warning naming the CPU when one is over. Correctness
         # gates on every model, and an unknown model gates everything. The step ends with k6's own exit code.
         run: |
-          . deploy/kind/lib.sh
+          . tests/load/lib.sh
           bounds="$(compose_latency_bounds "$RUNNER_CPU_MODEL")"
           echo "the runner's CPU model: ${RUNNER_CPU_MODEL:-unknown}; LATENCY_BOUNDS=$bounds"
           out="$RUNNER_TEMP/k6"

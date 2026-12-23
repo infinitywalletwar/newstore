@@ -6,7 +6,7 @@
 #        e.g. deploy/kind/k6-front-door.sh last-copy.js -e LATENCY_BOUNDS=steady -e P99_MS=3500
 #        (needs the cluster up with --values load, as deploy/kind/k6.sh does; needs Docker, kubectl, jq and ruby)
 #        With --summary, k6 also writes its end-of-test summary to <file> as JSON (k6's --summary-export), from which
-#        CI's report_latency (lib.sh) reads the burst's p99.
+#        CI's report_latency (tests/load/lib.sh) reads the burst's p99.
 #
 # The same test as k6.sh runs in the Job k6, from another place. The environment is the Job's (deploy/kind/k6-job.yaml),
 # so the buyers and the rates are the same, but not the Job's own STEADY_VUS: here the steady load's VUs follow P99_MS,
