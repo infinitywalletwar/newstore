@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Authorization;
@@ -13,6 +14,9 @@ namespace NewStore.Inventory;
 public static partial class EditionEndpoints
 {
     public const int MaxCopies = 10_000;
+
+    /// <summary>The largest price the column <c>numeric(10,2)</c> holds: ten digits, two of them after the point.</summary>
+    public const decimal MaxPrice = 99_999_999.99m;
 
     public static IEndpointRouteBuilder MapEditionEndpoints(this IEndpointRouteBuilder routes)
     {
@@ -218,10 +222,7 @@ public static partial class EditionEndpoints
             errors["request"] = ["price or copies is required."];
         }
 
-        if (request.Price < 0)
-        {
-            errors["price"] = ["price must not be negative."];
-        }
+        ValidatePrice(request.Price, errors);
 
         if (request.Copies is < 1 or > MaxCopies)
         {
@@ -245,10 +246,7 @@ public static partial class EditionEndpoints
             errors["format"] = [$"format must be one of: {string.Join(", ", Enum.GetNames<EditionFormat>())}."];
         }
 
-        if (request.Price < 0)
-        {
-            errors["price"] = ["price must not be negative."];
-        }
+        ValidatePrice(request.Price, errors);
 
         if (request.Copies is < 1 or > MaxCopies)
         {
@@ -256,5 +254,25 @@ public static partial class EditionEndpoints
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// The price must fit the column <c>numeric(10,2)</c>. PostgreSQL would round a third decimal away without a word and refuse
+    /// a ninth digit before the point with an error, which reached the caller as a 500. Both are the caller's mistake: a 400.
+    /// </summary>
+    private static void ValidatePrice(decimal? price, Dictionary<string, string[]> errors)
+    {
+        if (price < 0)
+        {
+            errors["price"] = ["price must not be negative."];
+        }
+        else if (price > MaxPrice)
+        {
+            errors["price"] = [string.Create(CultureInfo.InvariantCulture, $"price must be at most {MaxPrice}.")];
+        }
+        else if (price is { } value && decimal.Round(value, 2) != value)
+        {
+            errors["price"] = ["price must have at most two decimal places."];
+        }
     }
 }
