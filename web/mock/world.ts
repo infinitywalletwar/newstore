@@ -1,8 +1,10 @@
 import type {
   Channel,
+  CheapestEdition,
   CreatorEdition,
   Edition,
   EditionCopy,
+  EditionFormat,
   MyCopy,
   MyEdition,
   MyEditions,
@@ -10,6 +12,7 @@ import type {
   MyVideoDetails,
   Order,
   Position,
+  Reaction,
   ShipmentDetails,
   ShipmentStatus,
   ShipmentSummary,
@@ -99,6 +102,30 @@ const OWN_CHANNEL: MockChannel = {
 
 const channelRef = ({ id, name, slug }: Channel): Channel => ({ id, name, slug });
 
+/** Each fixture channel's category and tags: a video takes its channel's, so five of Catalog's ten are in use. */
+const TOPICS: Record<string, { category: string; tags: string[] }> = {
+  'c-orbital': { category: 'Food', tags: ['cooking', 'space'] },
+  'c-tape': { category: 'Music', tags: ['tape', 'analog'] },
+  'c-north': { category: 'Travel', tags: ['winter', 'slow film'] },
+  'c-slow': { category: 'Technology', tags: ['repair', 'electronics'] },
+  'c-long': { category: 'Film and animation', tags: ['one take'] },
+  'c-ada': { category: 'Food', tags: ['bread'] },
+};
+
+/** Community's subscriber counts at the start; the visitor's own (un)subscribing moves them. */
+const SUBSCRIBERS: Record<string, number> = {
+  'c-orbital': 12_400,
+  'c-tape': 3_180,
+  'c-north': 860,
+  'c-slow': 41,
+  'c-long': 1_250,
+  'c-quiet': 0,
+  'c-ada': 37,
+};
+
+/** The channels the signed-in visitor follows at the start: the left menu lists them, by name. */
+const FOLLOWING = ['c-orbital', 'c-north', 'c-long'];
+
 const TITLES = [
   'Sourdough in Zero Gravity',
   'Hot Sauce for Dulled Taste',
@@ -154,6 +181,23 @@ export interface MockEdition extends CreatorEdition {
   createdAt: string;
 }
 
+/**
+ * A published video of another creator as the mock keeps it. What changes while the mock runs is worked out when it
+ * is read (`catalogVideos`): its channel's name and subscribers, its cheapest edition on sale and its counts.
+ */
+export interface MockVideo extends Omit<
+  VideoDetails,
+  'channel' | 'cheapestEdition' | 'views' | 'likes' | 'rating' | 'ratingCount'
+> {
+  channel: Channel;
+}
+
+/** Community's counts of one video, as Catalog shows them on its card. A video with none has zeros. */
+export interface VideoStats {
+  views: number;
+  likes: number;
+}
+
 export interface World {
   now: () => number;
   /** Every channel, the fixtures' and those opened since the start: a slug is taken once. */
@@ -161,7 +205,7 @@ export interface World {
   /** The visitor's own channel: Ada's, until a visitor with the `no-channel` flag opens one. */
   myChannelId: string;
   /** Other creators' published videos. The visitor's own are `myVideos`; `catalogVideos` is both. */
-  videos: VideoDetails[];
+  videos: MockVideo[];
   /** Catalog's copy of the editions of `videos`, by video. The visitor's own editions are in `inventory`. */
   editions: Map<string, Edition[]>;
   /** Inventory's rows of the visitor's own editions, by edition id: what the creator pages read and change. */
@@ -171,14 +215,24 @@ export interface World {
   myVideos: MockMyVideo[];
   uploads: Map<string, MockUpload>;
   nextId: number;
+  // --- Community (Phase 8a) ---
+  /** Views and likes by video id. */
+  stats: Map<string, VideoStats>;
+  /** Subscribers by channel id. */
+  subscribers: Map<string, number>;
+  /** The channel ids the signed-in visitor follows. */
+  following: Set<string>;
+  /** The signed-in visitor's like or dislike, by video id. */
+  reactions: Map<string, Reaction>;
 }
 
 const iso = (time: number) => new Date(time).toISOString();
 
-function videoFixtures(now: number): VideoDetails[] {
+function videoFixtures(now: number): MockVideo[] {
   const titles = [...TITLES, ...Array.from({ length: ARCHIVE_SIZE }, (_, i) => `Long Take No. ${i + 1}`)];
   return titles.map((title, index) => {
     const id = `v${index + 1}`;
+    const channel = channelRef(index < TITLES.length ? CHANNELS[index % CHANNELS.length]! : ARCHIVE);
     return {
       id,
       title,
@@ -187,7 +241,8 @@ function videoFixtures(now: number): VideoDetails[] {
         'Numbered copies come with a printed insert signed by the crew.',
       durationSeconds: 95 + ((index * 337) % 2400),
       publishedAt: iso(now - (index * 1.7 + 0.2) * DAY),
-      channel: channelRef(index < TITLES.length ? CHANNELS[index % CHANNELS.length]! : ARCHIVE),
+      channel,
+      ...TOPICS[channel.id]!,
       // v5 and v11 are still without a picture; v8's picture is a broken link. The rest get a generated cover.
       thumbnailUrl:
         id === 'v5' || id === 'v11' ? null : id === 'v8' ? '/mock-media/missing.jpg' : `/mock-media/covers/${id}.svg`,
@@ -197,8 +252,17 @@ function videoFixtures(now: number): VideoDetails[] {
   });
 }
 
+/** Views and likes that differ from video to video, and none at all for `s-unsold`: a card without counts shows zeros. */
+function statsFixtures(videos: MockVideo[]): Map<string, VideoStats> {
+  const stats = videos.map((video, index): [string, VideoStats] => {
+    const views = (((index + 1) * 7_919) % 120_000) + 40;
+    return [video.id, { views, likes: Math.floor(views / 31) }];
+  });
+  return new Map([...stats, ['s-published', { views: 1_204, likes: 87 }]]);
+}
+
 /** Which editions a video has follows its number, so every case is one click away. */
-function editionFixtures(videos: VideoDetails[]): Map<string, Edition[]> {
+function editionFixtures(videos: MockVideo[]): Map<string, Edition[]> {
   const edition = (
     videoId: string,
     format: string,
@@ -409,6 +473,10 @@ export function createWorld(now: () => number = Date.now): World {
     copies: copyFixtures(start),
     ...studioFixtures(start),
     nextId: 1,
+    stats: statsFixtures(videos),
+    subscribers: new Map(Object.entries(SUBSCRIBERS)),
+    following: new Set(FOLLOWING),
+    reactions: new Map(),
   };
 }
 
@@ -416,9 +484,7 @@ export function createWorld(now: () => number = Date.now): World {
 
 /** Every published video, newest first: the other creators' and the visitor's own published ones. */
 export function catalogVideos(world: World): VideoDetails[] {
-  // Ada's channel as it is now: Edit channel can have renamed it.
-  const ownChannel = world.channels.find((c) => c.id === OWN_CHANNEL.id) ?? OWN_CHANNEL;
-  const own = world.myVideos.flatMap((video): VideoDetails[] =>
+  const own = world.myVideos.flatMap((video): MockVideo[] =>
     video.status === 'Published' && video.publishedAt
       ? [
           {
@@ -427,21 +493,56 @@ export function catalogVideos(world: World): VideoDetails[] {
             description: video.description,
             durationSeconds: 754,
             publishedAt: video.publishedAt,
-            channel: channelRef(ownChannel),
+            channel: channelRef(OWN_CHANNEL),
             thumbnailUrl: video.thumbnailUrl,
             playbackUrl: TEST_STREAM,
+            ...TOPICS[OWN_CHANNEL.id]!,
           },
         ]
       : [],
   );
-  return [...world.videos, ...own].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+  return [...world.videos, ...own]
+    .map((video) => catalogVideo(world, video))
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
 }
 
+/** A video as Catalog answers it now: its channel as it is (Edit channel can rename Ada's), its edition, its counts. */
+function catalogVideo(world: World, video: MockVideo): VideoDetails {
+  const channel = world.channels.find((c) => c.id === video.channel.id) ?? video.channel;
+  const { views, likes } = world.stats.get(video.id) ?? { views: 0, likes: 0 };
+  return {
+    ...video,
+    channel: { ...channelRef(channel), subscribers: world.subscribers.get(channel.id) ?? 0 },
+    cheapestEdition: cheapestEdition(world, video.id),
+    views,
+    likes,
+    // No reviews before Phase 8b.
+    rating: null,
+    ratingCount: 0,
+  };
+}
+
+/** A card: no description, playlist or tags, and the channel without its subscribers (Catalog's `VideoSummary`). */
 export const videoSummary = ({
   description: _description,
   playbackUrl: _playbackUrl,
+  tags: _tags,
+  channel,
   ...summary
-}: VideoDetails): VideoSummary => summary;
+}: VideoDetails): VideoSummary => ({ ...summary, channel: channelRef(channel) });
+
+/** Inventory's two formats: `EDITION_FORMATS` in src/api/models.ts, a value Node cannot load from here. */
+const isEditionFormat = (format: string): format is EditionFormat => format === 'Digital' || format === 'Dvd';
+
+/** The on-sale edition with the lowest price, among the formats Inventory sells, or null. */
+function cheapestEdition(world: World, videoId: string): CheapestEdition | null {
+  for (const { onSale, format, price, copiesLeft } of editionsOf(world, videoId)) {
+    if (onSale && isEditionFormat(format)) {
+      return { format, price, copiesLeft };
+    }
+  }
+  return null;
+}
 
 /** Catalog's copy of an Inventory edition (`EditionView`): on sale while the sale has not ended and a copy is left. */
 const catalogEdition = (e: CreatorEdition): Edition => ({
@@ -458,12 +559,22 @@ const catalogEdition = (e: CreatorEdition): Edition => ({
  * 404, the creator's own draft included). In the mock Catalog's copy never lags behind Inventory.
  */
 export function catalogEditions(world: World, videoId: string): Edition[] | undefined {
-  if (!catalogVideos(world).some((v) => v.id === videoId)) {
-    return undefined;
-  }
+  return catalogVideos(world).some((v) => v.id === videoId) ? editionsOf(world, videoId) : undefined;
+}
+
+/** Catalog's copy of a video's editions, cheapest first, whether or not the video is published. */
+function editionsOf(world: World, videoId: string): Edition[] {
   const own = [...world.inventory.values()].filter((e) => e.videoId === videoId).map(catalogEdition);
   return [...(world.editions.get(videoId) ?? []), ...own].sort((a, b) => a.price - b.price || a.id.localeCompare(b.id));
 }
+
+/** The fewest copies left in any edition on sale: what `sort=scarce` orders by. Infinity when nothing is on sale. */
+export const fewestCopiesLeft = (world: World, videoId: string): number =>
+  Math.min(
+    ...editionsOf(world, videoId)
+      .filter((e) => e.onSale)
+      .map((e) => e.copiesLeft),
+  );
 
 // --- Inventory: the creator's side of an edition. ---
 

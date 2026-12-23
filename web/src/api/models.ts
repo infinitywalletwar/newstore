@@ -53,9 +53,22 @@ export const CHANNEL_DESCRIPTION_MAX = 1000;
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;
+  /** Community's count, as Catalog last heard it (Phase 8a). */
+  subscribers: number;
   videos: PagedResult<VideoSummary>;
 }
 
+/** The on-sale edition with the lowest price, as a card carries it (Catalog, Phase 8a). */
+export interface CheapestEdition {
+  format: EditionFormat;
+  price: number;
+  copiesLeft: number;
+}
+
+/**
+ * A video's card (Catalog's `VideoSummary`). The fields from `category` on arrive with Phase 8a: Catalog fills them
+ * from its own editions and from the counts Community publishes; a video with no counts yet has zeros.
+ */
 export interface VideoSummary {
   id: string;
   title: string;
@@ -64,12 +77,71 @@ export interface VideoSummary {
   channel: Channel;
   /** The thumbnail's public URL, or null until the video has been processed. */
   thumbnailUrl: string | null;
+  /** One of Catalog's fixed list (Music, Film and animation, …, Other). */
+  category: string;
+  /** Null when no edition is on sale. */
+  cheapestEdition: CheapestEdition | null;
+  views: number;
+  likes: number;
+  /** The average of the reviews, or null while there are none. */
+  rating: number | null;
+  ratingCount: number;
 }
 
 export interface VideoDetails extends VideoSummary {
   description: string;
   /** The HLS master playlist's public URL, or null until the video has been processed. */
   playbackUrl: string | null;
+  tags: string[];
+  channel: Channel & { subscribers: number };
+}
+
+/** How Catalog orders `GET /api/videos` when asked: newest, most viewed in the last 7 days, fewest copies left. */
+export type VideoSort = 'new' | 'popular' | 'scarce';
+
+/**
+ * What `GET /api/videos` takes. Every field may be left out. `ids` asks for up to 50 cards by id: the answer keeps
+ * that order and leaves out what is not public, and Catalog then ignores `page` and `sort`.
+ */
+export type VideoListParams = {
+  q?: string;
+  page?: number;
+  pageSize?: number;
+  category?: string;
+  onSale?: boolean;
+  format?: EditionFormat;
+  ids?: string[];
+  sort?: VideoSort;
+};
+
+// --- Community (Phase 8a): reactions, subscriptions, the feed. Its problems are `video-not-public` (404),
+// `own-channel` (409) and `subscription-limit` (409). ---
+
+export type Reaction = 'like' | 'dislike';
+
+/** `GET /api/videos/{id}/me`: what the signed-in viewer did with this video and its channel. */
+export interface VideoMe {
+  reaction: Reaction | null;
+  subscribed: boolean;
+}
+
+/** One channel the viewer follows. `avatarPath` stays null until channels get images. */
+export interface SubscribedChannel {
+  channelId: string;
+  slug: string;
+  name: string;
+  avatarPath: string | null;
+}
+
+/** `GET /api/me/subscriptions`: every channel the viewer follows, by name. */
+export interface MySubscriptions {
+  items: SubscribedChannel[];
+}
+
+/** `GET /api/me/feed`: video ids, newest first; `nextCursor` asks for the next page, null after the last. */
+export interface FeedPage {
+  items: string[];
+  nextCursor: string | null;
 }
 
 export interface PagedResult<T> {

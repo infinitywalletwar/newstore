@@ -1,4 +1,4 @@
-import type { DeliveryDetails, SessionUser } from '../src/api/models';
+import type { DeliveryDetails, Reaction, SessionUser, VideoDetails } from '../src/api/models';
 import { coverSvg } from './cover.ts';
 import {
   MOCK_USER_ID,
@@ -9,6 +9,7 @@ import {
   currentUpload,
   editionCopies,
   editionResponse,
+  fewestCopiesLeft,
   isAnotherCreatorsEdition,
   myEditions,
   myVideoDetails,
@@ -25,7 +26,8 @@ import {
 } from './world.ts';
 
 /** What a visitor can switch with `?mock=` in the address (README.md, "The mock API"). */
-export type Flag = 'signed-out' | 'empty' | 'error' | 'slow' | 'no-channel' | 'reserved' | 'catalog-down';
+export type Flag =
+  'signed-out' | 'empty' | 'error' | 'slow' | 'no-channel' | 'reserved' | 'catalog-down' | 'community-down';
 export const FLAGS: readonly Flag[] = [
   'signed-out',
   'empty',
@@ -34,6 +36,7 @@ export const FLAGS: readonly Flag[] = [
   'no-channel',
   'reserved',
   'catalog-down',
+  'community-down',
 ];
 
 export interface MockRequest {
@@ -140,6 +143,82 @@ function paging(query: URLSearchParams): { page: number; pageSize: number } | { 
 const MAX_COPIES = 10_000;
 const FORMATS = ['Digital', 'Dvd'];
 
+/** Catalog's fixed list of categories (Phase 8a). */
+const CATEGORIES = [
+  'Music',
+  'Film and animation',
+  'Gaming',
+  'Education',
+  'Technology',
+  'Sports',
+  'Travel',
+  'Food',
+  'Comedy',
+  'Other',
+];
+const SORTS = ['new', 'popular', 'scarce'];
+const MAX_IDS = 50;
+/** Community refuses a 1,001st subscription (`subscription-limit`). */
+const MAX_SUBSCRIPTIONS = 1_000;
+
+/**
+ * Catalog's `GET /videos` (Phase 8a): the videos that pass every filter given, in the order asked, or the validation
+ * problem's messages. `ids` answers those cards in the order asked, as one page, without `page` and `sort`.
+ */
+function listVideos(world: World, query: URLSearchParams): VideoDetails[] | { errors: Record<string, string[]> } {
+  const errors: Record<string, string[]> = {};
+  const category = query.get('category');
+  const format = query.get('format');
+  const sort = query.get('sort');
+  const ids = query.get('ids')?.split(',');
+  if (category !== null && !CATEGORIES.includes(category)) {
+    errors['category'] = [`category must be one of: ${CATEGORIES.join(', ')}.`];
+  }
+  if (format !== null && !FORMATS.includes(format)) {
+    errors['format'] = [`format must be one of: ${FORMATS.join(', ')}.`];
+  }
+  if (sort !== null && !SORTS.includes(sort)) {
+    errors['sort'] = [`sort must be one of: ${SORTS.join(', ')}.`];
+  }
+  if (ids && ids.length > MAX_IDS) {
+    errors['ids'] = [`ids takes at most ${MAX_IDS} ids.`];
+  }
+  if (Object.keys(errors).length > 0) {
+    return { errors };
+  }
+  const all = catalogVideos(world);
+  if (ids) {
+    return ids.flatMap((id) => all.filter((v) => v.id === id));
+  }
+  const q = (query.get('q') ?? '').trim().toLowerCase();
+  const onSale = query.get('onSale') === 'true' || sort === 'scarce';
+  const found = all.filter(
+    (v) =>
+      (v.title.toLowerCase().includes(q) || v.channel.name.toLowerCase().includes(q)) &&
+      (category === null || v.category === category) &&
+      (!onSale || v.cheapestEdition !== null) &&
+      (format === null || catalogEditions(world, v.id)?.some((e) => e.onSale && e.format === format)),
+  );
+  // Catalog's list is newest first already (`sort=new` and no sort alike); the other two reorder it, newest first on a tie.
+  if (sort === 'popular') {
+    return found.sort((a, b) => b.views - a.views);
+  }
+  if (sort === 'scarce') {
+    return found.sort((a, b) => fewestCopiesLeft(world, a.id) - fewestCopiesLeft(world, b.id));
+  }
+  return found;
+}
+
+/** Catalog's `GET /videos/{id}/related`: the same channel, newest first, then the same category by views; 12 at most. */
+function relatedVideos(world: World, video: VideoDetails): VideoDetails[] {
+  const others = catalogVideos(world).filter((v) => v.id !== video.id);
+  const sameChannel = others.filter((v) => v.channel.id === video.channel.id);
+  const sameCategory = others
+    .filter((v) => v.channel.id !== video.channel.id && v.category === video.category)
+    .sort((a, b) => b.views - a.views);
+  return [...sameChannel, ...sameCategory].slice(0, 12);
+}
+
 /** The largest price the column `numeric(10,2)` holds: Inventory's `EditionEndpoints.MaxPrice`. */
 const MAX_PRICE = 99_999_999.99;
 
@@ -181,6 +260,29 @@ function ownEdition(world: World, id: string): MockEdition | MockResponse {
 }
 const isRefusal = (result: MockEdition | MockResponse): result is MockResponse => 'status' in result;
 
+/** Community's 404 for a video it holds no public copy of. */
+const videoNotPublic = () => problem(404, 'video-not-public', 'This video is not public.');
+
+/**
+ * Community's reaction write: the visitor's like, dislike or none (`null`) on a public video, and the like count moved
+ * by the difference, as its counter rule does. A repeat changes nothing. 204, or 404 `video-not-public`.
+ */
+function react(world: World, videoId: string, value: Reaction | null): MockResponse {
+  if (!catalogVideos(world).some((v) => v.id === videoId)) {
+    return videoNotPublic();
+  }
+  const before = world.reactions.get(videoId) ?? null;
+  const stats = world.stats.get(videoId) ?? { views: 0, likes: 0 };
+  const likes = stats.likes + (value === 'like' ? 1 : 0) - (before === 'like' ? 1 : 0);
+  world.stats.set(videoId, { ...stats, likes });
+  if (value) {
+    world.reactions.set(videoId, value);
+  } else {
+    world.reactions.delete(videoId);
+  }
+  return { status: 204 };
+}
+
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
   status: 302,
   headers: { Location: location },
@@ -195,6 +297,17 @@ const signedIn =
   (request, params, world) =>
     request.flags.has('signed-out')
       ? problem(401, 'unauthorized', 'Sign in to continue.')
+      : handler(request, params, world);
+
+/**
+ * `community(handler)`: with `?mock=community-down` the gateway answers 503 for Community's calls, as when the service
+ * is stopped. Catalog's own calls, the cards' counts included, still answer.
+ */
+const community =
+  (handler: Handler): Handler =>
+  (request, params, world) =>
+    request.flags.has('community-down')
+      ? problem(503, 'unavailable', 'The service is not available. Try again in a moment.')
       : handler(request, params, world);
 
 /** `list(handler)`: with `?mock=empty` every list is empty. */
@@ -229,16 +342,30 @@ const ROUTES: [string, Handler][] = [
   [
     'GET /api/videos',
     (request, _params, world) => {
-      const q = (request.query.get('q') ?? '').trim().toLowerCase();
-      const page = Math.max(1, Number(request.query.get('page')) || 1);
-      const found = request.flags.has('empty')
-        ? []
-        : catalogVideos(world).filter(
-            (v) => v.title.toLowerCase().includes(q) || v.channel.name.toLowerCase().includes(q),
-          );
-      const items = found.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(videoSummary);
-      return json({ items, page, pageSize: PAGE_SIZE, total: found.length });
+      const paged = paging(request.query);
+      const found = listVideos(world, request.query);
+      if ('errors' in paged || 'errors' in found) {
+        return validation({ ...('errors' in paged ? paged.errors : {}), ...('errors' in found ? found.errors : {}) });
+      }
+      if (request.flags.has('empty')) {
+        return json({ items: [], ...paged, total: 0 });
+      }
+      // `ids` is one page of exactly what was asked.
+      if (request.query.has('ids')) {
+        return json({ items: found.map(videoSummary), page: 1, pageSize: found.length, total: found.length });
+      }
+      const items = found.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
+      return json({ items, ...paged, total: found.length });
     },
+  ],
+  // Catalog's (Phase 8a): up to 8 distinct titles that start with the text, whatever the case; none under 2 characters.
+  [
+    'GET /api/search/suggest',
+    list((request, _params, world) => {
+      const q = (request.query.get('q') ?? '').trim().toLowerCase();
+      const titles = q.length < 2 ? [] : catalogVideos(world).map((v) => v.title);
+      return json([...new Set(titles.filter((t) => t.toLowerCase().startsWith(q)))].slice(0, 8));
+    }),
   ],
   // Public, as Catalog's: the channel and one page of its published videos, newest first. A channel with no videos is
   // still a channel (`quiet-room`, or any channel under `?mock=empty`); an unknown slug is a 404.
@@ -253,10 +380,14 @@ const ROUTES: [string, Handler][] = [
       if (!channel) {
         return notFound('Channel not found.');
       }
-      const videos = request.flags.has('empty') ? [] : catalogVideos(world).filter((v) => v.channel.slug === slug);
+      const onSale = request.query.get('onSale') === 'true';
+      const videos = request.flags.has('empty')
+        ? []
+        : catalogVideos(world).filter((v) => v.channel.slug === slug && (!onSale || v.cheapestEdition !== null));
       const items = videos.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
       const { id, name, description } = channel;
-      return json({ id, name, slug, description, videos: { items, ...paged, total: videos.length } });
+      const subscribers = world.subscribers.get(id) ?? 0;
+      return json({ id, name, slug, description, subscribers, videos: { items, ...paged, total: videos.length } });
     },
   ],
   [
@@ -343,6 +474,13 @@ const ROUTES: [string, Handler][] = [
       const video = catalogVideos(world).find((v) => v.id === id);
       return video ? json(video) : notFound('Video not found.');
     },
+  ],
+  [
+    'GET /api/videos/:id/related',
+    list((_request, [id], world) => {
+      const video = catalogVideos(world).find((v) => v.id === id);
+      return video ? json(relatedVideos(world, video).map(videoSummary)) : notFound('Video not found.');
+    }),
   ],
   // A draft is a 404 here as on the video itself, its creator's own included (Catalog's EditionEndpoints).
   [
@@ -592,6 +730,119 @@ const ROUTES: [string, Handler][] = [
         json([...world.uploads.values()].map((u) => uploadSummary(currentUpload(world, u)))),
       ),
     ),
+  ],
+
+  // --- Community (Phase 8a): reactions, subscriptions, the feed and views. The mock has no lag: a like or a view
+  // shows on Catalog's card at once, where the real one follows within seconds. ---
+  [
+    'GET /api/videos/:id/me',
+    signedIn(
+      community((_request, [id], world) => {
+        const video = catalogVideos(world).find((v) => v.id === id);
+        return video
+          ? json({ reaction: world.reactions.get(video.id) ?? null, subscribed: world.following.has(video.channel.id) })
+          : videoNotPublic();
+      }),
+    ),
+  ],
+  [
+    'PUT /api/videos/:id/reaction',
+    signedIn(
+      community((request, [id], world) => {
+        const { value } = (request.body ?? {}) as { value?: unknown };
+        if (value !== 'like' && value !== 'dislike') {
+          return validation({ value: ['value must be like or dislike.'] });
+        }
+        return react(world, id ?? '', value);
+      }),
+    ),
+  ],
+  ['DELETE /api/videos/:id/reaction', signedIn(community((_request, [id], world) => react(world, id ?? '', null)))],
+  [
+    'PUT /api/channels/:id/subscription',
+    signedIn(
+      community((_request, [id], world) => {
+        const channel = world.channels.find((c) => c.id === id);
+        if (!channel) {
+          return notFound('Channel not found.');
+        }
+        if (channel.id === world.myChannelId) {
+          return problem(409, 'own-channel', 'You cannot subscribe to your own channel.');
+        }
+        if (!world.following.has(channel.id)) {
+          if (world.following.size >= MAX_SUBSCRIPTIONS) {
+            return problem(409, 'subscription-limit', `You can follow at most ${MAX_SUBSCRIPTIONS} channels.`);
+          }
+          world.following.add(channel.id);
+          world.subscribers.set(channel.id, (world.subscribers.get(channel.id) ?? 0) + 1);
+        }
+        return { status: 204 };
+      }),
+    ),
+  ],
+  [
+    'DELETE /api/channels/:id/subscription',
+    signedIn(
+      community((_request, [id], world) => {
+        if (id && world.following.delete(id)) {
+          world.subscribers.set(id, Math.max(0, (world.subscribers.get(id) ?? 0) - 1));
+        }
+        return { status: 204 };
+      }),
+    ),
+  ],
+  [
+    'GET /api/me/subscriptions',
+    signedIn(
+      community((request, _params, world) => {
+        const items = request.flags.has('empty')
+          ? []
+          : world.channels
+              .filter((c) => world.following.has(c.id))
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((c) => ({ channelId: c.id, slug: c.slug, name: c.name, avatarPath: null }));
+        return json({ items });
+      }),
+    ),
+  ],
+  // Newest first by keyset in Community; the mock's cursor is an offset, `next-<n>`, and any other is refused.
+  [
+    'GET /api/me/feed',
+    signedIn(
+      community((request, _params, world) => {
+        const cursor = request.query.get('cursor');
+        const limit = request.query.has('limit') ? Number(request.query.get('limit')) : 20;
+        const errors: Record<string, string[]> = {};
+        if (cursor && !/^next-\d+$/.test(cursor)) {
+          errors['cursor'] = ['cursor is not one this service made.'];
+        }
+        if (!(Number.isInteger(limit) && limit >= 1 && limit <= 50)) {
+          errors['limit'] = ['limit must be between 1 and 50.'];
+        }
+        if (Object.keys(errors).length > 0) {
+          return validation(errors);
+        }
+        const ids = request.flags.has('empty')
+          ? []
+          : catalogVideos(world)
+              .filter((v) => world.following.has(v.channel.id))
+              .map((v) => v.id);
+        const from = cursor ? Number(cursor.slice('next-'.length)) : 0;
+        const items = ids.slice(from, from + limit);
+        return json({ items, nextCursor: from + limit < ids.length ? `next-${from + limit}` : null });
+      }),
+    ),
+  ],
+  // Anonymous allowed, always 202 with no body; a view of a video that is not public is dropped.
+  [
+    'POST /api/videos/:id/views',
+    community((_request, [id], world) => {
+      if (catalogVideos(world).some((v) => v.id === id)) {
+        const stats = world.stats.get(id ?? '') ?? { views: 0, likes: 0 };
+        world.stats.set(id ?? '', { ...stats, views: stats.views + 1 });
+      }
+      return { status: 202 };
+    }),
   ],
 
   // --- Media: downloads and uploads ---

@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { VideoSummary } from '../api/models';
+import { CARD_DEFAULTS } from '../test/card-defaults';
 import { renderPage } from '../test/render';
 import { VideoCard } from './VideoCard';
 
@@ -11,6 +12,7 @@ const video: VideoSummary = {
   publishedAt: '2026-01-01T00:00:00Z',
   channel: { id: 'c1', name: 'Orbital Kitchen', slug: 'orbital-kitchen' },
   thumbnailUrl: null,
+  ...CARD_DEFAULTS,
 };
 
 describe('video card', () => {

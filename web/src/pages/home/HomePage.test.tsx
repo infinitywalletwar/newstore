@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PagedResult, VideoSummary } from '../../api/models';
+import { CARD_DEFAULTS } from '../../test/card-defaults';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { HomePage } from './HomePage';
@@ -12,6 +13,7 @@ const video = (id: string, over: Partial<VideoSummary> = {}): VideoSummary => ({
   publishedAt: '2026-01-01T00:00:00Z',
   channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
   thumbnailUrl: null,
+  ...CARD_DEFAULTS,
   ...over,
 });
 const page = (items: VideoSummary[], over: Partial<PagedResult<VideoSummary>> = {}): PagedResult<VideoSummary> => ({

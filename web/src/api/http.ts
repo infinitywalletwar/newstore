@@ -93,5 +93,8 @@ export const http = {
   /** A partial change: only the fields in `body` are touched. */
   patch: <T>(url: string, body: unknown, options?: Pick<RequestOptions, 'signal'>) =>
     request<T>('PATCH', url, { ...options, body }),
+  /** Sets something to a state, so sending it twice changes nothing more: a reaction, a subscription. */
+  put: <T = void>(url: string, body?: unknown, options?: Pick<RequestOptions, 'signal'>) =>
+    request<T>('PUT', url, { ...options, body }),
   delete: <T = void>(url: string, options?: Pick<RequestOptions, 'signal'>) => request<T>('DELETE', url, options),
 };
