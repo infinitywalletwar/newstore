@@ -1,8 +1,12 @@
 import { defaultScheduler, notifyManager } from '@tanstack/react-query';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { createMemoryRouter } from 'react-router';
+import { RouterProvider } from 'react-router/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/http';
 import type { MyVideo, UploadState, UploadSummary } from '../../api/models';
+import { Providers } from '../../app/Providers';
+import { createQueryClient } from '../../app/query-client';
 import { fakeApi, json, noContent, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { PartError } from './put-part';
@@ -54,15 +58,42 @@ const advance = (ms: number) =>
     await vi.advanceTimersByTimeAsync(ms);
   });
 
-/** Opens the studio on these lists and lets their answers render. */
-async function open(videos: MyVideo[], uploads: UploadSummary[]) {
+/** Opens the studio at `route` on these lists and lets their answers render. */
+async function open(videos: MyVideo[], uploads: UploadSummary[], route = '/studio') {
   const api = fakeApi();
   api.on(VIDEOS, json(videos));
   api.on(UPLOADS, json(uploads));
-  const view = renderPage(<StudioPage />, { path: '/studio' });
+  const view = renderPage(<StudioPage />, { path: '/studio', route });
   await advance(0);
   return { api, ...view };
 }
+
+/**
+ * One video in each of the six statuses and a second published one, newest first as the API lists them: All 7,
+ * Draft 1, Uploading 1, Processing 1, Published 2, Failed 1, Expired 1.
+ */
+const SEVEN: MyVideo[] = [
+  myVideo({ id: 'v7', title: 'A Draft Without a File' }),
+  myVideo({ id: 'v6', title: 'Half an Upload' }),
+  myVideo({ id: 'v5', title: 'Being Converted Forever' }),
+  myVideo({ id: 'v4', title: 'Bread Proofing on the Night Shift', status: 'Published' }),
+  myVideo({ id: 'v3', title: 'Not Really a Video' }),
+  myVideo({ id: 'v2', title: 'An Upload That Was Cancelled' }),
+  myVideo({ id: 'v1', title: 'A Workbench Built in One Take', status: 'Published' }),
+];
+const SEVEN_UPLOADS: UploadSummary[] = [
+  summary({ id: 'u6', videoId: 'v6', status: 'Uploading' }),
+  summary({ id: 'u5', videoId: 'v5', status: 'Processing' }),
+  summary({ id: 'u4', videoId: 'v4', status: 'Published' }),
+  summary({ id: 'u3', videoId: 'v3', status: 'Failed', failureReason: 'unreadable' }),
+  summary({ id: 'u2', videoId: 'v2', status: 'Expired' }),
+  summary({ id: 'u1', videoId: 'v1', status: 'Published' }),
+];
+const openSeven = (route?: string) => open(SEVEN, SEVEN_UPLOADS, route);
+
+/** The ids of the rows on screen, top to bottom. */
+const listed = () => screen.queryAllByTestId('studio-row').map((row) => row.getAttribute('data-video-id'));
+const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
 
 // The user's actions are `fireEvent`s, as the Angular spec dispatched `input` and `change`. user-event waits on a
 // zero-delay timer after each action (Testing Library's `asyncWrapper`), which the plain fake timers never fire.
@@ -469,5 +500,311 @@ describe('studio', () => {
     choose('resume-file', file());
     await advance(0);
     expect(screen.getByTestId('upload-error')).toHaveTextContent(/^Storage is not reachable. Try again later.$/);
+  });
+});
+
+describe('studio list', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    notifyManager.setScheduler(queueMicrotask);
+    vi.mocked(upload).mockReset();
+  });
+  afterEach(() => notifyManager.setScheduler(defaultScheduler));
+
+  it('With_no_filters_every_video_is_listed_newest_first', async () => {
+    await openSeven();
+
+    // The API's order, untouched: tests/e2e finds a new video's row the moment it is created.
+    expect(listed()).toEqual(['v7', 'v6', 'v5', 'v4', 'v3', 'v2', 'v1']);
+    expect(screen.getByTestId('studio-search')).toHaveValue('');
+    expect(screen.getByRole('radio', { name: 'All 7' })).toBeChecked();
+    expect(screen.getByTestId('studio-sort')).toHaveValue('newest');
+    expect(screen.getByTestId('studio-count')).toHaveTextContent(/^7 videos$/);
+  });
+
+  it('Each_status_pill_shows_its_count', async () => {
+    await openSeven();
+
+    const filter = screen.getByTestId('studio-filter');
+    expect(filter).toHaveAccessibleName('Status');
+    expect(
+      within(filter)
+        .getAllByRole('radio')
+        .map((radio) => radio.closest('label')?.dataset.value),
+    ).toEqual(['all', 'Draft', 'Uploading', 'Processing', 'Published', 'Failed', 'Expired']);
+    for (const name of ['All 7', 'Draft 1', 'Uploading 1', 'Processing 1', 'Published 2', 'Failed 1', 'Expired 1']) {
+      expect(within(filter).getByRole('radio', { name })).toBeInTheDocument();
+    }
+  });
+
+  it('Choosing_a_status_lists_only_its_rows_and_writes_it_to_the_address', async () => {
+    const { router } = await openSeven();
+
+    pick('Published 2');
+    await advance(0);
+
+    expect(listed()).toEqual(['v4', 'v1']);
+    expect(screen.getByRole('radio', { name: 'Published 2' })).toBeChecked();
+    expect(router.state.location.search).toBe('?status=Published');
+    // Replaced, not pushed: the back button leaves the studio, it does not undo a filter.
+    expect(router.state.historyAction).toBe('REPLACE');
+
+    // A status with nothing in it can still be chosen.
+    pick('Uploading 1');
+    await advance(0);
+    expect(listed()).toEqual(['v6']);
+
+    // All is the default, and a default is never written.
+    pick('All 7');
+    await advance(0);
+    expect(listed()).toHaveLength(7);
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('A_status_in_the_address_is_applied_on_load', async () => {
+    await openSeven('/studio?status=Failed');
+
+    expect(listed()).toEqual(['v3']);
+    expect(screen.getByRole('radio', { name: 'Failed 1' })).toBeChecked();
+  });
+
+  it('An_unknown_value_in_the_address_shows_every_video', async () => {
+    await openSeven('/studio?status=Sold&sort=oldest');
+
+    expect(listed()).toEqual(['v7', 'v6', 'v5', 'v4', 'v3', 'v2', 'v1']);
+    expect(screen.getByRole('radio', { name: 'All 7' })).toBeChecked();
+    expect(screen.getByTestId('studio-sort')).toHaveValue('newest');
+  });
+
+  it('Searching_lists_the_titles_that_contain_the_text_and_writes_q_to_the_address', async () => {
+    const { router } = await openSeven();
+
+    type('studio-search', 'UPLOAD ');
+    await advance(0);
+
+    expect(listed()).toEqual(['v6', 'v2']);
+    // The box keeps what was typed, the space included; the address keeps the search without it.
+    expect(screen.getByTestId('studio-search')).toHaveValue('UPLOAD ');
+    expect(router.state.location.search).toBe('?q=UPLOAD');
+    expect(router.state.historyAction).toBe('REPLACE');
+    // The counts follow the search.
+    expect(screen.getByRole('radio', { name: 'All 2' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Uploading 1' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Published 0' })).toBeInTheDocument();
+
+    // Emptying the box lists everything again and takes q out of the address.
+    type('studio-search', '');
+    await advance(0);
+    expect(listed()).toHaveLength(7);
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('Sorting_by_title_orders_the_rows_and_writes_sort_to_the_address', async () => {
+    const { router } = await openSeven();
+
+    fireEvent.change(screen.getByTestId('studio-sort'), { target: { value: 'title' } });
+    await advance(0);
+
+    expect(listed()).toEqual(['v7', 'v1', 'v2', 'v5', 'v4', 'v6', 'v3']);
+    expect(router.state.location.search).toBe('?sort=title');
+
+    fireEvent.change(screen.getByTestId('studio-sort'), { target: { value: 'newest' } });
+    await advance(0);
+    expect(listed()).toEqual(['v7', 'v6', 'v5', 'v4', 'v3', 'v2', 'v1']);
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('The_count_says_how_many_of_how_many_when_filtered', async () => {
+    await openSeven();
+    const count = () => screen.getByTestId('studio-count');
+    // A live region: a screen reader hears how many rows a filter left, as the list changes under it.
+    expect(count()).toHaveAttribute('role', 'status');
+
+    // Sorting is not filtering.
+    fireEvent.change(screen.getByTestId('studio-sort'), { target: { value: 'title' } });
+    await advance(0);
+    expect(count()).toHaveTextContent(/^7 videos$/);
+
+    pick('Published 2');
+    await advance(0);
+    expect(count()).toHaveTextContent(/^2 of 7 videos$/);
+
+    type('studio-search', 'bread');
+    await advance(0);
+    expect(count()).toHaveTextContent(/^1 of 7 videos$/);
+  });
+
+  it('Filters_that_match_nothing_say_so_and_clear_filters_brings_everything_back', async () => {
+    const { router } = await openSeven('/studio?status=Failed&q=zzz&sort=title');
+
+    const noMatch = screen.getByTestId('studio-no-match');
+    expect(noMatch).toHaveTextContent('Failed');
+    expect(noMatch).toHaveTextContent('“zzz”');
+    expect(listed()).toEqual([]);
+    expect(screen.getByTestId('studio-count')).toHaveTextContent(/^0 of 7 videos$/);
+    // The one way back is the one in the empty list.
+    expect(screen.getAllByRole('button', { name: 'Clear filters' })).toHaveLength(1);
+
+    fireEvent.click(within(noMatch).getByTestId('clear-filters'));
+    await advance(0);
+
+    expect(router.state.location.pathname).toBe('/studio');
+    expect(router.state.location.search).toBe('');
+    expect(listed()).toEqual(['v7', 'v6', 'v5', 'v4', 'v3', 'v2', 'v1']);
+    expect(screen.getByTestId('studio-search')).toHaveValue('');
+    expect(screen.queryByTestId('studio-no-match')).toBeNull();
+  });
+
+  it('A_creator_without_videos_sees_no_filters', async () => {
+    await open([], []);
+
+    expect(screen.getByText('You have no videos yet.')).toBeInTheDocument();
+    expect(screen.queryByTestId('studio-search')).toBeNull();
+    expect(screen.queryByTestId('studio-filter')).toBeNull();
+    expect(screen.queryByTestId('studio-sort')).toBeNull();
+    expect(screen.queryByTestId('studio-count')).toBeNull();
+    expect(screen.queryByTestId('studio-no-match')).toBeNull();
+  });
+
+  it('A_hidden_row_keeps_uploading', async () => {
+    let report: ((sent: number, total: number) => void) | undefined;
+    let signal: AbortSignal | undefined;
+    vi.mocked(upload).mockImplementation((_id, _file, progress, s) => {
+      report = progress;
+      signal = s;
+      progress(5, 25);
+      return new Promise(() => {});
+    });
+    await open(
+      [myVideo({ id: 'v7', title: 'Rye' }), myVideo({ id: 'v4', title: 'Bread', status: 'Published' })],
+      [summary({ id: 'u4', videoId: 'v4', status: 'Published' })],
+    );
+    choose('upload-file', file());
+    await advance(0);
+    expect(screen.getByRole('radio', { name: 'Uploading 1' })).toBeInTheDocument();
+
+    pick('Published 1');
+    await advance(0);
+    expect(listed()).toEqual(['v4']);
+    // The row is gone from the page; its run is not.
+    act(() => report?.(15, 25));
+
+    pick('All 2');
+    await advance(0);
+    expect(signal?.aborted).toBe(false);
+    const row = screen.getAllByTestId('studio-row')[0] as HTMLElement;
+    expect(row).toHaveAttribute('data-video-id', 'v7');
+    expect(within(row).getByTestId('upload-status')).toHaveTextContent(/^Uploading$/);
+    expect(within(row).getByTestId('upload-progress')).toHaveAttribute('value', '15');
+  });
+
+  it('Each_row_links_to_its_management_page_by_its_title', async () => {
+    const { router } = await openSeven();
+
+    expect(screen.getAllByTestId('manage-link')).toHaveLength(7);
+    for (const row of screen.getAllByTestId('studio-row')) {
+      const id = row.getAttribute('data-video-id');
+      const title = SEVEN.find((video) => video.id === id)?.title ?? '';
+      const link = within(row).getByRole('link', { name: title });
+      expect(link).toHaveAttribute('data-testid', 'manage-link');
+      expect(link).toHaveAttribute('href', `/studio/videos/${id}`);
+    }
+
+    fireEvent.click(within(screen.getAllByTestId('studio-row')[0] as HTMLElement).getByTestId('manage-link'));
+    await advance(0);
+    expect(router.state.location.pathname).toBe('/studio/videos/v7');
+  });
+
+  it('Only_a_published_row_offers_to_sell_copies', async () => {
+    await openSeven();
+
+    expect(
+      screen
+        .getAllByTestId('sell-link')
+        .map((link) => link.closest('[data-testid="studio-row"]')?.getAttribute('data-video-id')),
+    ).toEqual(['v4', 'v1']);
+    const sell = screen.getByRole('link', { name: 'Sell copies of Bread Proofing on the Night Shift' });
+    expect(sell).toHaveAttribute('data-testid', 'sell-link');
+    expect(sell).toHaveAttribute('href', '/studio/videos/v4');
+  });
+
+  it('A_published_row_links_to_its_public_page', async () => {
+    await openSeven();
+
+    // One per published row, and no other link of a row leads to /videos/.
+    const watch = screen.getAllByTestId('view-video-link');
+    expect(watch.map((link) => link.closest('[data-testid="studio-row"]')?.getAttribute('data-video-id'))).toEqual([
+      'v4',
+      'v1',
+    ]);
+    expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href')?.startsWith('/videos/'))).toEqual(
+      watch,
+    );
+    const bread = screen.getByRole('link', { name: 'Watch Bread Proofing on the Night Shift' });
+    expect(bread).toHaveAttribute('data-testid', 'view-video-link');
+    expect(bread).toHaveAttribute('href', '/videos/v4');
+  });
+
+  it('A_new_video_is_listed_at_once_when_no_filter_is_on', async () => {
+    const { api } = await openSeven();
+    type('new-video-title', 'Rye');
+    api.on(CREATE, json(myVideo({ id: 'v8', title: 'Rye' }), 201));
+    api.on(VIDEOS, json([myVideo({ id: 'v8', title: 'Rye' }), ...SEVEN]));
+    click('create-video');
+    await advance(0);
+
+    expect(listed()).toEqual(['v8', 'v7', 'v6', 'v5', 'v4', 'v3', 'v2', 'v1']);
+    const row = screen.getAllByTestId('studio-row')[0] as HTMLElement;
+    expect(within(row).getByTestId('upload-status')).toHaveTextContent(/^Draft$/);
+    expect(screen.getByTestId('studio-count')).toHaveTextContent(/^8 videos$/);
+  });
+
+  it('A_video_created_behind_a_filter_is_counted_and_one_click_away', async () => {
+    const { api, router } = await openSeven('/studio?status=Published');
+    type('new-video-title', 'Rye');
+    api.on(CREATE, json(myVideo({ id: 'v8', title: 'Rye' }), 201));
+    api.on(VIDEOS, json([myVideo({ id: 'v8', title: 'Rye' }), ...SEVEN]));
+    click('create-video');
+    await advance(0);
+
+    // The new draft is not a Published row, so it is not listed; the count and the Draft pill say it is there.
+    expect(listed()).toEqual(['v4', 'v1']);
+    expect(screen.getByTestId('studio-count')).toHaveTextContent(/^2 of 8 videos$/);
+    expect(screen.getByRole('radio', { name: 'Draft 2' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await advance(0);
+    expect(listed()[0]).toBe('v8');
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('Changing_a_filter_does_not_run_the_guard_again', async () => {
+    // The route's guard runs when the studio is entered. A filter is a new address, which React Router would revalidate
+    // by default: after a session ended, choosing a status would send the creator to the sign-in mid-upload.
+    const guard = vi.fn(() => null);
+    const api = fakeApi();
+    api.on(VIDEOS, json(SEVEN));
+    api.on(UPLOADS, json(SEVEN_UPLOADS));
+    const router = createMemoryRouter([{ path: '/studio', loader: guard, element: <StudioPage /> }], {
+      initialEntries: ['/studio'],
+    });
+    render(
+      <Providers queryClient={createQueryClient()}>
+        <RouterProvider router={router} />
+      </Providers>,
+    );
+    await advance(0);
+    expect(guard).toHaveBeenCalledTimes(1);
+
+    pick('Failed 1');
+    await advance(0);
+    type('studio-search', 'not');
+    await advance(0);
+    fireEvent.change(screen.getByTestId('studio-sort'), { target: { value: 'title' } });
+    await advance(0);
+
+    expect(router.state.location.search).toBe('?status=Failed&q=not&sort=title');
+    expect(listed()).toEqual(['v3']);
+    expect(guard).toHaveBeenCalledTimes(1);
   });
 });

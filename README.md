@@ -72,6 +72,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
   - MP4, MOV and WebM files up to 2 GB are accepted.
   - The upload goes straight from the browser to S3 and can resume after a dropped connection. After a page reload, I choose the same file again and only the missing parts are sent.
   - The video shows a status: Uploading, then Processing, then Published or Failed, with the reason for a failure. An upload nobody finishes within 24 hours shows as Expired.
+  - In the studio I can filter my videos by that status, search them by title and sort them, and each one leads to its own page there.
 - **V-2** As the system, I convert each upload into a streaming format.
   - Output is HLS at 360p and 720p, plus a thumbnail.
   - Processing runs in the background and survives a service restart.
@@ -79,7 +80,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
 - **V-4** As a viewer, I can browse videos, search by title or creator, and open a creator's channel page.
   - The list shows published videos, newest first, 20 per page.
   - Search matches words in the title or description, and the creator's channel name.
-  - A channel page shows the channel and its videos, newest first.
+  - A channel page shows the channel and its videos, newest first. In the web app it is `/channels/{slug}`, and a channel's name on a video's card, on the video's page and in "my copies" leads to it.
   - Reads keep working when the cache is down.
 - **V-5** As an admin, I can remove a video.
   - A removed video is hidden, and sales of its editions stop.
@@ -87,12 +88,15 @@ Requirements are written as user stories with acceptance criteria. They are the 
 ### Editions
 
 - **E-1** As a creator, I can create an edition for my video, with a format, a price and a number of copies (1 to 10,000).
+  - In the web app this is the video's own page in the studio, `/studio/videos/{id}`: its editions with their price, state and copies, and New edition. A draft's page says what the draft still waits for.
 - **E-2** As a creator, I can't change an edition's price or number of copies once its first copy is reserved. I can end the sale early, and the unsold copies are withdrawn.
+  - The page offers Edit only until then and says since when the two are fixed. End sale asks first and says how many copies are withdrawn.
 - **E-3** As a viewer, I can see each edition's price and how many copies are left.
   - The number left may lag behind real sales by a few seconds.
 - **E-4** As a creator, I can see each edition's sales: copies sold, copies left and test revenue.
   - Copies sold and copies left come from Inventory.
   - Test revenue is the sum of the prices of the edition's completed orders.
+  - The video's page in the studio already shows copies sold, left and held, and each sold copy's number and time, from Inventory. Revenue has no API yet, so the page shows none (Phase 7).
   - The figures may lag behind real sales by a few seconds.
   - Until a sales read model exists, Inventory's `GET /me/editions` answers all of a creator's editions in one call. A copy is sold when its reservation is confirmed after the payment, and its test revenue is copies sold × price: the same number as the sum of completed orders, because the price is fixed from the first reservation and a completed order is never refunded (ADR 0038).
 
@@ -335,7 +339,9 @@ newstore/
 ├── web/              the React app (ADR 0037); web/ARCHITECTURE.md is its map and web/README.md says how to run it
 │   src/: app/ (the shell, the routes), api/ (the HTTP client with the CSRF header, JSON types, endpoints, query keys), auth/ (session
 │   state, the signed-in guard), ui/ (the design system's components), pages/ (one folder per page), maps/ (the Leaflet map with
-│   OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (shipment statuses)
+│   OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (shipment statuses), editions/ (an edition's
+│   state as its creator sees it)
+│   docs/ (design notes: creator-tools.md, the creator's pages and a channel's page)
 │   mock/ (a dev-only mock API for `npm run start:mock`), build/ (the first-load budget and the contrast of the design's colours)
 │   Dockerfile (two targets: front-door, Compose's Nginx, and files, the cluster's files-only Nginx) and nginx/ (the front door's
 │   configuration, its security headers, the script that makes its certificate, and files.conf for the cluster)
@@ -486,3 +492,9 @@ newstore/
   - The first load keeps its 500 kB budget as a build failure, and the map, the player and the live-updates client stay in lazy chunks.
   - Every npm dependency is pinned to a version at least two weeks old, and no package's install script runs.
   - `npm run start:mock` serves the app from fixtures, for looking at a page with no service running; it proves nothing, and no build contains it.
+- Creator tools in the web app, decided 2026-12-22 (`web/docs/creator-tools.md`):
+  - Three pages on APIs that already existed: a video's own page in the studio with its editions (E-1, E-2), the studio's list with filters, and a channel's page (V-4). No service changed.
+  - The pages mirror the services: the form's rules, an edition's states and every refusal are read from Inventory's and Catalog's code, and nothing is shown that no API sends (no revenue).
+  - The studio filters in the browser, because `GET /me/videos` sends the whole list; the home list gets no filter or sort, because `GET /videos` has none and a page of 20 cannot be sorted honestly.
+  - A new edition is shown from Inventory's answer, because Catalog's copy follows about two seconds later (ADR 0011).
+  - What a full creator admin still needs from the backend (sales and revenue, editing a video, my channel, one call for my editions) is a slice of its own.

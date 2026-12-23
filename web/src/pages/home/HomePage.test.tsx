@@ -44,11 +44,13 @@ describe('home page', () => {
     renderPage(<HomePage />);
 
     const card = await screen.findByTestId('video-card');
-    // tests/e2e opens a video with getByTestId('video-card').getByRole('link', { name: <title> }): one link, or it is ambiguous.
-    const links = within(card).getAllByRole('link');
+    // tests/e2e opens a video with getByTestId('video-card').getByRole('link', { name: <title> }): one link may match,
+    // or it is ambiguous. The card's other link is the channel's name.
+    const links = within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAccessibleName('Sourdough in Zero Gravity');
     expect(links[0]).toHaveAttribute('href', '/videos/v1');
+    expect(within(card).getByTestId('channel-link')).toHaveAttribute('href', '/channels/bakery');
     expect(card).toHaveTextContent('Bakery');
     expect(card).toHaveTextContent('1:05');
   });

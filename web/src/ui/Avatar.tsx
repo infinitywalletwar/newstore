@@ -1,7 +1,8 @@
 import { cx } from './cx';
 import { hueOf, initials } from './format';
 
-const SIZES = { sm: 'size-7 text-micro', md: 'size-9 text-xs' };
+// `lg` is for the header of a channel's page; `md` sits beside a title, `sm` in the user menu.
+const SIZES = { sm: 'size-7 text-micro', md: 'size-9 text-xs', lg: 'size-16 text-xl' };
 
 export interface AvatarProps {
   /** The channel's or the user's name: its initials are shown, and its colour is always the same. */

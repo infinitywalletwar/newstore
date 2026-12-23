@@ -28,6 +28,10 @@ export const routes: RouteObject[] = [
         lazy: async () => ({ Component: (await import('../pages/video/VideoPage')).VideoPage }),
       },
       {
+        path: 'channels/:slug',
+        lazy: async () => ({ Component: (await import('../pages/channel/ChannelPage')).ChannelPage }),
+      },
+      {
         path: 'orders/:id',
         lazy: async () => ({ Component: (await import('../pages/order/OrderPage')).OrderPage }),
       },
@@ -40,6 +44,12 @@ export const routes: RouteObject[] = [
         path: 'studio',
         loader: requireSignedIn,
         lazy: async () => ({ Component: (await import('../pages/studio/StudioPage')).StudioPage }),
+      },
+      {
+        // Under the studio: it is the creator's own page of one video, and the Studio link stays current on it.
+        path: 'studio/videos/:id',
+        loader: requireSignedIn,
+        lazy: async () => ({ Component: (await import('../pages/manage/ManageVideoPage')).ManageVideoPage }),
       },
       {
         path: 'me/copies',

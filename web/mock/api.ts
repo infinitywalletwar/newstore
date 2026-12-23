@@ -1,20 +1,35 @@
-import type { DeliveryDetails, SessionUser } from '../src/api/models';
+import type { CreatorEdition, DeliveryDetails, SessionUser } from '../src/api/models';
 import { coverSvg } from './cover.ts';
 import {
+  MOCK_USER_ID,
   WAREHOUSE,
+  catalogEditions,
+  catalogVideos,
   currentOrder,
   currentUpload,
+  editionCopies,
+  inventoryEdition,
   newUpload,
+  reserveCopy,
   shipmentSummary,
   shipments,
   uploadSummary,
+  videoSummary,
   type MockOrder,
   type World,
 } from './world.ts';
 
 /** What a visitor can switch with `?mock=` in the address (README.md, "The mock API"). */
-export type Flag = 'signed-out' | 'empty' | 'error' | 'slow' | 'no-channel';
-export const FLAGS: readonly Flag[] = ['signed-out', 'empty', 'error', 'slow', 'no-channel'];
+export type Flag = 'signed-out' | 'empty' | 'error' | 'slow' | 'no-channel' | 'reserved' | 'catalog-down';
+export const FLAGS: readonly Flag[] = [
+  'signed-out',
+  'empty',
+  'error',
+  'slow',
+  'no-channel',
+  'reserved',
+  'catalog-down',
+];
 
 export interface MockRequest {
   method: string;
@@ -36,7 +51,7 @@ export interface MockResponse {
 
 const USER: SessionUser = {
   isAuthenticated: true,
-  sub: 'mock-user',
+  sub: MOCK_USER_ID,
   name: 'Ada Buyer',
   logoutUrl: '/auth/logout?sid=mock',
 };
@@ -48,7 +63,7 @@ const problem = (status: number, slug: string, title: string): MockResponse => (
   headers: { 'Content-Type': 'application/problem+json' },
   body: { type: `urn:newstore:problem:${slug}`, title, status },
 });
-const notFound = () => problem(404, 'not-found', 'Not found.');
+const notFound = (title = 'Not found.') => problem(404, 'not-found', title);
 /** ASP.NET Core's `ValidationProblem` with Catalog's type (`Problems.Validation`): a 400 with messages by field. */
 const validation = (errors: Record<string, string[]>): MockResponse => ({
   status: 400,
@@ -73,6 +88,50 @@ function channelErrors(body: { name?: unknown; slug?: unknown }): Record<string,
   }
   return errors;
 }
+/** Catalog's `Paging.Validate`: `page` from 1, `pageSize` 1 to 100 (20 when it is not given). */
+function paging(query: URLSearchParams): { page: number; pageSize: number } | { errors: Record<string, string[]> } {
+  const page = query.has('page') ? Number(query.get('page')) : 1;
+  const pageSize = query.has('pageSize') ? Number(query.get('pageSize')) : PAGE_SIZE;
+  const errors: Record<string, string[]> = {};
+  if (!(page >= 1)) {
+    errors['page'] = ['page must be 1 or more.'];
+  }
+  if (!(pageSize >= 1 && pageSize <= 100)) {
+    errors['pageSize'] = ['pageSize must be between 1 and 100.'];
+  }
+  return Object.keys(errors).length > 0 ? { errors } : { page: Math.floor(page), pageSize: Math.floor(pageSize) };
+}
+
+const MAX_COPIES = 10_000;
+const FORMATS = ['Digital', 'Dvd'];
+
+/** Inventory's two `Validate` methods share these rules: a price that is not negative, 1 to 10,000 copies. */
+function priceAndCopiesErrors(body: { price?: unknown; copies?: unknown }): Record<string, string[]> {
+  const errors: Record<string, string[]> = {};
+  if (typeof body.price === 'number' && body.price < 0) {
+    errors['price'] = ['price must not be negative.'];
+  }
+  if (typeof body.copies === 'number' && (body.copies < 1 || body.copies > MAX_COPIES)) {
+    errors['copies'] = [`copies must be between 1 and ${MAX_COPIES}.`];
+  }
+  return errors;
+}
+
+/**
+ * Inventory's `AuthorizeCreatorAsync`: the edition, or the answer to send instead. 404 for an unknown edition, 403 for
+ * another creator's, and both before the request's body is looked at.
+ */
+function ownEdition(world: World, id: string): CreatorEdition | MockResponse {
+  const edition = inventoryEdition(world, id);
+  if (!edition) {
+    return notFound('Edition not found.');
+  }
+  return edition.creatorId === MOCK_USER_ID
+    ? edition
+    : problem(403, 'not-your-edition', 'This edition belongs to another creator.');
+}
+const isRefusal = (result: CreatorEdition | MockResponse): result is MockResponse => 'status' in result;
+
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
   status: 302,
   headers: { Location: location },
@@ -125,11 +184,29 @@ const ROUTES: [string, Handler][] = [
       const page = Math.max(1, Number(request.query.get('page')) || 1);
       const found = request.flags.has('empty')
         ? []
-        : world.videos.filter((v) => v.title.toLowerCase().includes(q) || v.channel.name.toLowerCase().includes(q));
-      const items = found
-        .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-        .map(({ description: _description, playbackUrl: _playbackUrl, ...summary }) => summary);
+        : catalogVideos(world).filter(
+            (v) => v.title.toLowerCase().includes(q) || v.channel.name.toLowerCase().includes(q),
+          );
+      const items = found.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(videoSummary);
       return json({ items, page, pageSize: PAGE_SIZE, total: found.length });
+    },
+  ],
+  // Public, as Catalog's: the channel and one page of its published videos, newest first. A channel with no videos is
+  // still a channel (`quiet-room`, or any channel under `?mock=empty`); an unknown slug is a 404.
+  [
+    'GET /api/channels/:slug',
+    (request, [slug], world) => {
+      const paged = paging(request.query);
+      if ('errors' in paged) {
+        return validation(paged.errors);
+      }
+      const channel = world.channels.find((c) => c.slug === slug);
+      if (!channel) {
+        return notFound('Channel not found.');
+      }
+      const videos = request.flags.has('empty') ? [] : catalogVideos(world).filter((v) => v.channel.slug === slug);
+      const items = videos.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
+      return json({ ...channel, videos: { items, ...paged, total: videos.length } });
     },
   ],
   [
@@ -185,35 +262,168 @@ const ROUTES: [string, Handler][] = [
   [
     'GET /api/videos/:id',
     (_request, [id], world) => {
-      const video = world.videos.find((v) => v.id === id);
-      return video ? json(video) : notFound();
+      const video = catalogVideos(world).find((v) => v.id === id);
+      return video ? json(video) : notFound('Video not found.');
     },
   ],
-  ['GET /api/videos/:id/editions', list((_request, [id], world) => json(world.editions.get(id ?? '') ?? []))],
+  // A draft is a 404 here as on the video itself, its creator's own included (Catalog's EditionEndpoints).
+  [
+    'GET /api/videos/:id/editions',
+    (request, [id], world) => {
+      const editions = catalogEditions(world, id ?? '');
+      return editions ? json(request.flags.has('empty') ? [] : editions) : notFound('Video not found.');
+    },
+  ],
+
+  // --- Inventory: an edition as its creator manages it. The gateway asks for a session on every one of these. ---
+  [
+    'POST /api/editions',
+    signedIn((request, _params, world) => {
+      const body = (request.body ?? {}) as { videoId?: unknown; format?: unknown; price?: unknown; copies?: unknown };
+      const errors: Record<string, string[]> = {};
+      if (typeof body.videoId !== 'string' || body.videoId === '') {
+        errors['videoId'] = ['videoId is required.'];
+      }
+      const format = FORMATS.find(
+        (f) => typeof body.format === 'string' && f.toLowerCase() === body.format.toLowerCase(),
+      );
+      if (!format) {
+        errors['format'] = [`format must be one of: ${FORMATS.join(', ')}.`];
+      }
+      Object.assign(errors, priceAndCopiesErrors({ price: body.price, copies: body.copies ?? 0 }));
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      // `?mock=catalog-down`: Inventory cannot ask Catalog who owns the video.
+      if (request.flags.has('catalog-down')) {
+        return problem(503, 'dependency-unavailable', 'The catalog is not reachable. Try again shortly.');
+      }
+      const videoId = body.videoId as string;
+      const mine = world.myVideos.find((v) => v.id === videoId);
+      if (!mine) {
+        return world.videos.some((v) => v.id === videoId)
+          ? problem(403, 'not-your-video', 'This video belongs to another creator.')
+          : validation({ videoId: ['videoId names no video.'] });
+      }
+      if (mine.status !== 'Published') {
+        return problem(
+          409,
+          'video-not-published',
+          'Publish the video before you create editions of it: a draft cannot be sold.',
+        );
+      }
+      const copies = body.copies as number;
+      const edition: CreatorEdition = {
+        id: `${videoId}-e${world.nextId++}`,
+        videoId,
+        creatorId: MOCK_USER_ID,
+        format: format!,
+        price: typeof body.price === 'number' ? body.price : 0,
+        copiesTotal: copies,
+        copiesLeft: copies,
+        copiesSold: 0,
+        lockedAt: null,
+        endedAt: null,
+      };
+      world.inventory.set(edition.id, edition);
+      return { ...json(edition, 201), headers: { Location: `/editions/${edition.id}` } };
+    }),
+  ],
+  [
+    'GET /api/editions/:id',
+    signedIn((_request, [id], world) => {
+      const edition = inventoryEdition(world, id ?? '');
+      return edition ? json(edition) : notFound('Edition not found.');
+    }),
+  ],
+  [
+    'GET /api/editions/:id/copies',
+    signedIn((_request, [id], world) => {
+      const edition = ownEdition(world, id ?? '');
+      return isRefusal(edition) ? edition : json(editionCopies(world, edition));
+    }),
+  ],
+  [
+    'PATCH /api/editions/:id',
+    signedIn((request, [id], world) => {
+      const edition = ownEdition(world, id ?? '');
+      if (isRefusal(edition)) {
+        return edition;
+      }
+      const body = (request.body ?? {}) as { price?: unknown; copies?: unknown };
+      const price = typeof body.price === 'number' ? body.price : undefined;
+      const copies = typeof body.copies === 'number' ? body.copies : undefined;
+      const errors = priceAndCopiesErrors({ price, copies });
+      if (price === undefined && copies === undefined) {
+        errors['request'] = ['price or copies is required.'];
+      }
+      if (Object.keys(errors).length > 0) {
+        return validation(errors);
+      }
+      // `?mock=reserved`: a buyer reserves a copy between the page's read and this write, the race Inventory's
+      // conditional UPDATE decides (ADR 0010). The change is refused, and the next read shows the edition locked.
+      if (request.flags.has('reserved') && edition.endedAt === null && edition.copiesLeft > 0) {
+        reserveCopy(world, edition);
+      }
+      if (edition.endedAt !== null) {
+        return problem(409, 'sale-ended', "This edition's sale has ended.");
+      }
+      if (edition.lockedAt !== null) {
+        return problem(409, 'edition-locked', 'The price and the number of copies are fixed once a copy is reserved.');
+      }
+      // Unlocked means nothing was ever reserved, so the copies left follow the total.
+      edition.price = price ?? edition.price;
+      edition.copiesTotal = copies ?? edition.copiesTotal;
+      edition.copiesLeft = copies ?? edition.copiesLeft;
+      return json(edition);
+    }),
+  ],
+  [
+    'POST /api/editions/:id/end-sale',
+    signedIn((_request, [id], world) => {
+      const edition = ownEdition(world, id ?? '');
+      if (isRefusal(edition)) {
+        return edition;
+      }
+      // Once: a second call changes nothing and still answers 200.
+      if (edition.endedAt === null) {
+        edition.endedAt = new Date(world.now()).toISOString();
+        edition.copiesLeft = 0;
+      }
+      return json(edition);
+    }),
+  ],
 
   // --- Orders ---
   [
     'POST /api/orders',
     signedIn((request, _params, world) => {
       const { editionId, delivery } = request.body as { editionId: string; delivery?: DeliveryDetails };
+      // The visitor may buy a copy of their own edition, as on the real stack: the reserve locks it.
+      const own = world.inventory.get(editionId);
       const edition = [...world.editions.values()].flat().find((e) => e.id === editionId);
-      if (!edition) {
+      const sold = own ?? edition;
+      if (!sold) {
         return notFound();
       }
-      if (!edition.onSale || edition.copiesLeft <= 0) {
+      if ((own ? own.endedAt !== null : !edition?.onSale) || sold.copiesLeft <= 0) {
         return problem(409, 'sold-out', 'Sold out.');
       }
-      if (edition.format === 'Dvd' && !delivery) {
+      if (sold.format === 'Dvd' && !delivery) {
         return problem(400, 'delivery-required', 'A DVD needs a delivery address and a pin.');
       }
-      edition.copiesLeft--;
-      edition.onSale = edition.copiesLeft > 0;
+      if (own) {
+        reserveCopy(world, own);
+      } else if (edition) {
+        edition.copiesLeft--;
+        edition.onSale = edition.copiesLeft > 0;
+      }
       const order: MockOrder = {
         id: `order-${world.nextId++}`,
         editionId,
         videoId: editionId.slice(0, editionId.lastIndexOf('-')),
-        format: edition.format,
-        price: edition.price,
+        format: sold.format,
+        price: sold.price,
         status: 'Reserved',
         reservedUntil: new Date(world.now() + 10 * 60 * 1000).toISOString(),
         checkoutUrl: null,

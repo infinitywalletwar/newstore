@@ -1,11 +1,16 @@
 import { http } from './http';
 import type {
+  ChannelPage,
+  CreatorEdition,
   DeliveryDetails,
   DownloadLink,
   Edition,
+  EditionChange,
+  EditionCopy,
   MyCopy,
   MyVideo,
   NewChannel,
+  NewEdition,
   OpenedChannel,
   Order,
   PagedResult,
@@ -36,8 +41,28 @@ export const api = {
     create: (video: { title: string; description: string }) => http.post<unknown>('/api/videos', video),
   },
   channels: {
+    /** The channel and one page of its published videos, newest first. Pages start at 1; Catalog's page is 20 videos. */
+    get: ({ slug, page }: { slug: string; page: number }, signal?: Signal) =>
+      http.get<ChannelPage>(
+        `/api/channels/${encodeURIComponent(slug)}?${new URLSearchParams({ page: String(page) })}`,
+        {
+          signal,
+        },
+      ),
     /** Opens the signed-in user's channel. Catalog allows one per user (409 `channel-exists`) and one per slug (409 `slug-taken`). */
     create: (channel: NewChannel) => http.post<OpenedChannel>('/api/channels', channel),
+  },
+  /** Inventory's side of an edition: what its creator manages. A buyer reads `videos.editions`, Catalog's copy. */
+  editions: {
+    get: (id: string, signal?: Signal) => http.get<CreatorEdition>(`/api/editions/${id}`, { signal }),
+    /** Refused with 403 `not-your-video`, 409 `video-not-published`, 503 `dependency-unavailable`, or a validation problem. */
+    create: (edition: NewEdition) => http.post<CreatorEdition>('/api/editions', edition),
+    /** Changes the price, the number of copies or both. Refused with 409 `edition-locked` or `sale-ended`. */
+    update: (id: string, change: EditionChange) => http.patch<CreatorEdition>(`/api/editions/${id}`, change),
+    /** Ends the sale for good and withdraws the unsold copies. A second call changes nothing and still answers 200. */
+    endSale: (id: string) => http.post<CreatorEdition>(`/api/editions/${id}/end-sale`),
+    /** The copies sold so far, by number. Only the edition's creator may read them. */
+    copies: (id: string, signal?: Signal) => http.get<EditionCopy[]>(`/api/editions/${id}/copies`, { signal }),
   },
   orders: {
     get: (id: string, signal?: Signal) => http.get<Order>(`/api/orders/${id}`, { signal }),

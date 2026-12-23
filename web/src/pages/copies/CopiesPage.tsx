@@ -21,7 +21,7 @@ import { CopyColumns, CopyRow, CopyRowSkeleton, type CopyVideo, type Delivery } 
  * The copies and the shipments load side by side; only the copies decide what the page shows. The shipments fill in
  * the DVDs' delivery cells when they arrive, and a failed shipments call is no error: each DVD shows a dash, as one
  * without a shipment does. Once the copies are in, each distinct video is read from the catalog to give the rows a
- * cover and a title; a video that cannot be read is no error either.
+ * cover, a title and the channel's name; a video that cannot be read is no error either.
  */
 export function CopiesPage() {
   const copies = useQuery(queries.myCopies());

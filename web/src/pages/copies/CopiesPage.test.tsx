@@ -101,6 +101,28 @@ describe('my copies', () => {
     expect(await within(row(1)).findByRole('link', { name: 'Night Market' })).toHaveAttribute('href', '/videos/v2');
   });
 
+  it('My_copies_name_each_videos_channel_with_a_link_to_it', async () => {
+    const api = fakeStore();
+    const north = { id: 'c2', name: 'North Window', slug: 'north-window' };
+    api.on(VIDEO('v2'), json(video({ id: 'v2', title: 'Night Market', channel: north })));
+    api.on(VIDEO('v3'), problem(503));
+    api.on(COPIES, json([copy(1), copy(2, 'Digital', { videoId: 'v2' }), copy(3, 'Digital', { videoId: 'v3' })]));
+    api.on(SHIPMENTS, json([]));
+    renderCopies();
+
+    await screen.findAllByTestId('copy-row');
+    const bakery = await within(row(0)).findByTestId('channel-link');
+    expect(bakery).toHaveAccessibleName('Bakery');
+    expect(bakery).toHaveAttribute('href', '/channels/bakery');
+    expect(await within(row(1)).findByTestId('channel-link')).toHaveAttribute('href', '/channels/north-window');
+    // A video that could not be read names no channel.
+    expect(await within(row(2)).findByText('Video unavailable')).toBeInTheDocument();
+    expect(within(row(2)).queryByTestId('channel-link')).toBeNull();
+    // The channel comes with the video's own read: no call of its own.
+    expect(api.requests.filter((r) => r.path.startsWith('/api/channels'))).toHaveLength(0);
+    expect(api.calls(VIDEO('v1'))).toHaveLength(1);
+  });
+
   it('My_copies_stay_usable_when_a_video_does_not_load', async () => {
     const location = replaceBrowserLocation({
       origin: window.location.origin,
