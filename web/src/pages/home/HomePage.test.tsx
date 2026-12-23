@@ -480,6 +480,23 @@ describe('home page', () => {
     expect(screen.queryByTestId('category-chip')).toBeNull();
   });
 
+  it('The_chips_and_a_category_heading_wait_for_the_answer', async () => {
+    // Until an answer says Catalog sends categories, the row may turn out absent (today's Catalog): it is not drawn,
+    // and the address's category is not named, so nothing on screen changes its claim when the answer comes.
+    const api = fakeApi();
+    const grid = api.hold('GET /api/videos');
+    renderPage(<HomePage />, { route: '/?category=Music' });
+
+    expect(await screen.findByRole('status', { name: 'Loading videos' })).toBeInTheDocument();
+    expect(screen.queryByTestId('category-chip')).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'All videos' })).toBeInTheDocument();
+
+    grid.respond(json(page([video('m1', { category: 'Music' })])));
+    expect(await screen.findAllByTestId('category-chip')).toHaveLength(11);
+    expect(screen.getByRole('heading', { level: 2, name: 'Music' })).toBeInTheDocument();
+    expect(api.calls('GET /api/videos')).toHaveLength(1);
+  });
+
   it('A_category_in_the_address_that_Catalog_ignores_shows_all_videos_under_the_plain_heading', async () => {
     // An old or shared link to a category, on a Catalog that sends no `category`: it answers every video.
     fakeApi().on('GET /api/videos', json(page([noCategory(video('v1')), noCategory(video('v2'))])));

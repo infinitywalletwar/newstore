@@ -39,8 +39,10 @@ export function HomePage() {
   const cards = [...new Map(videos.data?.pages.flatMap((page) => page.items.map((v) => [v.id, v] as const))).values()];
   // Decided from the answer, as the shelves are (Shelf.tsx): Catalog sends `category` only from Phase 8a's A9 on, and
   // until then it ignores the parameter too (api/models.ts). The latest answer with cards says which Catalog this is;
-  // an empty one (a search, an empty category) changes nothing. Without categories the page claims no filter: no
-  // chips, and a category in the address is not named. This rule and the shelves' go once the fields are required (A9).
+  // an empty one (a search, an empty category) changes nothing. Until an answer says yes, the page claims no filter:
+  // no chips (a section that may turn out absent shows nothing while it loads) and no category in the heading. While
+  // it is not known, the address's category still keeps the shelves away. This rule and the shelves' go once the
+  // fields are required (A9).
   const [sendsCategories, setSendsCategories] = useState<boolean>();
   const answered = cards.length > 0 ? cards.some((v) => v.category !== undefined) : sendsCategories;
   if (answered !== sendsCategories) {
@@ -65,7 +67,7 @@ export function HomePage() {
         </p>
       </section>
 
-      {sendsCategories !== false && (
+      {sendsCategories && (
         <div className="mb-8">
           <CategoryChips />
         </div>
@@ -76,7 +78,7 @@ export function HomePage() {
       <section aria-labelledby="videos-heading">
         <div className="mb-5 flex items-baseline justify-between gap-4">
           <h2 id="videos-heading" className="text-xl font-semibold text-ink">
-            {q ? `Results for “${q}”` : (category ?? 'All videos')}
+            {q ? `Results for “${q}”` : (sendsCategories && category) || 'All videos'}
           </h2>
           {result && (
             <p className="tabular text-sm text-ink-muted">
