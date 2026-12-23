@@ -178,6 +178,8 @@ metric_name="$(k -n newstore get hpa keda-hpa-delivery -o json | jq -r '.spec.me
 metric_path="/apis/external.metrics.k8s.io/v1beta1/namespaces/newstore/$metric_name?labelSelector=scaledobject.keda.sh%2Fname%3Ddelivery"
 k get --raw "$metric_path" | jq -c . || true
 k -n data top pods || true
+echo "newstore's requests quota now (used/hard): $(k -n newstore get resourcequota memory -o jsonpath='{.status.used.requests\.memory}/{.status.hard.requests\.memory}')"
+hpa_lines || true
 # Every half second, from the runner: KEDA's value now (the external metrics API; KEDA asks Kafka at each request), and
 # the HPA's status (its last sample, a copy; its CPU; its copies and wish).
 sampler() {
@@ -259,6 +261,10 @@ k -n newstore get events --field-selector involvedObject.name=keda-hpa-delivery,
     --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,MESSAGE:.message' || true
 k -n data top pods || true
 k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
+echo "-- diag: newstore's requests quota now (used/hard): $(k -n newstore get resourcequota memory -o jsonpath='{.status.used.requests\.memory}/{.status.hard.requests\.memory}')"
+echo "-- diag: ReplicaSet events of delivery that refused a pod (FailedCreate), the last 5"
+k -n newstore get events --field-selector reason=FailedCreate --sort-by=.lastTimestamp \
+    -o custom-columns='TIME:.lastTimestamp,OBJECT:.involvedObject.name,COUNT:.count,MESSAGE:.message' | grep -E '^TIME|delivery' | tail -n 6 || true
 # ---- end of the diagnostic block ----
 # The drain: the lag every 10 s until it is 0 (or 3 minutes pass), with the copies reading it.
 echo "the backlog drains (lag every 10 s):"
