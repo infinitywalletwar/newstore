@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { replaceBrowserLocation } from '../api/browser-location';
 import { http } from '../api/http';
@@ -139,6 +139,34 @@ describe('app shell', () => {
     await router.navigate('/nowhere');
     await screen.findByText('There is no such page.');
     expect(screen.getByRole('link', { name: 'Videos' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('Studio_stays_current_on_a_videos_management_page_and_Videos_on_a_channel', async () => {
+    const fake = api(ann);
+    // Whatever the two pages read: the test is about the shell's links, so every read gets an empty answer.
+    fake.on('GET /api/me/videos', json([]));
+    fake.on('GET /api/me/uploads', json([]));
+    fake.on(
+      'GET /api/channels/bakery',
+      json({
+        id: 'c1',
+        name: 'Bakery',
+        slug: 'bakery',
+        description: '',
+        videos: { items: [], page: 1, pageSize: 20, total: 0 },
+      }),
+    );
+    // Only the shell's own links: a page may have a link of the same name (a way back to the videos).
+    const nav = () => within(screen.getByRole('navigation', { name: 'Main' }));
+    const { router } = renderApp('/studio/videos/v1');
+
+    await waitFor(() => expect(nav().getByTestId('studio-link')).toHaveAttribute('aria-current', 'page'));
+    expect(nav().getByRole('link', { name: 'Videos' })).not.toHaveAttribute('aria-current');
+
+    // A channel is a list of videos: the Videos link is the current one there.
+    await router.navigate('/channels/bakery');
+    await waitFor(() => expect(nav().getByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page'));
+    expect(nav().getByTestId('studio-link')).not.toHaveAttribute('aria-current');
   });
 
   it('An_unknown_address_says_so', async () => {

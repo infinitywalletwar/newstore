@@ -18,6 +18,16 @@ export const queries = {
       queryKey: ['videos', 'detail', videoId, 'editions'],
       queryFn: ({ signal }) => api.videos.editions(videoId, signal),
     }),
+  /** Inventory's own answer for one edition, for its creator. Not under `['videos']`: a write here does not refetch the catalog. */
+  creatorEdition: (id: string) =>
+    queryOptions({ queryKey: ['editions', id], queryFn: ({ signal }) => api.editions.get(id, signal) }),
+  editionCopies: (id: string) =>
+    queryOptions({ queryKey: ['editions', id, 'copies'], queryFn: ({ signal }) => api.editions.copies(id, signal) }),
+  channel: (params: { slug: string; page: number }) =>
+    queryOptions({
+      queryKey: ['channels', params.slug, { page: params.page }],
+      queryFn: ({ signal }) => api.channels.get(params, signal),
+    }),
   order: (id: string) =>
     queryOptions({ queryKey: ['orders', id], queryFn: ({ signal }) => api.orders.get(id, signal) }),
   myCopies: () => queryOptions({ queryKey: ['me', 'copies'], queryFn: ({ signal }) => api.me.copies(signal) }),

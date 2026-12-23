@@ -90,5 +90,8 @@ export const http = {
   get: <T>(url: string, options?: Pick<RequestOptions, 'signal'>) => request<T>('GET', url, options),
   post: <T>(url: string, body?: unknown, options?: Pick<RequestOptions, 'signal'>) =>
     request<T>('POST', url, { ...options, body }),
+  /** A partial change: only the fields in `body` are touched. */
+  patch: <T>(url: string, body: unknown, options?: Pick<RequestOptions, 'signal'>) =>
+    request<T>('PATCH', url, { ...options, body }),
   delete: <T = void>(url: string, options?: Pick<RequestOptions, 'signal'>) => request<T>('DELETE', url, options),
 };

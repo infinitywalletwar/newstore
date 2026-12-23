@@ -240,6 +240,20 @@ describe('video page', () => {
     expect(within(await editionOf('Dvd')).getByTestId('buy')).toBeEnabled();
   });
 
+  it('Closing_the_delivery_dialog_returns_the_focus_to_buy', async () => {
+    const { api, user } = await open({ editions: [edition(), dvd()] });
+    api.on('POST /api/orders', problem(409, { title: 'Sold out.' }));
+    const buy = within(await editionOf('Dvd')).getByTestId('buy');
+    await user.click(buy);
+    await screen.findByTestId('delivery-form');
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The dialog has no Radix trigger (the page opens it from state), so the shared Dialog gives the focus back itself.
+    await waitFor(() => expect(buy).toHaveFocus());
+  });
+
   it('Shows_skeletons_while_the_video_loads', async () => {
     const api = fakeApi();
     await signIn(api, true);
@@ -323,5 +337,16 @@ describe('video page', () => {
 
     // A screen reader that reaches the video hears which one it is, not just "video".
     expect(await screen.findByTestId('player')).toHaveAccessibleName('Sourdough in Zero Gravity');
+  });
+
+  it('The_channels_name_links_to_its_page', async () => {
+    const { user, router } = await open();
+
+    const channel = await screen.findByTestId('channel-link');
+    expect(channel).toHaveAccessibleName('Bakery');
+    expect(channel).toHaveAttribute('href', '/channels/bakery');
+
+    await user.click(channel);
+    expect(router.state.location.pathname).toBe('/channels/bakery');
   });
 });

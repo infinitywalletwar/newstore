@@ -111,10 +111,12 @@ export function CopyRow({
 }
 
 /**
- * Which video the copy is of: its cover and its title, both leading to the video. The title is the link a keyboard
- * and a screen reader meet; the cover is the same link again for the mouse only, so neither hears it twice. While the
- * video loads, placeholders; when it cannot be read, a plain cover and "Video unavailable", and the rest of the row
- * works as before. The price and the date are the copy's own, so they never wait for the catalog.
+ * Which video the copy is of: its cover and its title, both leading to the video, and its channel's name, leading to
+ * the channel. The title is the link a keyboard and a screen reader meet; the cover is the same link again for the
+ * mouse only, so neither hears it twice. The channel comes with the video's read, so it needs no call of its own.
+ * While the video loads, placeholders; when it cannot be read, a plain cover and "Video unavailable", with no channel,
+ * and the rest of the row works as before. The price and the date are the copy's own, so they never wait for the
+ * catalog.
  */
 function VideoBlock({ copy, video }: { copy: MyCopy; video: CopyVideo }) {
   const to = `/videos/${copy.videoId}`;
@@ -144,6 +146,19 @@ function VideoBlock({ copy, video }: { copy: MyCopy; video: CopyVideo }) {
         ) : (
           <p className="text-base leading-snug text-ink-faint">Video unavailable</p>
         )}
+        {video.state === 'loading' ? (
+          <Skeleton className="mt-1 mb-0.5 h-4 w-1/3" />
+        ) : video.state === 'found' ? (
+          <p className="mt-0.5 truncate text-sm text-ink-muted">
+            <Link
+              to={`/channels/${video.video.channel.slug}`}
+              data-testid="channel-link"
+              className="rounded-sm transition-colors duration-(--duration-fast) hover:text-ink hover:underline"
+            >
+              {video.video.channel.name}
+            </Link>
+          </p>
+        ) : null}
         <p className="mt-1.5 flex flex-col gap-0.5 text-sm text-ink-muted sm:flex-row sm:items-baseline sm:gap-2">
           <span>
             <span className="sr-only">Price </span>
@@ -227,6 +242,7 @@ export function CopyRowSkeleton() {
           <Skeleton shape="lg" className={cx(COVER, 'aspect-video')} />
           <div className="flex flex-1 flex-col gap-2 pt-0.5">
             <Skeleton className="h-5 w-3/4" />
+            <Skeleton className="h-4 w-1/3" />
             <Skeleton className="h-4 w-1/2" />
           </div>
         </div>
