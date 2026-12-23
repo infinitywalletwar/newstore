@@ -7,7 +7,8 @@
 #   2. the Kafka half: a backlog on delivery.positions that Delivery cannot read yet (below); then, from the HPA's own
 #      status, Delivery's lag alone must ask for 3 copies (lib.sh, wait_for_lag_to_want), whichever of its two triggers
 #      moved first, and its third pod must be ready; it fails when the lag never asks for 3, even if CPU brought the
-#      third copy; then the backlog drains, and the lag every 10 s shows it;
+#      third copy; then the backlog drains, the lag every 10 s shows it, and the HPA's own status reads it under the
+#      target before the HTTP half starts;
 #   3. the HTTP half: tests/load/rollout.js at RATE searches a second (default 200) through the front door, until an HPA
 #      of the four HTTP services wants 3 copies and its third pod is ready; meanwhile it records Delivery's lag a copy,
 #      which must stay under the kafka trigger's target while nothing makes a backlog;
@@ -199,6 +200,20 @@ for _ in $(seq 1 18); do
     [[ "$current" -eq 0 ]] && break
     sleep 10
 done
+# The drain as the HPA sees it: its status holds its last sample until the next, up to 15 s later, and until then it is
+# the backlog's, which the HTTP half below would record as Delivery's lag "as usual" (run 51450522258 attempt 2 printed
+# "at most 50"). So wait for a sample under the target, up to 60 s.
+hpa_drained=""
+for _ in $(seq 1 12); do
+    read -r lag_now lag_target <<< "$(lag_and_target)"
+    if awk -v now="$lag_now" -v target="$lag_target" 'BEGIN { exit !(now < target) }'; then
+        hpa_drained=yes
+        break
+    fi
+    sleep 5
+done
+[[ -n "$hpa_drained" ]] || fail "Delivery's HPA still reads ${lag_now} a copy (its target is ${lag_target}) 60 s after the backlog drained"
+echo "Delivery's HPA reads the drained lag: $lag_now a copy (its target is $lag_target)"
 # The tools pod's 128 MiB goes back to newstore's quota before the HTTP half.
 k -n newstore delete pod "$tools" --wait=false > /dev/null
 
