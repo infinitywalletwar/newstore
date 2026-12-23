@@ -49,6 +49,11 @@ const fortyFive = (api: FakeApi) =>
 
 /** Lets a `setTimeout(0)` run, such as the fake observer's first report. */
 const aTick = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+/** The same card from a Catalog before Phase 8a's A9, which sends no `category`. */
+const noCategory = (card: VideoSummary): VideoSummary => {
+  const { category: _c, ...older } = card;
+  return older;
+};
 
 /**
  * jsdom has no IntersectionObserver. This one says an element is in view once `show` put it there, and, as a browser
@@ -449,6 +454,41 @@ describe('home page', () => {
     await aTick();
     await aTick();
     expect(gridCalls(api).filter((request) => request.search.get('page') === '2')).toHaveLength(1);
+  });
+
+  it('Chips_show_only_when_the_answer_carries_categories', async () => {
+    // Catalog sends `category` (A9): the chips work, and an empty category keeps them so the viewer can choose again.
+    const api = fakeApi();
+    api.on('GET /api/videos', (request) =>
+      json(page(request.search.get('category') === 'Gaming' ? [] : [video('v1')])),
+    );
+    const first = renderPage(<HomePage />);
+    expect(await screen.findAllByTestId('category-chip')).toHaveLength(11);
+    await first.user.click(screen.getByRole('link', { name: 'Gaming' }));
+    expect(await screen.findByText('No videos found.')).toBeInTheDocument();
+    expect(screen.getAllByTestId('category-chip')).toHaveLength(11);
+    first.unmount();
+
+    // Today's Catalog sends no `category` and ignores the parameter: no chip may claim a filter it did not apply,
+    // and an empty answer later (a search) does not bring them back.
+    fakeApi().on('GET /api/videos', (request) => json(page(request.search.get('q') ? [] : [noCategory(video('v1'))])));
+    const second = renderPage(<HomePage />);
+    await screen.findByTestId('video-card');
+    expect(screen.queryByTestId('category-chip')).toBeNull();
+    await second.router.navigate('/?q=zzz');
+    expect(await screen.findByText('No videos found.')).toBeInTheDocument();
+    expect(screen.queryByTestId('category-chip')).toBeNull();
+  });
+
+  it('A_category_in_the_address_that_Catalog_ignores_shows_all_videos_under_the_plain_heading', async () => {
+    // An old or shared link to a category, on a Catalog that sends no `category`: it answers every video.
+    fakeApi().on('GET /api/videos', json(page([noCategory(video('v1')), noCategory(video('v2'))])));
+    renderPage(<HomePage />, { route: '/?category=Music' });
+
+    expect(await screen.findAllByTestId('video-card')).toHaveLength(2);
+    expect(screen.getByRole('heading', { level: 2, name: 'All videos' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Music' })).toBeNull();
+    expect(screen.queryByTestId('category-chip')).toBeNull();
   });
 
   it('A_failed_grid_shows_the_pages_error_state_as_before', async () => {

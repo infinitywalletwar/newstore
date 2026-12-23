@@ -14,6 +14,8 @@ export interface ShelfSpec {
   about: (video: VideoSummary) => boolean;
 }
 
+// These tests and the chips' rule (HomePage.tsx) go once the fields are required: after A9, and A8's Catalog part for
+// `views` (api/models.ts).
 const onSale = (video: VideoSummary) => video.cheapestEdition != null;
 // No views and zero views alike: sorted by a count that is zero everywhere, the shelf is the grid's newest cards.
 const viewed = (video: VideoSummary) => (video.views ?? 0) > 0;
