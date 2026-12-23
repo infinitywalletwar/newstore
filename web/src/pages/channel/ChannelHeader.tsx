@@ -46,7 +46,13 @@ export function ChannelHeader({ channel }: { channel: ChannelPage }) {
   );
 }
 
-/** The shape of `ChannelHeader`: the avatar, the label, the name, the count and a line of description. */
+/**
+ * The shape of `ChannelHeader`: the avatar, the label, the name, the count and a line of description.
+ *
+ * One line, whatever the channel: a description's length is not known before the answer, and a channel may have none
+ * (Catalog sends an empty string). So a two-line description grows the header by a line and a missing one shrinks it by
+ * a line; two lines here would make the common short description jump instead.
+ */
 export function ChannelHeaderSkeleton() {
   return (
     <div className={GRID}>
