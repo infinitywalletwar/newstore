@@ -133,8 +133,6 @@ jobs:
         # gates on every model, and an unknown model gates everything. The step ends with k6's own exit code.
         run: |
           . deploy/kind/lib.sh
-          # TEMP (load-gates fix round 1, reverted before review): this runner's model counts as listed.
-          slow_cpu_models() { printf '%s\n' "$RUNNER_CPU_MODEL"; }
           bounds="$(compose_latency_bounds "$RUNNER_CPU_MODEL")"
           echo "the runner's CPU model: ${RUNNER_CPU_MODEL:-unknown}; LATENCY_BOUNDS=$bounds"
           out="$RUNNER_TEMP/k6"
@@ -146,7 +144,7 @@ jobs:
           if [ "$bounds" = report ]; then
             report_latency "$out/summary.json" "$(runner_named "$(runner_cloud)" "$RUNNER_CPU_MODEL")" \
               "On this CPU model compose-smoke's latency does not fail the job; correctness does." \
-              steady=1 burst=1 dropped=0 # TEMP: bounds every run crosses, to show the warning
+              steady="$P99_MS" burst="$BURST_P99_MS" dropped=0
           fi
           exit "$code"
         env:
