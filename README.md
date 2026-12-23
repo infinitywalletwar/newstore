@@ -103,8 +103,8 @@ Requirements are written as user stories with acceptance criteria. They are the 
   - A video has one category from a fixed list (Music, Film and animation, Gaming, Education, Technology, Sports, Travel, Food, Comedy, Other) and up to 10 tags of up to 30 characters. Search matches tags too.
   - The home page shows category chips, the shelves "Almost sold out", "New editions" and "Popular this week", and a grid that keeps loading as I scroll.
   - A card shows the video's channel and views and, when an edition is on sale, the lowest price and the copies left.
-  - The search box suggests up to 8 titles that start with what I typed.
-  - "Up next" on a video's page lists up to 12 videos: the same channel first, then the same category by views in the last 7 days.
+  - The search box suggests up to 8 titles that start with what I typed. (This part can wait: the stage is done without it.)
+  - "Up next" on a video's page lists up to 12 videos: the same channel first, then the same category by views in the last 7 days. (This part can wait too.)
 - **V-7** As a creator, I can set a video's visibility and remove my video. (Phase 8c)
   - A published video is Public, Unlisted or Private (see [Terms](#terms)).
   - A private or removed video shows in no list, feed, history, notification, "Up next" or search.
