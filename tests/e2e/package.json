@@ -1,7 +1,7 @@
 {
   "name": "newstore-e2e",
   "private": true,
-  "description": "Browser test of the checkout, run by CI's e2e job (no browser is installed on the Mac).",
+  "description": "Browser tests, run by CI's kind-e2e job on the cluster and by the nightly e2e job on Compose (no browser is installed on the Mac).",
   "scripts": {
     "test": "playwright test",
     "typecheck": "tsc --noEmit"
