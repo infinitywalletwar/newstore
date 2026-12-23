@@ -1,5 +1,5 @@
 import { screen } from '@testing-library/react';
-import type { CreatorEdition, Edition, MyVideo } from '../../api/models';
+import type { CreatorEdition, Edition, MyVideo, UploadStatus, UploadSummary } from '../../api/models';
 import { fakeApi, json } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { ManageVideoPage } from './ManageVideoPage';
@@ -8,6 +8,7 @@ import { ManageVideoPage } from './ManageVideoPage';
 // `/studio/videos/v1` with the fake API answering for it. Imported by the tests only.
 
 export const VIDEOS = 'GET /api/me/videos';
+export const UPLOADS = 'GET /api/me/uploads';
 export const LIST = 'GET /api/videos/v1/editions';
 export const CREATE = 'POST /api/editions';
 export const EDITION = (id: string) => `GET /api/editions/${id}`;
@@ -26,6 +27,18 @@ export const myVideo = (over: Partial<MyVideo> = {}): MyVideo => ({
   publishedAt: '2026-12-02T09:00:00Z',
   thumbnailUrl: null,
   ...over,
+});
+
+/** The latest upload of `v1`, as Media lists it. */
+export const upload = (status: UploadStatus): UploadSummary => ({
+  id: 'up1',
+  videoId: 'v1',
+  fileName: 'bread.mp4',
+  sizeBytes: 1024,
+  status,
+  failureReason: status === 'Failed' ? 'unreadable' : null,
+  createdAt: '2026-12-01T09:05:00Z',
+  updatedAt: '2026-12-01T09:06:00Z',
 });
 
 export const edition = (id: string, over: Partial<CreatorEdition> = {}): CreatorEdition => ({

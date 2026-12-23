@@ -18,6 +18,8 @@ import {
   renderManage,
   rowOf,
   SOLD_OUT,
+  upload,
+  UPLOADS,
   VIDEOS,
 } from './fixtures';
 
@@ -94,16 +96,78 @@ describe('a video, managed', () => {
   it('A_draft_says_why_it_cannot_be_sold_and_reads_no_editions', async () => {
     const api = fakeApi();
     api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));
+    api.on(UPLOADS, json([]));
     renderManage();
 
     const draft = await screen.findByTestId('manage-draft');
     expect(draft).toHaveTextContent('A draft cannot be sold');
+    expect(await within(draft).findByText('This video has no file yet.')).toBeInTheDocument();
     expect(within(draft).getByRole('link', { name: 'Upload it in the studio' })).toHaveAttribute('href', '/studio');
     expect(screen.getByTestId('manage-status')).toHaveTextContent('Draft');
     expect(screen.queryByTestId('view-video-link')).toBeNull();
     expect(screen.queryByTestId('new-edition')).toBeNull();
     expect(screen.queryByTestId('refresh-editions')).toBeNull();
-    expect(callsOf(api)).toEqual([VIDEOS]);
+    // The video and its upload, and nothing about editions: Catalog would answer 404 for a draft's.
+    expect(callsOf(api).sort()).toEqual([UPLOADS, VIDEOS]);
+  });
+
+  it.each([
+    ['Uploading', 'Its upload stopped partway.', 'Resume it in the studio'],
+    ['Failed', 'Its file could not be processed.', 'Upload another in the studio'],
+    ['Expired', 'Its upload ended before it finished.', 'Upload it in the studio'],
+  ] as const)('A_draft_whose_upload_is_%s_says_what_to_do_in_the_studio', async (status, title, action) => {
+    const api = fakeApi();
+    api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));
+    api.on(UPLOADS, json([upload(status)]));
+    renderManage();
+
+    const draft = await screen.findByTestId('manage-draft');
+    expect(await within(draft).findByText(title)).toBeInTheDocument();
+    expect(within(draft).getByRole('link', { name: action })).toHaveAttribute('href', '/studio');
+    expect(draft).toHaveTextContent('A draft cannot be sold');
+  });
+
+  it('A_draft_whose_file_is_being_converted_says_it_is_published_by_itself', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));
+    api.on(UPLOADS, json([upload('Processing')]));
+    renderManage();
+
+    const draft = await screen.findByTestId('manage-draft');
+    expect(await within(draft).findByText('Its file is being converted.')).toBeInTheDocument();
+    expect(draft).toHaveTextContent('published by itself');
+    // Nothing to do in the studio: the page offers to look again.
+    expect(within(draft).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(within(draft).queryByRole('link')).toBeNull();
+  });
+
+  it('A_draft_whose_file_is_ready_checks_again_and_shows_the_editions_once_catalog_published_it', async () => {
+    // Media has published the upload; Catalog publishes the video when it has consumed that event, a moment later.
+    const api = fakeStudio([OPEN]);
+    api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));
+    api.on(UPLOADS, json([upload('Published')]));
+    const { user } = renderManage();
+
+    const draft = await screen.findByTestId('manage-draft');
+    expect(await within(draft).findByText('Its file is ready; the video is being published.')).toBeInTheDocument();
+    api.on(VIDEOS, json([myVideo()]));
+    await user.click(within(draft).getByRole('button', { name: 'Check again' }));
+
+    expect(await rowOf(OPEN.id)).toBeInTheDocument();
+    expect(screen.queryByTestId('manage-draft')).toBeNull();
+    expect(screen.getByTestId('manage-status')).toHaveTextContent('Published');
+  });
+
+  it('A_draft_whose_uploads_did_not_load_keeps_the_general_message', async () => {
+    const api = fakeApi();
+    api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));
+    api.on(UPLOADS, problem(503, { title: 'Unavailable' }));
+    renderManage();
+
+    const draft = await screen.findByTestId('manage-draft');
+    expect(await within(draft).findByText('Publish this video to sell copies of it.')).toBeInTheDocument();
+    expect(within(draft).getByRole('link', { name: 'Open the studio' })).toHaveAttribute('href', '/studio');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('A_published_video_links_to_its_public_page', async () => {

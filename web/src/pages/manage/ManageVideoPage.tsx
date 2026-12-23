@@ -3,10 +3,11 @@ import { Link, useParams } from 'react-router';
 import { isStatus } from '../../api/http';
 import { queries } from '../../api/queries';
 import { buttonClass } from '../../ui/Button';
-import { FilmIcon, UploadIcon } from '../../ui/icons';
+import { FilmIcon } from '../../ui/icons';
 import { NARROW_PAGE } from '../../ui/layout';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
+import { DraftNotice } from './DraftNotice';
 import { Editions } from './Editions';
 import { EditionRowSkeleton } from './EditionRow';
 import { SignedOut } from './SignedOut';
@@ -17,7 +18,8 @@ import { PUBLISHED, StudioBackLink, VideoHeader, VideoHeaderSkeleton } from './V
  *
  * There is no call for one of my videos, so the page finds it in `GET /api/me/videos`, which the studio has usually
  * cached. A video that is not there is not the creator's to manage, and nothing else is asked. A draft cannot be sold,
- * so its page asks nothing more either (Catalog would answer 404 for its editions) and says what to do instead.
+ * so its page asks for no edition (Catalog would answer 404 for its editions) and says what the draft waits for
+ * (`DraftNotice`).
  */
 export function ManageVideoPage() {
   const { id = '' } = useParams();
@@ -75,18 +77,7 @@ export function ManageVideoPage() {
       {video.status === PUBLISHED ? (
         <Editions video={video} />
       ) : (
-        <div data-testid="manage-draft" className="mt-10">
-          <EmptyState
-            icon={<UploadIcon className="size-6" />}
-            title="Publish this video to sell copies of it."
-            description="A draft cannot be sold. The video is published once its file is uploaded and processed; then you can create its editions here."
-            action={
-              <Link to="/studio" className={buttonClass()}>
-                Upload it in the studio
-              </Link>
-            }
-          />
-        </div>
+        <DraftNotice video={video} onCheckAgain={() => videos.refetch()} />
       )}
     </div>
   );
