@@ -498,6 +498,20 @@ jobs:
         # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
         # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
         run: deploy/kind/autoscaling-proof.sh
+      - name: No pod of ours has restarted before the rolling restart
+        # The rolling restart replaces every gateway and Catalog pod, whose new pods start at restartCount 0, and
+        # rollout-proof.sh counts only restarts during its own run; so the last step cannot see a gateway or Catalog pod
+        # that crashed or was OOM-killed earlier. The same scan as the last step runs here first: a restart of any pod of
+        # ours during the load test or the autoscalers' proof fails the job before the rollout hides it.
+        run: |
+          for namespace in newstore stubs; do
+            kubectl -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
+              .items[] | select(.status.phase == "Running") | .metadata.name as $pod | .status.containerStatuses[]
+              | select(.restartCount > 0)
+              | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
+          done | tee restarts-before-rollout.txt
+          [ ! -s restarts-before-rollout.txt ]
+          echo "no container of a running pod in newstore or stubs has restarted ($(kubectl get pods -n newstore -o name | wc -l) pods in newstore)"
       - name: A rolling restart drops no request
         # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
