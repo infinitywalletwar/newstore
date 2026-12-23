@@ -17,11 +17,8 @@ internal static partial class MessagingLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Created topic {Topic}.")]
     public static partial void TopicCreated(ILogger logger, string topic);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Creating topics failed (attempt {Attempt} of {Max}): {Error}")]
-    public static partial void TopicCreationFailed(ILogger logger, int attempt, int max, string error);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "Topics could not be created; the service starts anyway and the relay keeps retrying.")]
-    public static partial void TopicCreationGaveUp(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Creating topics failed (attempt {Attempt}); trying again in {Pause}: {Error}")]
+    public static partial void TopicCreationFailed(ILogger logger, int attempt, TimeSpan pause, string error);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Message {MessageId} on {Topic} was handled before; skipped.")]
     public static partial void DuplicateSkipped(ILogger logger, Guid messageId, string topic);
