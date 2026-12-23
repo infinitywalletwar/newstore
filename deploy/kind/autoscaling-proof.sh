@@ -4,18 +4,24 @@
 #      makes keda-hpa-delivery from Delivery's ScaledObject), each with a current CPU reading, not <unknown>; and each
 #      Deployment is at its minimum of 2 (lib.sh, wait_for_autoscalers_at_minimum), so a third copy left by the load
 #      test before it is not taken for this one's;
-#   2. the HTTP half: tests/load/rollout.js at RATE searches a second (default 200) through the front door, until an HPA
-#      of the four HTTP services wants 3 copies and its third pod is ready; meanwhile it records Delivery's lag a copy,
-#      which must stay under the kafka trigger's target while nothing makes a backlog;
-#   3. the Kafka half: a backlog on delivery.positions that Delivery cannot read yet (below); then, from the HPA's own
+#   2. the Kafka half: a backlog on delivery.positions that Delivery cannot read yet (below); then, from the HPA's own
 #      status, Delivery's lag alone must ask for 3 copies (lib.sh, wait_for_lag_to_want), whichever of its two triggers
 #      moved first, and its third pod must be ready; it fails when the lag never asks for 3, even if CPU brought the
 #      third copy; then the backlog drains, and the lag every 10 s shows it;
+#   3. the HTTP half: tests/load/rollout.js at RATE searches a second (default 200) through the front door, until an HPA
+#      of the four HTTP services wants 3 copies and its third pod is ready; meanwhile it records Delivery's lag a copy,
+#      which must stay under the kafka trigger's target while nothing makes a backlog;
 #   4. both back: every autoscaled Deployment returns to its minimum of 2 ready copies.
 # Each of the waits in 2 and 3 fails after 5 minutes. The waits for 2 copies (in 1 and 4) fail after 8 minutes: an HPA
 # scales down only after its highest wish of the last 300 s has fallen (the default stabilization window,
 # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior), and in 4 both halves
 # wait out that window at the same time.
+#
+# The Kafka half comes first because the halves' third copies share newstore's quota of requests: the HTTP services'
+# third copies stay for their 300 s window after the HTTP half, and in run 51381932588 gateway's, inventory's and
+# orders' (896 MiB; with the tools pod, 5,024 of 5,120) left no room for Delivery's 256: its HPA wanted 3 from
+# 17:02:41 and every reading until 17:07:12, 271 s later, found 2 ready. From the minimum (4,000 MiB) Delivery's third copy and the tools pod fit; after them, the HTTP half needs one
+# third copy, 320 MiB at most, of the 864 left.
 #
 # The backlog (#292): rounds of one Kafka transaction each, 30,000 records at 1,000 a second for 30 s, written by Kafka's
 # producer tool, until the lag has asked. Delivery's consumer reads only committed records (librdkafka's isolation.level
@@ -104,33 +110,7 @@ lag_and_target() {
         | "\($now) \($target)"'
 }
 
-echo "== 2. the HTTP half: $rate searches a second until an HPA wants 3 copies"
-start_load "$work" "$rate" 330s
-scaled=""
-# Delivery's lag a copy while the system runs as usual (the courier's positions, no backlog): it must stay under the
-# target, or Delivery would scale for nothing. Recorded, not checked: the Kafka half below checks the lag's trigger.
-normal_lag_max=0
-while [[ -z "$scaled" ]]; do
-    (( SECONDS - load_started < wait_limit )) || { hpa_lines; k -n newstore top pods || true; fail "no HTTP service reached 3 ready copies within ${wait_limit} s"; }
-    sleep 5
-    hpa_lines > "$work/hpa.txt"
-    read -r lag_now lag_target <<< "$(lag_and_target)"
-    normal_lag_max="$(awk -v a="$normal_lag_max" -v b="$lag_now" 'BEGIN { print (b > a) ? b : a }')"
-    for workload in $http_workloads; do
-        if [[ "$(wants "$workload")" -ge 3 && "$(ready "$workload")" -ge 3 ]]; then
-            scaled="$workload"
-        fi
-    done
-    (( (SECONDS - load_started) % 15 < 5 )) && { echo "$(since_load)"; grep -v '^keda-hpa' "$work/hpa.txt"; }
-done
-echo "$scaled has 3 ready copies, $(since_load) after the load started"
-echo "delivery's lag a copy while the system ran as usual: at most $normal_lag_max (its target is $lag_target)"
-hpa_lines | grep -v '^keda-hpa'
-k -n newstore top pods -l "app.kubernetes.io/name=$scaled" || true
-stop_load
-scaled_down_from=$SECONDS
-
-echo "== 3. the Kafka half: a backlog on $topic until Delivery's HPA wants 3 copies"
+echo "== 2. the Kafka half: a backlog on $topic that Delivery cannot read yet, until Delivery's HPA wants 3 copies"
 # As check-consumer-stop.sh: the broker's image, the client label that Kafka's policy admits, and a small heap.
 kafka_image="$(k -n data get pods -l strimzi.io/cluster=kafka,strimzi.io/kind=Kafka -o jsonpath='{.items[0].spec.containers[0].image}')"
 k -n newstore delete pod "$tools" --ignore-not-found --wait=true > /dev/null
@@ -216,6 +196,34 @@ for _ in $(seq 1 18); do
     [[ "$current" -eq 0 ]] && break
     sleep 10
 done
+# The tools pod's 128 MiB goes back to newstore's quota before the HTTP half.
+k -n newstore delete pod "$tools" --wait=false > /dev/null
+
+echo "== 3. the HTTP half: $rate searches a second until an HPA wants 3 copies"
+start_load "$work" "$rate" 330s
+scaled=""
+# Delivery's lag a copy while the system runs as usual (the courier's positions, no backlog): it must stay under the
+# target, or Delivery would scale for nothing. Recorded, not checked: the Kafka half above checks the lag's trigger.
+normal_lag_max=0
+while [[ -z "$scaled" ]]; do
+    (( SECONDS - load_started < wait_limit )) || { hpa_lines; k -n newstore top pods || true; fail "no HTTP service reached 3 ready copies within ${wait_limit} s"; }
+    sleep 5
+    hpa_lines > "$work/hpa.txt"
+    read -r lag_now lag_target <<< "$(lag_and_target)"
+    normal_lag_max="$(awk -v a="$normal_lag_max" -v b="$lag_now" 'BEGIN { print (b > a) ? b : a }')"
+    for workload in $http_workloads; do
+        if [[ "$(wants "$workload")" -ge 3 && "$(ready "$workload")" -ge 3 ]]; then
+            scaled="$workload"
+        fi
+    done
+    (( (SECONDS - load_started) % 15 < 5 )) && { echo "$(since_load)"; grep -v '^keda-hpa' "$work/hpa.txt"; }
+done
+echo "$scaled has 3 ready copies, $(since_load) after the load started"
+echo "delivery's lag a copy while the system ran as usual: at most $normal_lag_max (its target is $lag_target)"
+hpa_lines | grep -v '^keda-hpa'
+k -n newstore top pods -l "app.kubernetes.io/name=$scaled" || true
+stop_load
+scaled_down_from=$SECONDS
 
 echo "== 4. back to 2: the HPAs scale down after their 300 s window"
 back_started=$SECONDS
