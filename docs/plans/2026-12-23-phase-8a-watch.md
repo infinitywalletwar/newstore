@@ -61,7 +61,8 @@ From `AGENTS.md`, what binds every task here:
 - **Service code.** `Program.cs` keeps ADR 0005's shape. Errors are `application/problem+json` with `type` `urn:newstore:problem:<slug>`. Package versions live only in `Directory.Packages.props`. Every project is in `NewStore.slnx`. A `Meter` is named `NewStore.<Something>`; an id never goes on a metric; a duration is a histogram in seconds with declared buckets.
 - **Tests.** Real PostgreSQL, Kafka and Redis through Testcontainers with the image tag passed (`postgres:18.6`, as `tests/Shared/NewStore.TestSupport/PostgresServer.cs` does; `redis:8.10.3`, as `tests/Catalog.Tests/RedisCatalogAppFactory.cs:8` does). `NewStore.TestSupport`, never a copied factory. `TestContext.Current.CancellationToken` on every call that takes a token. **A new background loop comes with a test that runs two hosts on one database** (`TwoHosts.StartSecondHost`, `tests/Shared/NewStore.TestSupport/TwoHosts.cs:17`).
 - **Service endpoints merge dark.** Only A11 edits `src/Gateway/Proxy/ProxyExtensions.cs`. Until it merges, a new endpoint is reachable on the service's own port only.
-- **The Mac.** No browser. No `sudo`, no install. Never `docker compose down -v` without asking the owner: it wipes their data. Other projects' containers (`sql-labs`, `azure-local`) are never touched.
+- **The Mac.** No browser. No `sudo`, no install. Other projects' containers (`sql-labs`, `azure-local`) are never touched. **The owner's Compose stack is theirs:** an implementer never starts, stops or restarts it and never runs `docker compose down -v`, which wipes their data. A step that needs a fresh stack is done by the main session with the owner; a task's own proof comes from its tests and from CI.
+- **Stopping for the owner.** An implementer cannot reach the owner. Wherever a step says **stop**: write the measurement and the options into the report, reply NEEDS_CONTEXT, and touch nothing further until a later dispatch says the owner agreed.
 - **README.** A task that changes what the README describes updates it in the same pull request.
 
 ## Review Focus
@@ -71,7 +72,7 @@ What the design implies and its own tests would not catch, most likely first. Ea
 1. **A snapshot is missing or out of order.** A video's snapshot and its channel's have different keys, so either can arrive first; a like can arrive before both. Expected: the video is kept without its channel, and a like for a video Community has not heard of is a 404 `video-not-public`, never a 500. Tests: `A_video_snapshot_before_its_channel_is_kept` (A4), `A_like_for_an_unknown_video_is_404` (A5).
 2. **The view flush dies between PostgreSQL's commit and Redis's delete.** Expected: the counts are added once. Test: `A_flush_that_crashes_after_the_commit_does_not_count_twice` (A7).
 3. **One user, two tabs: like and dislike at the same moment.** Expected: one row, and counters that match it. Test: `Two_requests_of_one_user_at_once_leave_one_reaction_and_matching_counters` (A5).
-4. **The suggestions list covers the first card.** `tests/e2e/checkout.spec.ts:30-31` and `helpers.ts:39-40` type into `search` and click a card at once; an element on top of the card fails the click. Test: `Suggestions_close_when_the_grid_shows_the_typed_text` (WA1), and the four specs in WA1's CI run.
+4. **The suggestions list covers the first card.** `tests/e2e/checkout.spec.ts:30-31` and `helpers.ts:39-40` type into `search` and click a card at once. A list that stays open on top of the card makes that click wait until its timeout; and the larger risk to the same locator is two cards with one title on the page (a shelf and the grid), which it refuses. Test: `Suggestions_close_when_the_grid_shows_the_typed_text` (WA1), and the four specs in WA1's and WA2's CI runs.
 5. **Stats for a video Catalog does not hold, and a video with no stats yet.** Expected: the row is stored and nothing fails; a card without stats shows zeros. Tests: `Stats_for_an_unknown_video_are_stored`, `A_video_without_stats_shows_zeros` (A8).
 
 ## Running tasks at once
@@ -85,7 +86,7 @@ What the design implies and its own tests would not catch, most likely first. Ea
 | W (web) | WA1, then WA2, WA3 and WA4 in any order | S1 (`ui/creator-wiring`, the creator endpoints in the web app) has merged. Built against the mock API, so it does not wait for the backend. |
 | E (tests) | EA | A11 and WA2 to WA4 have merged. |
 
-Two tasks at a time. One task at a time may start the Compose stack on the Mac, and only A2 uses the cluster; the others check Compose with `docker compose config --quiet`, Testcontainers and CI. `web/src/api/*`, `web/mock/*` and `web/src/app/*` belong to WA1.
+Two tasks at a time. No task starts or stops the owner's Compose stack, and only A2 uses the Mac's cluster; every task checks Compose with `docker compose config --quiet`, Testcontainers and CI. `web/src/api/*`, `web/mock/*` and `web/src/app/*` belong to WA1.
 
 ## File structure
 
@@ -97,11 +98,11 @@ Names of classes, files and indexes inside these folders, the SQL of the keyset 
 
 ### Task A1: Community, the service's skeleton
 
-Issue #ISSUE-A1. Branch `phase-8/community-skeleton`. Lane M. Size M. May start the Compose stack, after asking the owner.
+Issue #ISSUE-A1. Branch `phase-8/community-skeleton`. Lane M. Size M. It never touches the owner's Compose stack; it only reads `docker stats`.
 
 **Files:**
 - Create: `src/Services/Community/` (`NewStore.Community.csproj`, `Program.cs`, `CommunityDbContext.cs`, `Problems.cs`, `Redis/RedisExtensions.cs`, `appsettings.json`, `appsettings.Development.json`, `Properties/launchSettings.json`, `Dockerfile`, `Migrations/`); `tests/Community.Tests/` (`NewStore.Community.Tests.csproj`, `AssemblyFixtures.cs`, `CommunityAppFactory.cs`, `HealthEndpointTests.cs`, `DatabaseCommandTests.cs`, `AuthSettingsTests.cs`, `RedisDownTests.cs`); `docs/adr/0039-community-is-one-service.md`
-- Modify: `NewStore.slnx`; `compose.yaml` (services `community-migrate` and `community`); `deploy/compose/postgres/init.sql`; `deploy/helm/platform/files/newstore-realm.json` (the mapper `audience-community` on the client `gateway`, after `audience-delivery` at lines 70-81); `AGENTS.md` (the port table and Community's local credentials)
+- Modify: `NewStore.slnx`; `compose.yaml` (services `community-migrate` and `community`); `deploy/compose/postgres/init.sql`; `deploy/helm/platform/files/newstore-realm.json` (the mapper `audience-community` on the client `gateway`, after `audience-delivery` at lines 70-81); `AGENTS.md` (the port table and Community's local credentials); `.github/workflows/ci.yml` (`compose-smoke` prints `docker stats --no-stream` once the stack is up)
 
 **Interfaces:**
 - **The template is Catalog:** one role and one workload with PostgreSQL, Redis and Kafka (`src/Services/Catalog/Program.cs:16-56`, its `Dockerfile`, `compose.yaml` `catalog-migrate` and `catalog`). Leave out its seeder, its client policy and its cache. Like Delivery, Community calls no service, so it has no Keycloak client and no `Auth__ClientId` (`src/Services/Delivery/Program.cs:43-44`).
@@ -112,7 +113,7 @@ Issue #ISSUE-A1. Branch `phase-8/community-skeleton`. Lane M. Size M. May start 
 
 - [ ] **Step 1: The first test is the measurement's baseline (design, "not proven" row 7)**
 
-Before any code, with the owner's stack as it runs: `docker stats --no-stream` for the project `newstore`, and the sum of the memory limits of the services that keep running in `compose.yaml` (expected: 11,872 MiB). Keep both for step 5. If the owner's stack is not running, ask; do not start it for this.
+Before any code, with the owner's stack as it runs: `docker stats --no-stream` for the project `newstore`, and the sum of the memory limits of the services that keep running in `compose.yaml` (expected: 11,872 MiB). Keep both for step 5. If the owner's stack is not running, write that down and go on; do not start it.
 
 - [ ] **Step 2: Failing tests for the skeleton**
 
@@ -135,12 +136,13 @@ Add the two Compose services, the three `init.sql` lines for `community`, and th
 
 - [ ] **Step 5: Measure, propose, stop for the owner**
 
-Ask the owner for a time to restart their stack: a new role and a new realm mapper need `docker compose down -v` once (`AGENTS.md`, Commands), which wipes local data. Then `docker compose up -d --wait`, wait five minutes, and record `docker stats` again; run the browser path once by `curl` through `https://localhost:8443` (the smoke scripts in `tests/smoke/`) and record a third time. Write into the pull request:
-1. a table: container, limit, usage at rest, usage after the smoke run, before and after this change;
-2. Community's own usage at rest and its peak;
-3. the options, each with its new sum against 12,288 MiB: (a) Community at 256 MiB, sum 12,128; (b) Community at 384 MiB, sum 12,256; (c) Community at 512 MiB with a named container lowered by at least 128 MiB, naming the one whose measured peak leaves the most room; (d) a new sum above 12 GiB.
+The numbers after the change come from CI, not from the Mac: `compose-smoke` on this branch starts the whole stack with Community in it, and its new `docker stats --no-stream` line gives every container's usage there. Write into the report and the pull request:
+1. a table: container, limit, usage on the Mac before this change (step 1), usage in CI with Community;
+2. Community's own usage in CI at rest;
+3. the options, each with its new sum against 12,288 MiB: (a) Community at 256 MiB, sum 12,128; (b) Community at 384 MiB, sum 12,256; (c) Community at 512 MiB with a named container lowered by at least 128 MiB, naming the one whose measured usage leaves the most room; (d) a new sum above 12 GiB;
+4. what the main session must do with the owner before the merge, because this change adds a database role and a realm mapper: `docker compose down -v` once (`AGENTS.md`, Commands; it wipes local data), `docker compose up -d --wait`, `docker stats --no-stream` after five minutes and again after the smoke scripts of `tests/smoke/` against `https://localhost:8443`. The implementer runs none of these.
 
-**Stop here.** No limit of another container and no rule in `AGENTS.md` or the README changes until the owner has chosen in the pull request. Then set the chosen numbers and, if the rule's sentence changes, the README's Constraints and `AGENTS.md`'s "Local stack" in the same pull request.
+**Stop** (Global Constraints, "Stopping for the owner"): reply NEEDS_CONTEXT with the table and the options. No limit of another container and no rule in `AGENTS.md` or the README changes before a later dispatch brings the owner's choice. Then set the chosen numbers and, if the rule's sentence changes, the README's Constraints and `AGENTS.md`'s "Local stack" in the same pull request.
 
 - [ ] **Step 6: ADR 0039, AGENTS.md, pull request**
 
@@ -175,7 +177,7 @@ Add the chart with `replicas: 2`, `resources: { requests: { cpu: 100m, memory: 2
 
 - [ ] **Step 3: Measure on the cluster**
 
-With Compose stopped (ask the owner), `deploy/kind/up.sh --values load` from this branch with the quota **as it is**. Record: whether both Community pods are admitted and scheduled (`kubectl -n newstore get pods,events`); `kubectl top pods -n newstore` at rest; each worker's allocated memory (`kubectl describe node`) against the fence's 5,120 MiB; the connections in use per role (`pg_stat_activity`); the time `up.sh` printed for its services step, before and after. Then `deploy/kind/check-policies.sh --values load` (expected: the new `allow` and `deny` lines hold) and `deploy/kind/check-cluster.sh`.
+The cluster needs the owner's Compose stack stopped, and `up.sh` refuses to start beside it. If the project `newstore` is running, **stop** (reply NEEDS_CONTEXT: "A2 needs Compose stopped for its cluster session") and go on only when a later dispatch says the owner has stopped it. Then `deploy/kind/up.sh --values load` from this branch with the quota **as it is**. Record: whether both Community pods are admitted and scheduled (`kubectl -n newstore get pods,events`); `kubectl top pods -n newstore` at rest; each worker's allocated memory (`kubectl describe node`) against the fence's 5,120 MiB; the connections in use per role (`pg_stat_activity`); the time `up.sh` printed for its services step, before and after. Then `deploy/kind/check-policies.sh --values load` (expected: the new `allow` and `deny` lines hold) and `deploy/kind/check-cluster.sh`.
 
 - [ ] **Step 4: Propose, stop for the owner**
 
@@ -184,11 +186,11 @@ Write into the pull request the measurements and these options, each with its ar
 2. **One replica with a small pool on kind, two on AWS** (the design's fallback), as `replicas: 1` in `values.yaml` with a comment and the count as a value for Phase 6; what that costs (no second copy of Community in the rollout and two-host proofs on kind).
 3. Whether the fence is touched. This plan expects not: the fence caps nodes, and `AGENTS.md` says never to raise a node's share.
 
-**Stop here.** The owner chooses in the pull request. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`AGENTS.md`, "The memory rule", and the README's Constraints) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
+**Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`AGENTS.md`, "The memory rule", and the README's Constraints) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
 
 - [ ] **Step 5: CI**
 
-Add to `kind-smoke`, after "Catalog runs on the cluster", a step that waits for Community's Deployment to be Available with the chosen copies and reads `/health/ready` through `kubectl port-forward`. Expected: `charts` and `kind-smoke` green. Write `kind-smoke`'s duration before and after into the pull request; if it no longer fits its 60 minutes, stop for the owner: the limit is theirs.
+Add to `kind-smoke`, after "Catalog runs on the cluster", a step that waits for Community's Deployment to be Available with the chosen copies and reads `/health/ready` through `kubectl port-forward`. Expected: `charts` and `kind-smoke` green. Write `kind-smoke`'s duration before and after into the pull request; if it no longer fits its 60 minutes, **stop** and reply NEEDS_CONTEXT with the two durations: the limit is the owner's.
 
 - [ ] **Step 6: Docs, pull request**
 
@@ -456,8 +458,8 @@ Issue #ISSUE-A8. Lanes M, then C. **Two pull requests**, each within M: part 1 (
   `Comments`, `RatingCount` and `RatingSum` are 0 until 8b. There is no `Dislikes`: only the creator sees it, from Community.
 - **The pass (the design, section 2):** at most once a second (`Community:Stats:PublishInterval`, default `00:00:01`) it enqueues the stats of the rows whose `changed_at` is set, with `Version = published_version + 1`, and clears `changed_at`, in one transaction and one pass at a time across copies. A change that commits while the pass runs is published by the next pass. `ViewsLast7Days` is the sum of `video_daily_stats.views` for today and the six UTC days before it. When the UTC day changes, the pass also marks every video that has views on the day that just left the window, so its number falls without a new view.
 - **Catalog, tables:** `video_stats` (key `video_id`; `views`, `likes`, `comments`, `rating_count`, `rating_sum`, `views_last_7_days`, `version`, `updated_at`) and `channel_stats` (key `channel_id`; `subscribers`, `version`, `updated_at`), each written by one upsert guarded by the version (`Editions/EditionSnapshotHandler.cs:24-40`), with no foreign key. After its write a handler drops the cache tag `video:{id}` or `channel:{slug}`, as `VideoPublishedHandler.cs:56` does, because a cached page otherwise lives 60 s (`Caching/CacheExtensions.cs:13`).
-- **Catalog, JSON (camelCase, as its other answers):** a card (`VideoSummary`) and `VideoDetails` gain `views`, `likes`, `rating` (`ratingSum / ratingCount`, null while `ratingCount` is 0) and `ratingCount`; `GET /channels/{slug}` gains `subscribers`. A video or a channel without a stats row shows zeros.
-- **`sort` on `GET /videos`** (A9 made `new` and `scarce`) gains `popular`: `views_last_7_days` descending, then newest, then id. `rating` arrives in 8b.
+- **Catalog, JSON (camelCase, as its other answers):** a card (`VideoSummary`) and `VideoDetails` gain `views`, `likes`, `rating` (`ratingSum / ratingCount`, null while `ratingCount` is 0) and `ratingCount`; `GET /channels/{slug}` gains `subscribers`, and so does the `channel` object of `GET /videos/{id}` (`VideoDetails` only, not a card's channel), from `channel_stats`; for that, the channel's stats handler also drops the `video:{id}` tags of the channel's videos, as a rename does (`Channels/ChannelEndpoints.cs:135`). A video or a channel without a stats row shows zeros.
+- **`sort` on `GET /videos`** (A9 made `new` and `scarce`) gains `popular`: `views_last_7_days` descending, then `video_id` descending, both read from `video_stats`, so that one index on that table can serve the order. It lists the published videos that have a stats row; a video nobody has viewed or liked yet has none and is not "popular". `rating` arrives in 8b.
 
 - [ ] **Step 1 (part 1): Failing tests for the publisher**
 
@@ -475,11 +477,11 @@ Implement. Expected: `dotnet test --project tests/Community.Tests` passes. Commi
 
 - [ ] **Step 2 (part 2): The first test is the sort at 100,000 videos (design, "not proven" row 5)**
 
-`PopularSortTests.Sorting_by_popular_reads_one_page_at_100_000_videos`: insert 100,000 published videos and their stats rows with `generate_series`, then `EXPLAIN (ANALYZE, FORMAT JSON)` the query behind `GET /videos?sort=popular&page=1&pageSize=20`. First run it with no new index and copy the plan and its time into the pull request. The assertion: no node of the plan reads every row of `video_stats` to answer one page. If it does, apply the design's first fallback, an index on `(views_last_7_days, video_id)`, and run again; if the plan still reads everything, stop and take the second fallback (a materialised "popular" list refreshed by the pass) to the owner. The count behind `total` (`VideoQueries.cs:118`) is today's cost and is not part of this assertion; write its time next to the other.
+`PopularSortTests.Sorting_by_popular_does_not_sort_every_stats_row_at_100_000_videos`: insert 100,000 published videos and their stats rows with `generate_series`, then `EXPLAIN (ANALYZE, FORMAT JSON)` the query behind `GET /videos?sort=popular&page=1&pageSize=20`. The design asks for this sort "without a slow query" at the existing page size. First run it with no new index and copy the plan and its time into the pull request. The assertion: the plan does not sort every row of `video_stats` to answer one page. If it does, apply the design's first fallback, an index on `video_stats (views_last_7_days DESC, video_id DESC)`, and run again. If it still sorts every row, **stop** and reply NEEDS_CONTEXT with both plans: the second fallback (a materialised "popular" list refreshed by the pass) is the owner's call. The count behind `total` (`VideoQueries.cs:118`) is today's cost and is not part of this assertion; write its time next to the other.
 
 - [ ] **Step 3 (part 2): Failing tests for the handlers and the card**
 
-`StatsTests`: `Stats_reach_the_card_and_the_video_page`; `An_older_stats_snapshot_changes_nothing`; `Stats_for_an_unknown_video_are_stored` (Review Focus 5); `A_video_without_stats_shows_zeros` (Review Focus 5); `Rating_is_null_until_someone_rates`; `The_video_page_shows_new_stats_without_waiting_for_the_cache`; `Subscribers_reach_the_channel_page`; `Popular_orders_by_the_last_seven_days_then_newest`; `No_sort_keeps_todays_order`; `An_unknown_sort_is_a_validation_problem`.
+`StatsTests`: `Stats_reach_the_card_and_the_video_page`; `An_older_stats_snapshot_changes_nothing`; `Stats_for_an_unknown_video_are_stored` (Review Focus 5); `A_video_without_stats_shows_zeros` (Review Focus 5); `Rating_is_null_until_someone_rates`; `The_video_page_shows_new_stats_without_waiting_for_the_cache`; `Subscribers_reach_the_channel_page_and_the_video_pages_channel`; `Popular_orders_by_the_last_seven_days_then_id`; `Popular_lists_only_videos_with_stats`; `No_sort_keeps_todays_order`; `An_unknown_sort_is_a_validation_problem`.
 
 Implement, registering `AddTopic(CommunityEvents.Topic, CommunityEvents.Partitions)` and the two handlers. Expected: `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): counts on cards and channels, and the popular order`.
 
@@ -552,7 +554,7 @@ Issue #ISSUE-A11. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and 
 
 **Files:**
 - Create: `src/Gateway/Proxy/ViewerKeyTransform.cs`, `tests/Gateway.Tests/ViewerKeyTests.cs`, `tests/smoke/views.sh`
-- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:26-72`, `src/Gateway/RateLimiting/RateLimitingExtensions.cs`, `src/Gateway/Auth/GatewayOptions.cs:45-56`, `compose.yaml` (the gateway's `Services__Community: http://community:8080`), `tests/Gateway.Tests/GatewayApp.cs:26-31`, `ProxyTests.cs`, `RateLimitingTests.cs`, `.github/workflows/ci.yml` (`compose-smoke` and `kind-smoke` call `views.sh`), `README.md` (the Rate limits paragraph; the Gateway's row)
+- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:26-72`, `src/Gateway/RateLimiting/RateLimitingExtensions.cs`, `src/Gateway/Auth/GatewayOptions.cs:45-56`, `compose.yaml` (the gateway's `Services__Community: http://community:8080`), `src/Gateway/appsettings.Development.json` (`"Community": "http://localhost:5108"` under `Services`, Community's `dotnet run` port, so that the gateway still starts with `dotnet run`), `tests/Gateway.Tests/GatewayApp.cs:26-31`, `ProxyTests.cs`, `RateLimitingTests.cs`, `.github/workflows/ci.yml` (`compose-smoke` and `kind-smoke` call `views.sh`), `README.md` (the Rate limits paragraph; the Gateway's row)
 
 **Interfaces:**
 - **The cluster entry:** `Cluster("community", services["Community"])`. The gateway does **not** get `depends_on: community` in Compose: it must start, and the shop must work, with Community stopped.
@@ -610,12 +612,19 @@ Issue #ISSUE-WA1. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the d
 
 **Interfaces:**
 - **Consumes, the JSON of 8a** (camelCase; put the types in `models.ts`):
-  - A card, `VideoSummary`, gains `category: string`, `cheapestEdition: { format: 'Digital' | 'Dvd'; price: number; copiesLeft: number } | null`, `views: number`, `likes: number`, `rating: number | null`, `ratingCount: number`. `VideoDetails` also gains `tags: string[]`. `ChannelPage` gains `subscribers: number`.
+  - A card, `VideoSummary`, gains `category: string`, `cheapestEdition: { format: 'Digital' | 'Dvd'; price: number; copiesLeft: number } | null`, `views: number`, `likes: number`, `rating: number | null`, `ratingCount: number`. `VideoDetails` also gains `tags: string[]`, and its `channel` gains `subscribers: number`. `ChannelPage` gains `subscribers: number`.
   - `GET /api/videos` takes `q`, `page`, `pageSize`, `category`, `onSale`, `format`, `ids` (up to 50, comma-separated; the answer keeps the order asked and leaves out what is not public) and `sort` (`new`, `popular`, `scarce`). `GET /api/channels/{slug}` takes `onSale`.
   - `GET /api/videos/{id}/related`: up to 12 cards. `GET /api/search/suggest?q=`: up to 8 titles, a `string[]`. Either may answer 404 until the backend has them: treat any failure as "none".
   - `GET /api/videos/{id}/me`: `{ reaction: 'like' | 'dislike' | null; subscribed: boolean }`. `PUT /api/videos/{id}/reaction` with `{ value: 'like' | 'dislike' }` and `DELETE`: 204. `PUT`, `DELETE /api/channels/{id}/subscription`: 204. `GET /api/me/subscriptions`: `{ items: { channelId; slug; name; avatarPath: string | null }[] }`. `GET /api/me/feed?cursor=&limit=`: `{ items: string[]; nextCursor: string | null }`, video ids. `POST /api/videos/{id}/views`: 202, no body.
   - Problem types: `video-not-public` (404), `own-channel` (409), `subscription-limit` (409).
-- **Produces, for WA2 to WA4:** one function per call in `endpoints.ts` and a query per read in `queries.ts` (`videoMe(id)` under `['videos','detail',id,'me']`, `related(id)`, `mySubscriptions()` under `['me','subscriptions']`, `feed()`), the new card, and the mock: every call above in `web/mock/api.ts`, with a flag `community-down` that answers 503 to the Community calls only.
+- **Produces, for WA2 to WA4:** one function per call in `endpoints.ts`, and in `queries.ts` every read the three pages make, because only WA1 edits that file:
+  - `videos(params)`, key `['videos','list',params]`, where `params` holds all eight of `q`, `page`, `pageSize`, `category`, `onSale`, `format`, `ids`, `sort` (today it holds `q` and `page`, `web/src/api/queries.ts:12-13`);
+  - `videosGrid(filters)`, key `['videos','grid',filters]` with `q` and `category`: an infinite query by `page` from 1, with a next page while fewer than `total` items are loaded (the home grid's `load-more`);
+  - `channel({ slug, page, onSale })`, key `['channels', slug, { page, onSale }]` (today without `onSale`, `:26-30`);
+  - `feed()`, key `['me','feed']`: an infinite query by cursor, starting from none and following `nextCursor` until it is null;
+  - `videoMe(id)`, key `['videos','detail',id,'me']`; `related(id)`, key `['videos','detail',id,'related']`; `mySubscriptions()`, key `['me','subscriptions']`.
+
+  Also the new card, and the mock: every call above in `web/mock/api.ts`, with a flag `community-down` that answers 503 to the Community calls only.
 - **The shell (the design, section 8):** a top bar with the logo, the search box, an upload button (`upload-link`, to `/studio`) and the account menu; a left menu with Home (`nav-home`), Subscriptions (`nav-subscriptions`, to `/feed/subscriptions`), My copies (`nav-my-copies`), Studio (`nav-studio`) and the channels the viewer follows (`nav-channel` each), which folds to icons (`menu-toggle`) and becomes a bottom bar on a phone. History, Watch later, Liked, Orders and the bell arrive with their stages.
 - **Ids that must stay as they are** (`web/ARCHITECTURE.md:239-248`, the browser specs click them): `sign-in`, `user-name`, `studio-link` and `my-copies-link` as links in the top bar on a desktop (1280 px wide, Playwright's Desktop Chrome), `sign-out`, `session-notice`; `search` on the one search `<input>`; `video-card` with exactly one link named by the title (`:250-257`).
 - **The search box:** on `/` typing filters the grid as today: the address becomes `/?q=` by replacement after `SEARCH_DELAY_MS` (`HomePage.tsx:14`, `:45-55`). On another page it goes to `/?q=`. From 2 characters it shows the suggestions (`search-suggestions`, each `search-suggestion`) under the box; choosing one searches for it. **The list closes when the grid shows the results for the typed text**, on Escape and on blur, so it is never on top of a card a viewer is about to click.
@@ -680,7 +689,7 @@ Issue #ISSUE-WA3. Branch `phase-8/web-watch`. Lane W. Size M. After WA1.
 **Interfaces:**
 - **Consumes (WA1):** `queries.videoMe`, `queries.related`, the reaction, subscription and view calls, the card.
 - **Ids that stay:** `edition`, `buy`, `sign-in-to-buy`, `buy-error`, `player`, `player-error`, `quality`, `channel-link` (`web/ARCHITECTURE.md:259-270`).
-- **New ids:** `subscribe` and `subscriber-count` in the channel row; `like`, `dislike` (each with `aria-pressed`) and `like-count`; `social-off`, the note shown when `GET /api/videos/{id}/me` fails; `description-toggle`; `up-next`; in the player `speed` (0.5, 0.75, 1, 1.25, 1.5, 2), `wide-toggle`, `next-countdown` and `next-cancel`.
+- **New ids:** `subscribe` and `subscriber-count` in the channel row (the count is `channel.subscribers` of `GET /api/videos/{id}`); `like`, `dislike` (each with `aria-pressed`) and `like-count`; `social-off`, the note shown when `GET /api/videos/{id}/me` fails; `description-toggle`; `up-next`; in the player `speed` (0.5, 0.75, 1, 1.25, 1.5, 2), `wide-toggle`, `next-countdown` and `next-cancel`.
 - **Rules (the design, sections 4 and 8):** the view call goes out after **10 seconds** of playback (played time, not time on the page), or at the end of a shorter video, once per visit; its failure is silent. A like, a dislike and Subscribe are optimistic: the control changes at once and goes back with the problem's title when the call fails. When `/me` fails the three controls are disabled, `social-off` shows, and the rest of the page works. A signed-out viewer's click on any of the three starts the sign-in and comes back. When the video ends and "Up next" has a card, `next-countdown` counts **5 seconds** and opens it unless `next-cancel` is pressed. A failed or 404 `related` call shows no "Up next".
 
 - [ ] **Step 1: The first test is the quality menu (design, "not proven" row 6)**
@@ -722,11 +731,11 @@ Expected: the four commands pass; the four specs pass in CI. Commit: `feat(web):
 
 ### Task EA: The stage's proofs
 
-Issue #ISSUE-EA. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to WA4. May start the Compose stack, after asking the owner.
+Issue #ISSUE-EA. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to WA4. It uses neither the owner's Compose stack nor the Mac's cluster: every proof runs in CI on this branch.
 
 **Files:**
 - Create: `tests/e2e/social.spec.ts`, `tests/load/social.js`, `tests/smoke/community-down.sh`, `deploy/helm/services/community/values-load.yaml`
-- Modify: `tests/e2e/playwright.config.ts:20-23` (`social.spec.ts` joins the `chrome` project: it plays a video), `tests/load/keycloak.js:49-72`, `compose.load.yaml`, `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/compose/grafana/dashboards/checkout.json` (a row "Community"), `tests/load/README.md`, `AGENTS.md` (Commands), `README.md` (the status line)
+- Modify: `tests/e2e/playwright.config.ts:20-23` (`social.spec.ts` joins the `chrome` project: it plays a video), `tests/load/keycloak.js:49-72`, `compose.load.yaml`, `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/compose/grafana/dashboards/checkout.json` (a row "Community"), `deploy/compose/grafana/metrics-may-be-absent.txt`, `tests/load/README.md`, `AGENTS.md` (Commands), `README.md` (the status line)
 
 **Interfaces:**
 - **Consumes, ids:** `sign-in`, `user-name`, `search`, `video-card`, `quality`, `like`, `like-count`, `subscribe`, `nav-subscriptions`, `feed`. **Calls:** `PUT /api/videos/{id}/reaction` with `{"value":"like"}` (204), `POST /api/videos/{id}/views` (202), `GET /api/videos?ids=<id>` (a page whose card has `likes` and `views`). The seeded video `00000000-0000-7000-8001-000000000011`, "Sourdough in Zero Gravity", of the channel `orbital-kitchen`.
@@ -739,11 +748,11 @@ A new viewer (`registerBuyer`) searches "sourdough", opens the video, and: the `
 
 - [ ] **Step 2: `social.js` (design, "not proven" row 1, on the whole stack)**
 
-`setup()`: the client; 1,000 users made for this run (`k6-social-<run>-<n>`, so the 30-minute view memory of an earlier run cannot hide a view); the baseline `likes` and `views` of the video. Scenario `burst`: 1,000 VUs, one iteration each (`per-vu-iterations`, as `last-copy.js:73`), each signs in, waits for a shared start time, then sends the like and the view call. Scenario `again`: the same users send both once more. `teardown()` polls `GET /api/videos?ids=` up to 60 s after each pass. Thresholds: every like 204 and every view 202 (`http_req_failed` 0 for those tags); `likes == baseline + 1000` and `views == baseline + 1000` after the first pass; both unchanged after the second. Record the burst's p99 in the pull request; it is not a threshold. If likes time out on the Mac, **stop**: A5's fallback goes to the owner.
+`setup()`: the client; 1,000 users made for this run (`k6-social-<run>-<n>`, so the 30-minute view memory of an earlier run cannot hide a view); the baseline `likes` and `views` of the video. Scenario `burst`: 1,000 VUs, one iteration each (`per-vu-iterations`, as `last-copy.js:73`), each signs in, waits for a shared start time, then sends the like and the view call. Scenario `again`: the same users send both once more. `teardown()` polls `GET /api/videos?ids=` up to 60 s after each pass. Thresholds: every like 204 and every view 202 (`http_req_failed` 0 for those tags); `likes == baseline + 1000` and `views == baseline + 1000` after the first pass; both unchanged after the second. Record the burst's p99 from CI's run in the pull request; it is not a threshold. If likes time out there, **stop** and reply NEEDS_CONTEXT: A5's fallback is the owner's call.
 
 - [ ] **Step 3: The gate**
 
-`compose-smoke` runs it after the last-copy test: `docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080`. On kind, run `deploy/kind/k6.sh social.js` once on this branch and write `kind-smoke`'s minutes with and without it into the pull request; **whether it joins `kind-smoke` is the owner's decision**, because the job's limit is theirs. Write the last-copy test's reserve p99 of this run beside `main`'s last run: Community must not have moved it (the anti-goal "Community in the money path").
+The test becomes a step of two CI jobs, and nothing runs on the Mac. `compose-smoke` runs it after the last-copy test: `docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080`. `kind-smoke` runs `deploy/kind/k6.sh social.js` after its last-copy step. Push the branch once without the `kind-smoke` step and once with it, and write the job's minutes from those two runs into the pull request. If the job with the step no longer fits its 60 minutes, **stop** and reply NEEDS_CONTEXT with both durations: the limit is the owner's. Write the last-copy test's reserve p99 of this branch's run beside `main`'s last run: Community must not have moved it (the anti-goal "Community in the money path").
 
 - [ ] **Step 4: Community stopped**
 
@@ -751,13 +760,13 @@ A new viewer (`registerBuyer`) searches "sourdough", opens the video, and: the `
 
 - [ ] **Step 5: The dashboard row, docs, pull request**
 
-A row "Community" on the checkout dashboard: views by outcome, reactions by outcome, the flush's duration. `check-dashboards.sh` runs after `social.js`, so every metric exists. README: the status line says 8a is built and waits for the owner's checks. Walkthrough: this plan's dependency diagram with the proof that covers each task; the burst's numbers; what the Community-stopped run shows. Hands-on change for the owner: `docker compose stop community`, then click through the home page, a video and a purchase. Interview questions: "How do you prove a counter is right under load?"; "What does graceful degradation mean for a page, and how do you test it?"; "Which of your tests would notice if the new service joined the checkout path?"
+A row "Community" on the checkout dashboard: views by outcome, reactions by outcome, the flush's duration. `check-dashboards.sh` also runs in the browser jobs, where a spec likes a video and no spec plays for 10 seconds, so the views counter and the flush's histogram can be missing there. List those two in `metrics-may-be-absent.txt` under the names Prometheus shows after `social.js`, with the reason "only after a view was reported". The list exists for a right name that a job's traffic does not produce (`check-dashboards.sh:9-10`), and a misspelt name is still not on it; a spec that waits out 10 seconds would slow every browser run instead. README: the status line says 8a is built and waits for the owner's checks. Walkthrough: this plan's dependency diagram with the proof that covers each task; the burst's numbers; what the Community-stopped run shows. Hands-on change for the owner: `docker compose stop community`, then click through the home page, a video and a purchase. Interview questions: "How do you prove a counter is right under load?"; "What does graceful degradation mean for a page, and how do you test it?"; "Which of your tests would notice if the new service joined the checkout path?"
 
 ---
 
 ## 8a is done when
 
-1. On `main`, CI is green with `social.spec.ts` beside the four old specs, `social.js` in `compose-smoke`, and one nightly run of the four specs with Community stopped.
+1. On `main`, CI is green with `social.spec.ts` beside the four old specs, `social.js` in `compose-smoke` and in `kind-smoke`, and one nightly run of the four specs with Community stopped.
 2. The numbers are in the pull requests: Compose's memory (A1), the cluster's quota and connections (A2), the burst (A5, EA), the popular sort's plan (A8).
-3. The owner has decided: Compose's room (A1), the cluster's numbers (A2), whether `social.js` gates on kind (EA).
+3. The owner has decided: Compose's room (A1) and the cluster's numbers (A2).
 4. The owner has stopped Community by hand and clicked through watching and buying, and has read the walkthroughs of A5 and A7.
