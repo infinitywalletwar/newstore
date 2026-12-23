@@ -242,7 +242,7 @@ Run `dotnet test --project tests/Catalog.Tests --filter-class "*SnapshotTests"`.
 
 Declare the topic with `AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)`. The two edits use `ExecuteUpdateAsync` outside a transaction today; wrap each in one. Expected: step 1 passes, and `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): a snapshot of a video and of a channel with every change`.
 
-- [ ] **Step 3: The pass, with two hosts**
+- [x] **Step 3: The pass, with two hosts**
 
 `SnapshotPassTests`:
 - `Existing_rows_are_published_once`: 50 videos and 5 channels inserted with `snapshot_version` 0; after the pass each has exactly one snapshot, `Version` 1.

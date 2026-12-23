@@ -5,6 +5,7 @@ using NewStore.Catalog.Caching;
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
 using NewStore.Catalog.Seed;
+using NewStore.Catalog.Snapshots;
 using NewStore.Catalog.Videos;
 using NewStore.Contracts.Catalog;
 using NewStore.Contracts.Inventory;
@@ -36,6 +37,8 @@ builder.AddMessaging<CatalogDbContext>(m => m
     .AddHandler<EditionSnapshot, EditionSnapshotHandler>(EditionSnapshot.Topic)
     .AddTopic(VideoPublished.Topic, VideoPublished.Partitions)
     .AddHandler<VideoPublished, VideoPublishedHandler>(VideoPublished.Topic));
+// Sends the rows whose snapshot is behind: those from before the snapshots, the seed's, a replay (ADR 0042).
+builder.Services.AddHostedService<SnapshotPass>();
 builder.AddCatalogCache();
 builder.Services.AddScoped<IDatabaseSeeder<CatalogDbContext>, CatalogSeeder>();
 
