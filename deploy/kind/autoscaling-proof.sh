@@ -7,7 +7,7 @@
 #   2. the HTTP half: tests/load/rollout.js at RATE searches a second (default 200) through the front door, until an HPA
 #      of the four HTTP services wants 3 copies and its third pod is ready; meanwhile it records Delivery's lag a copy,
 #      which must stay under the kafka trigger's target while nothing makes a backlog;
-#   3. the Kafka half: a backlog on delivery.positions, made with Kafka's own producer tool; then, from the HPA's own
+#   3. the Kafka half: a backlog on delivery.positions that Delivery cannot read yet (below); then, from the HPA's own
 #      status, Delivery's lag alone must ask for 3 copies (lib.sh, wait_for_lag_to_want), whichever of its two triggers
 #      moved first, and its third pod must be ready; it fails when the lag never asks for 3, even if CPU brought the
 #      third copy; then the backlog drains, and the lag every 10 s shows it;
@@ -17,9 +17,18 @@
 # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior), and in 4 both halves
 # wait out that window at the same time.
 #
-# The backlog: positions of shipments Delivery does not have, so the handler stores nothing and only logs that it
-# dropped them (as check-consumer-stop.sh's are); nothing of Delivery's settings changes. Kafka's producer tool runs in a
-# pod of its own with the broker's image: in the broker's container it would share the broker's 1 GiB memory limit.
+# The backlog (#292): rounds of one Kafka transaction each, 30,000 records at 1,000 a second for 30 s, written by Kafka's
+# producer tool, until the lag has asked. Delivery's consumer reads only committed records (librdkafka's isolation.level
+# is read_committed by default), so it cannot read past an open transaction; KEDA counts every record up to each
+# partition's end, so its lag stays at its cap (6 partitions × lagThreshold 25 = 150, 75 a copy with 2 copies) for the
+# whole 30 s, through at least one of the HPA's samples, which come every 15 s. At each commit Delivery reads the round.
+# A backlog Delivery could read lasted only while the tool was sending: Delivery skips the tool's records (they carry no
+# type header) without calling its handler, about 225,000 a second with 2 copies, so the lag fell to 0 in the second or
+# two between rounds while the tool's next JVM started. Three rounds took about the HPA's 15 s, so its samples kept
+# landing at the same point of the rounds: four in a row read 0 in run 51381932588, and none in 300 s saw the lag in
+# run 51368605127.
+# Nothing of Delivery's settings changes. Kafka's producer tool runs in a pod of its own with the broker's image: in the
+# broker's container it would share the broker's 1 GiB memory limit.
 #
 # Usage: deploy/kind/autoscaling-proof.sh   (the cluster up with --values load: the gateway's rate limiter is off;
 #        RATE=<searches a second> changes the HTTP half's load). CI's kind-smoke runs it after the load test.
@@ -150,14 +159,23 @@ for _ in $(seq 6); do
     printf '{"ShipmentId":"%s","Seq":1,"Status":"InTransit","Latitude":0,"Longitude":0,"RecordedAt":"%s"}\n' "$id" "$since"
 done | k -n newstore exec -i "$tools" -- sh -c 'cat > /tmp/positions.txt'
 echo "lag of $group before the backlog: $(lag)"
-# Rounds of 500,000 records at the tool's top speed until /tmp/stop exists, and 10 million at most (about 1.3 GB of
-# log on the runner's disk). --bootstrap-server and --command-property are the tool's options since Kafka 4.2 (KIP-1147).
+# Rounds of one transaction of backlog_seconds at backlog_rate records a second (the header says why), until /tmp/stop
+# exists, and 10 at most: the wait's 5 minutes. --transaction-duration-ms commits once that time has passed since the
+# transaction began; the round-robin partitioner gives each of the six partitions every sixth record. A new round's
+# producer, with the same transactional id, aborts a transaction an earlier one left open. --bootstrap-server and
+# --command-property are the tool's options since Kafka 4.2 (KIP-1147).
+backlog_seconds=30
+backlog_rate=1000
 k -n newstore exec "$tools" -- sh -c '
     rounds=0
-    while [ ! -f /tmp/stop ] && [ $rounds -lt 20 ]; do
+    while [ ! -f /tmp/stop ] && [ $rounds -lt 10 ]; do
+        echo "$(date -u +%T) a transaction opens"
         /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
-            --num-records 500000 --throughput -1 --payload-file /tmp/positions.txt \
-            --command-property acks=1 --command-property linger.ms=20 2>&1 | tail -n 1
+            --num-records '"$((backlog_seconds * backlog_rate))"' --throughput '"$backlog_rate"' \
+            --payload-file /tmp/positions.txt --transactional-id autoscaling-proof \
+            --transaction-duration-ms '"$((backlog_seconds * 1000))"' --command-property linger.ms=20 \
+            --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner 2>&1 | tail -n 1
+        echo "$(date -u +%T) committed"
         rounds=$((rounds + 1))
     done' > "$work/producer.txt" 2>&1 &
 producer_pid=$!
@@ -166,6 +184,8 @@ backlog_started=$SECONDS
 # CPU may bring the third copy first (run 51059019346: CPU at +27 s, the lag still unread at +16 s); the proof then
 # still waits for the lag to ask for 3, and fails if it never does.
 wait_for_lag_to_want 3 "$wait_limit" || { cat "$work/producer.txt"; hpa_lines; fail "the lag did not ask for Delivery's third copy within ${wait_limit} s of the backlog"; }
+# The lag has asked: the round now open is the last.
+k -n newstore exec "$tools" -- touch /tmp/stop
 while [[ "$(wants delivery)" -lt 3 || "$(ready delivery)" -lt 3 ]]; do
     (( SECONDS - backlog_started < wait_limit )) || { hpa_lines; fail "delivery did not reach 3 ready copies within ${wait_limit} s of the backlog"; }
     sleep 5
@@ -175,11 +195,18 @@ echo "delivery has 3 ready copies, $((SECONDS - backlog_started)) s after the ba
 k -n newstore get events --field-selector involvedObject.name=keda-hpa-delivery,reason=SuccessfulRescale \
     --sort-by=.lastTimestamp -o custom-columns='TIME:.lastTimestamp,MESSAGE:.message'
 echo "the lag asked for the third copy (KEDA's kafka metric, from the HPA's status), and the third copy is ready"
-k -n newstore exec "$tools" -- touch /tmp/stop
+# The last round ends with its commit, at most backlog_seconds after it opened.
 wait "$producer_pid" || true
 producer_pid=""
-echo "the producer tool's rounds (records sent, records a second, …):"
+echo "the producer tool's rounds (each one transaction: records sent, records a second, …):"
 cat "$work/producer.txt"
+# Each commit leaves a marker at the end of every partition. Delivery commits the offset after the last record it read,
+# which is the marker's, so each partition would keep a lag of 1 until its next record (measured in run 51381932588),
+# and the rollout proof after this one wants every group's lag at 0. Twelve records outside a transaction, two a
+# partition, let Delivery commit past the markers.
+k -n newstore exec "$tools" -- /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server "$bootstrap" \
+    --topic "$topic" --num-records 12 --throughput -1 --payload-file /tmp/positions.txt --command-property acks=1 \
+    --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner 2>&1 | tail -n 1
 k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
 # The drain: the lag every 10 s until it is 0 (or 3 minutes pass), with the copies reading it.
 echo "the backlog drains (lag every 10 s):"
