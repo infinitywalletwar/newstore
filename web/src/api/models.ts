@@ -101,6 +101,24 @@ export interface VideoDetails extends VideoSummary {
   channel: Channel & { subscribers?: number };
 }
 
+/**
+ * Catalog's fixed list of categories (Phase 8a, A9), in its order: a video has one, `Other` by default, and
+ * `GET /api/videos?category=` takes one of them. No API lists them.
+ */
+export const VIDEO_CATEGORIES = [
+  'Music',
+  'Film and animation',
+  'Gaming',
+  'Education',
+  'Technology',
+  'Sports',
+  'Travel',
+  'Food',
+  'Comedy',
+  'Other',
+] as const;
+export type VideoCategory = (typeof VIDEO_CATEGORIES)[number];
+
 /** How Catalog orders `GET /api/videos` when asked: newest, most viewed in the last 7 days, fewest copies left. */
 export type VideoSort = 'new' | 'popular' | 'scarce';
 

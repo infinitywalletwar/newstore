@@ -1,4 +1,4 @@
-import type { DeliveryDetails, Reaction, SessionUser } from '../src/api/models';
+import { VIDEO_CATEGORIES, type DeliveryDetails, type Reaction, type SessionUser } from '../src/api/models.ts';
 import { coverSvg } from './cover.ts';
 import {
   MOCK_USER_ID,
@@ -144,19 +144,6 @@ function paging(query: URLSearchParams): { page: number; pageSize: number } | { 
 const MAX_COPIES = 10_000;
 const FORMATS = ['Digital', 'Dvd'];
 
-/** Catalog's fixed list of categories (Phase 8a). */
-const CATEGORIES = [
-  'Music',
-  'Film and animation',
-  'Gaming',
-  'Education',
-  'Technology',
-  'Sports',
-  'Travel',
-  'Food',
-  'Comedy',
-  'Other',
-];
 const SORTS = ['new', 'popular', 'scarce'];
 const MAX_IDS = 50;
 /** Community refuses a 1,001st subscription (`subscription-limit`). */
@@ -172,8 +159,8 @@ function listVideos(world: World, query: URLSearchParams): MockVideoDetails[] | 
   const format = query.get('format');
   const sort = query.get('sort');
   const ids = query.get('ids')?.split(',');
-  if (category !== null && !CATEGORIES.includes(category)) {
-    errors['category'] = [`category must be one of: ${CATEGORIES.join(', ')}.`];
+  if (category !== null && !(VIDEO_CATEGORIES as readonly string[]).includes(category)) {
+    errors['category'] = [`category must be one of: ${VIDEO_CATEGORIES.join(', ')}.`];
   }
   if (format !== null && !FORMATS.includes(format)) {
     errors['format'] = [`format must be one of: ${FORMATS.join(', ')}.`];

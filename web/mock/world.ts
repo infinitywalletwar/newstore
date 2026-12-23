@@ -18,10 +18,12 @@ import type {
   ShipmentSummary,
   UploadState,
   UploadSummary,
+  VideoCategory,
   VideoDetails,
   VideoSummary,
   Warehouse,
-} from '../src/api/models';
+} from '../src/api/models.ts';
+import { EDITION_FORMATS } from '../src/api/models.ts';
 
 // The mock API's data: what `npm run start:mock` serves instead of the services. It lives in memory, so restarting the
 // dev server puts everything back. The types are the app's own (src/api/models.ts): a fixture that drifts from them
@@ -103,7 +105,7 @@ const OWN_CHANNEL: MockChannel = {
 const channelRef = ({ id, name, slug }: Channel): Channel => ({ id, name, slug });
 
 /** Each fixture channel's category and tags: a video takes its channel's, so five of Catalog's ten are in use. */
-const TOPICS: Record<string, { category: string; tags: string[] }> = {
+const TOPICS: Record<string, { category: VideoCategory; tags: string[] }> = {
   'c-orbital': { category: 'Food', tags: ['cooking', 'space'] },
   'c-tape': { category: 'Music', tags: ['tape', 'analog'] },
   'c-north': { category: 'Travel', tags: ['winter', 'slow film'] },
@@ -538,8 +540,8 @@ export const videoSummary = ({
   ...summary
 }: MockVideoDetails): MockCard => ({ ...summary, channel: channelRef(channel) });
 
-/** Inventory's two formats: `EDITION_FORMATS` in src/api/models.ts, a value Node cannot load from here. */
-const isEditionFormat = (format: string): format is EditionFormat => format === 'Digital' || format === 'Dvd';
+const isEditionFormat = (format: string): format is EditionFormat =>
+  (EDITION_FORMATS as readonly string[]).includes(format);
 
 /** The on-sale edition with the lowest price, among the formats Inventory sells, or null. */
 function cheapestEdition(world: World, videoId: string): CheapestEdition | null {

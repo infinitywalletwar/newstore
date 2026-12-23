@@ -14,6 +14,7 @@ import type {
   UploadState,
   VideoSummary,
 } from '../src/api/models';
+import { VIDEO_CATEGORIES } from '../src/api/models.ts';
 import { respond, type Flag, type MockResponse } from './api.ts';
 import { createWorld, type MockCard } from './world.ts';
 
@@ -713,6 +714,10 @@ describe('mock api', () => {
     expect(dvds).toContain('v2');
     expect(dvds).not.toContain('v3');
     expect(list('pageSize=12')).toHaveLength(12);
+    // Catalog's ten categories, from the one list the app has (src/api/models.ts): each is a filter, anything else a 400.
+    for (const category of VIDEO_CATEGORIES) {
+      expect(call(`GET /api/videos?category=${encodeURIComponent(category)}`).status, category).toBe(200);
+    }
     for (const query of ['category=Nope', 'format=Usb', 'sort=cheap', 'pageSize=101']) {
       expect(call(`GET /api/videos?${query}`).status, query).toBe(400);
     }
