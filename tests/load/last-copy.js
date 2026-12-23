@@ -65,7 +65,7 @@ const STEADY_ARRIVALS = ((STEADY_START_RATE + STEADY_RATE) / 2) * STEADY_RAMP_SE
 // the bound (#102). k6 starts the arrivals evenly and a VU runs one at a time (k6 docs, arrival-rate VU allocation): when every
 // VU is busy, at most STEADY_RATE × the bound of them started within the last bound's length, and the others have run longer
 // than the bound. Make those others 1 % of the arrivals and one more: that many buys at or over the bound put the p99 there too,
-// up to what a VU's first turn adds, its sign-in and its new connection, which the reserve's duration does not count.
+// up to what a VU's first buy adds, its new connection, which the reserve's duration does not count (the sign-in is in the warm-up).
 // It is k6's estimate "[median_iteration_duration * rate] + constant_for_variance" with the bound as the duration and the p99's
 // 1 % as the constant: 1,105 VUs in compose-smoke (300 a second, 3.5 s), 370 on kind's front door (100, 3.5 s), 355 on the Mac
 // (300, 1 s). Every VU signs in once, in the warm-up below, before the measured window.
@@ -126,7 +126,7 @@ http.setResponseCallback(http.expectedStatuses(200, 201, 204, 409));
 const steadyBounds = {
   'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
   // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
-  // With STEADY_VUS a drop means, up to the sign-in and connection time of a VU's first turn, that over 1 % of the steady
+  // With STEADY_VUS a drop means, up to the connection time of a VU's first buy, that over 1 % of the steady
   // buys reached P99_MS, so it fails with the p99 bound, not before it; it also says the run measured fewer buys than asked.
   // Before, the steady load had 2 VUs for each buy a second (600 at 300), all busy once the buys averaged 2 s: CI failed on
   // drops alone with the p99 at 2.16 to 2.5 s (#102).
