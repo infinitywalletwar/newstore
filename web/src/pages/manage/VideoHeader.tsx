@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import type { MyVideo } from '../../api/models';
+import type { MyVideoDetails } from '../../api/models';
 import { buttonClass } from '../../ui/Button';
 import { cx } from '../../ui/cx';
 import { formatDate } from '../../ui/format';
@@ -9,7 +9,7 @@ import { Skeleton } from '../../ui/Skeleton';
 import { StatusChip, UPLOAD_STATUS } from '../../ui/StatusChip';
 import { VideoCover } from '../../ui/VideoCover';
 
-/** Catalog's status of a video that can be watched and sold; any other is a draft (`MyVideo.status`). */
+/** Catalog's status of a video that can be watched and sold; any other is a draft (`MyVideoDetails.status`). */
 export const PUBLISHED = 'Published';
 
 /** The cover's width: the same in the header and in its skeleton. */
@@ -17,10 +17,11 @@ const COVER = 'w-28 shrink-0 sm:w-48 lg:w-56';
 const BACK = { to: '/studio', label: 'Studio' };
 
 /**
- * Which video this is: the way back to the studio, the cover, the title as the page's `<h1>` and Catalog's status in
- * the studio's colours. A published video also links to its public page; a draft has none (Catalog answers 404).
+ * Which video this is: the way back to the studio, the cover, the title as the page's `<h1>`, Catalog's status in the
+ * studio's colours and the description. A published video also links to its public page; a draft has none (Catalog
+ * answers 404).
  */
-export function VideoHeader({ video }: { video: MyVideo }) {
+export function VideoHeader({ video }: { video: MyVideoDetails }) {
   const published = video.status === PUBLISHED;
   const { tone } = UPLOAD_STATUS[published ? 'Published' : 'Draft'];
   const date = published && video.publishedAt ? video.publishedAt : video.createdAt;
@@ -52,6 +53,15 @@ export function VideoHeader({ video }: { video: MyVideo }) {
           </Link>
         )}
       </header>
+      {/* Three lines at most, so the editions stay near the top of the page. */}
+      {video.description && (
+        <p
+          data-testid="manage-description"
+          className="mt-5 line-clamp-3 max-w-3xl text-sm whitespace-pre-line text-ink-muted sm:text-base"
+        >
+          {video.description}
+        </p>
+      )}
     </>
   );
 }

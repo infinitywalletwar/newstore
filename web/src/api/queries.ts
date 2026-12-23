@@ -18,9 +18,6 @@ export const queries = {
       queryKey: ['videos', 'detail', videoId, 'editions'],
       queryFn: ({ signal }) => api.videos.editions(videoId, signal),
     }),
-  /** Inventory's own answer for one edition, for its creator. Not under `['videos']`: a write here does not refetch the catalog. */
-  creatorEdition: (id: string) =>
-    queryOptions({ queryKey: ['editions', id], queryFn: ({ signal }) => api.editions.get(id, signal) }),
   editionCopies: (id: string) =>
     queryOptions({ queryKey: ['editions', id, 'copies'], queryFn: ({ signal }) => api.editions.copies(id, signal) }),
   channel: (params: { slug: string; page: number }) =>
@@ -33,6 +30,15 @@ export const queries = {
   myCopies: () => queryOptions({ queryKey: ['me', 'copies'], queryFn: ({ signal }) => api.me.copies(signal) }),
   myShipments: () => queryOptions({ queryKey: ['me', 'shipments'], queryFn: ({ signal }) => api.me.shipments(signal) }),
   myVideos: () => queryOptions({ queryKey: ['me', 'videos'], queryFn: ({ signal }) => api.me.videos(signal) }),
+  /** Under `['me', 'videos']`, so invalidating my videos reads this one again too. */
+  myVideo: (id: string) =>
+    queryOptions({ queryKey: ['me', 'videos', id], queryFn: ({ signal }) => api.me.video(id, signal) }),
+  /** Inventory's list, not under `['videos']`: invalidating the catalogue does not refetch Inventory. */
+  myEditions: (videoId: string) =>
+    queryOptions({
+      queryKey: ['me', 'editions', { videoId }],
+      queryFn: ({ signal }) => api.me.editions({ videoId }, signal),
+    }),
   myUploads: () => queryOptions({ queryKey: ['me', 'uploads'], queryFn: ({ signal }) => api.me.uploads(signal) }),
   shipment: (id: string) =>
     queryOptions({ queryKey: ['shipments', id], queryFn: ({ signal }) => api.shipments.get(id, signal) }),

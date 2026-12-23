@@ -14,19 +14,19 @@ import { SignedOut } from './SignedOut';
 import { PUBLISHED, StudioBackLink, VideoHeader, VideoHeaderSkeleton } from './VideoHeader';
 
 /**
- * One of the creator's videos, managed: its status and its editions (create, change, end the sale, the sold copies).
+ * One of the creator's videos, managed: its status and text, and its editions with their sales (create, change, end
+ * the sale, the sold copies).
  *
- * There is no call for one of my videos, so the page finds it in `GET /api/me/videos`, which the studio has usually
- * cached. A video that is not there is not the creator's to manage, and nothing else is asked. A draft cannot be sold,
- * so its page asks for no edition (Catalog would answer 404 for its editions) and says what the draft waits for
- * (`DraftNotice`).
+ * The video is Catalog's `GET /api/me/videos/{id}`, read straight from its database: a draft is there too, and a 404
+ * means it is not the creator's to manage (someone else's video and an unknown id get the same answer), so nothing else
+ * is asked. A draft cannot be sold, so its page asks for no edition and says what the draft waits for (`DraftNotice`).
  */
 export function ManageVideoPage() {
   const { id = '' } = useParams();
-  const videos = useQuery(queries.myVideos());
-  const video = videos.data?.find((v) => v.id === id);
+  const query = useQuery(queries.myVideo(id));
+  const video = query.data;
 
-  if (videos.isPending) {
+  if (query.isPending) {
     return (
       <div className={NARROW_PAGE}>
         <title>Manage video · newstore</title>
@@ -42,16 +42,7 @@ export function ManageVideoPage() {
       </div>
     );
   }
-  // Only a first read that failed: a later one keeps the list it had.
-  if (videos.data === undefined) {
-    return (
-      <div className={NARROW_PAGE}>
-        <title>Manage video · newstore</title>
-        <NotLoaded error={videos.error} onRetry={() => void videos.refetch()} retrying={videos.isFetching} />
-      </div>
-    );
-  }
-  if (!video) {
+  if (isStatus(query.error, 404)) {
     return (
       <div data-testid="manage-not-found" className={NARROW_PAGE}>
         <title>No such video · newstore</title>
@@ -69,6 +60,15 @@ export function ManageVideoPage() {
       </div>
     );
   }
+  // Only a first read that failed: a later one (Check again) keeps the video it had.
+  if (video === undefined) {
+    return (
+      <div className={NARROW_PAGE}>
+        <title>Manage video · newstore</title>
+        <NotLoaded error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+      </div>
+    );
+  }
 
   return (
     <div className={NARROW_PAGE}>
@@ -77,20 +77,20 @@ export function ManageVideoPage() {
       {video.status === PUBLISHED ? (
         <Editions video={video} />
       ) : (
-        <DraftNotice video={video} onCheckAgain={() => videos.refetch()} />
+        <DraftNotice video={video} onCheckAgain={() => query.refetch()} />
       )}
     </div>
   );
 }
 
-/** Why there is no video to show: the session is gone, or the studio's list did not load. */
-function NotLoaded({ error, onRetry, retrying }: { error: Error; onRetry: () => void; retrying: boolean }) {
+/** Why there is no video to show: the session is gone, or Catalog did not answer. */
+function NotLoaded({ error, onRetry, retrying }: { error: Error | null; onRetry: () => void; retrying: boolean }) {
   if (isStatus(error, 401)) {
     return <SignedOut titleAs="h1" />;
   }
   return (
     <ErrorState
-      title="Could not load your videos."
+      title="Could not load this video."
       titleAs="h1"
       description="The studio did not answer. It is usually back in a moment."
       onRetry={onRetry}

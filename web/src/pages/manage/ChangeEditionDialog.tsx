@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../../api/endpoints';
-import type { CreatorEdition, EditionChange } from '../../api/models';
+import type { EditionChange, MyEdition } from '../../api/models';
 import { queries } from '../../api/queries';
 import { formatLabel, formatPrice } from '../../ui/format';
 import { useToast } from '../../ui/Toast';
@@ -10,7 +10,7 @@ import { EditionFormDialog } from './EditionFormDialog';
 import { changeErrorMessage, copiesCount, editionMovedOn } from './messages';
 
 export interface EditionDialogProps {
-  edition: CreatorEdition;
+  edition: MyEdition;
   onClose: () => void;
   /** Where the focus goes after closing when the button that opened the dialog is gone (`Dialog`'s `fallbackFocus`). */
   fallbackFocus?: () => HTMLElement | null | undefined;
@@ -22,7 +22,8 @@ export interface EditionDialogProps {
  *
  * Inventory checks the lock in the same UPDATE that writes (ADR 0010), so a buyer can still win the race between the
  * page's read and this write: the answer is 409 `edition-locked` (or `sale-ended`). The form then says so, freezes, and
- * the row behind it is read again, so it shows the edition as it is now.
+ * the list behind it is read again, so the row shows the edition as it is now. After a save the list is read again too,
+ * and the dialog closes once it is back.
  */
 export function ChangeEditionDialog({ edition, onClose, fallbackFocus }: EditionDialogProps) {
   const queryClient = useQueryClient();
@@ -36,10 +37,12 @@ export function ChangeEditionDialog({ edition, onClose, fallbackFocus }: Edition
   const priceChanged = !form.price.ok || form.price.value !== before.price;
   const copiesChanged = !form.copies.ok || form.copies.value !== before.copiesTotal;
 
+  const list = queries.myEditions(before.videoId).queryKey;
+
   const update = useMutation({
     mutationFn: (change: EditionChange) => api.editions.update(before.id, change),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(queries.creatorEdition(saved.id).queryKey, saved);
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ queryKey: list });
       toast({
         title: 'Edition saved',
         description: `The ${label} edition sells ${copiesCount(saved.copiesTotal)} at ${formatPrice(saved.price)}.`,
@@ -49,7 +52,7 @@ export function ChangeEditionDialog({ edition, onClose, fallbackFocus }: Edition
     },
     onError: (error) => {
       if (editionMovedOn(error)) {
-        void queryClient.invalidateQueries({ queryKey: queries.creatorEdition(before.id).queryKey });
+        void queryClient.invalidateQueries({ queryKey: list });
       }
       form.setServerErrors(formFieldErrors(error));
     },

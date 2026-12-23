@@ -85,8 +85,8 @@ export const MAX_EDITION_COPIES = 10_000;
 export const MAX_EDITION_PRICE = 99_999_999.99;
 
 /**
- * An edition as Inventory holds it (`EditionResponse`): what its creator manages. `GET /api/editions/{id}` and the
- * answer of every write. Catalog's `Edition` above is a copy of part of this that follows about two seconds later.
+ * An edition as Inventory holds it (`EditionResponse`): the answer of every write to an edition. Catalog's `Edition`
+ * above is a copy of part of this that follows about two seconds later.
  */
 export interface CreatorEdition {
   id: string;
@@ -103,6 +103,43 @@ export interface CreatorEdition {
   lockedAt: string | null;
   /** When the creator ended the sale. Final. */
   endedAt: string | null;
+}
+
+/** Where an edition's sale is, as Inventory names it in `GET /api/me/editions` (`MyEditionResponse.State`). */
+export type MyEditionState = 'OnSale' | 'SoldOut' | 'SaleEnded';
+
+/**
+ * One of my editions with the figures only its creator sees (`GET /api/me/editions`, Inventory's `MyEditionResponse`).
+ * Every figure is Inventory's own, read when the list is asked for.
+ */
+export interface MyEdition {
+  id: string;
+  videoId: string;
+  format: string;
+  price: number;
+  copiesTotal: number;
+  /** Copies nobody holds: a buyer can reserve one now. 0 once the sale has ended. */
+  copiesLeft: number;
+  /** Copies reserved and not paid for yet. Still counted after the sale ended: those buyers keep their copy. */
+  copiesHeld: number;
+  /** Copies sold: reservations confirmed after the buyer's payment succeeded, each with its copy number. */
+  copiesSold: number;
+  /** `copiesSold × price`, worked out by Inventory: the README's "test revenue" (ADR 0038). */
+  revenue: number;
+  state: MyEditionState;
+  /** Inventory's PATCH would change the price and the copies: no copy was ever reserved and the sale runs (E-2). */
+  canChange: boolean;
+  createdAt: string;
+  /** When the first copy was reserved. From then on the price and the number of copies are fixed. */
+  lockedAt: string | null;
+  /** When the creator ended the sale. Final. */
+  endedAt: string | null;
+}
+
+/** `GET /api/me/editions?videoId=`: my editions, newest first, and Inventory's sums over them. */
+export interface MyEditions {
+  editions: MyEdition[];
+  totals: { copiesSold: number; revenue: number };
 }
 
 /** `POST /api/editions` (Inventory's `CreateEditionRequest`). The creator is the token's subject. */
@@ -161,6 +198,16 @@ export interface MyVideo {
   createdAt: string;
   publishedAt: string | null;
   thumbnailUrl: string | null;
+}
+
+/**
+ * `GET /api/me/videos/{id}` (Catalog's `MyVideoDetails`): one of my videos in any status, a draft included, read
+ * straight from Catalog's database. Someone else's video is a 404, as an unknown id is.
+ */
+export interface MyVideoDetails extends MyVideo {
+  description: string;
+  durationSeconds: number;
+  playbackUrl: string | null;
 }
 
 export type UploadStatus = 'Uploading' | 'Processing' | 'Published' | 'Failed' | 'Expired';

@@ -4,6 +4,8 @@ import type {
   CreatorEdition,
   Edition,
   EditionCopy,
+  MyEditions,
+  MyVideo,
   Order,
   PagedResult,
   ShipmentDetails,
@@ -25,7 +27,10 @@ function setup() {
     }
     return answer;
   };
-  return { world, call, wait: (ms: number) => (now += ms) };
+  /** Inventory's `GET /api/me/editions` of one of the visitor's videos, and one edition of it by id. */
+  const mine = (videoId = 's-published') => call(`GET /api/me/editions?videoId=${videoId}`).body as MyEditions;
+  const read = (id: string) => mine().editions.find((e) => e.id === id);
+  return { world, call, mine, read, wait: (ms: number) => (now += ms) };
 }
 
 describe('mock api', () => {
@@ -42,11 +47,12 @@ describe('mock api', () => {
       'GET /api/me/shipments',
       'GET /api/me/videos',
       'GET /api/me/uploads',
+      'GET /api/me/videos/s-published',
+      'GET /api/me/editions?videoId=s-published',
       'GET /api/uploads/upload-s-uploading',
       'GET /api/delivery/warehouse',
       'GET /api/shipments/moving',
       'GET /api/channels/orbital-kitchen?page=1',
-      'GET /api/editions/s-published-dvd',
       'GET /api/editions/s-published-dvd/copies',
     ]) {
       expect(call(route).status, route).toBe(200);
@@ -106,6 +112,10 @@ describe('mock api', () => {
 
     expect((call('GET /api/videos', { flags: ['empty'] }).body as PagedResult<VideoSummary>).total).toBe(0);
     expect(call('GET /api/me/copies', { flags: ['empty'] }).body).toEqual([]);
+    expect(call('GET /api/me/editions?videoId=s-published', { flags: ['empty'] }).body).toEqual({
+      editions: [],
+      totals: { copiesSold: 0, revenue: 0 },
+    });
     expect(call('GET /api/videos', { flags: ['error'] })).toMatchObject({
       status: 503,
       body: { type: 'urn:newstore:problem:unavailable' },
@@ -321,36 +331,64 @@ describe('mock api', () => {
 
   // --- Inventory: the creator's side of an edition ---
 
-  it('The_creators_video_has_an_edition_in_every_state', () => {
+  it('My_video_is_read_by_its_id_a_draft_included_and_another_creators_is_a_404', () => {
     const { call } = setup();
-    const listed = call('GET /api/videos/s-published/editions').body as Edition[];
-    const read = (id: string) => call(`GET /api/editions/${id}`).body as CreatorEdition;
 
-    // Catalog's order: by price, then by id.
-    expect(listed.map((e) => e.id)).toEqual([
+    expect(call('GET /api/me/videos/s-published').body).toMatchObject({
+      id: 's-published',
+      title: 'Bread Proofing on the Night Shift',
+      description: expect.stringContaining('night'),
+      status: 'Published',
+    });
+    expect(call('GET /api/me/videos/s-draft').body).toMatchObject({ status: 'Draft', publishedAt: null });
+    // Catalog's answer for someone else's video and for an unknown id alike.
+    for (const id of ['v1', 'nope']) {
+      expect(call(`GET /api/me/videos/${id}`)).toMatchObject({
+        status: 404,
+        body: { type: 'urn:newstore:problem:not-found', title: 'Video not found.' },
+      });
+    }
+    expect(call('GET /api/me/videos/s-published', { flags: ['signed-out'] }).status).toBe(401);
+    // The list has no description, as Catalog's `MyVideo` has none.
+    const listed = (call('GET /api/me/videos').body as MyVideo[])[0];
+    expect(listed).not.toHaveProperty('description');
+  });
+
+  it('The_creators_video_has_an_edition_in_every_state_with_inventorys_figures', () => {
+    const { call, mine } = setup();
+    const { editions, totals } = mine();
+
+    // Inventory's order: newest first.
+    expect(editions.map((e) => [e.id, e.state, e.canChange])).toEqual([
+      ['s-published-digital', 'OnSale', true],
+      ['s-published-dvd', 'OnSale', false],
+      ['s-published-box', 'SoldOut', false],
+      ['s-published-early', 'SaleEnded', false],
+    ]);
+    const figures = editions.map((e) => [e.copiesTotal, e.copiesLeft, e.copiesHeld, e.copiesSold, e.revenue]);
+    expect(figures).toEqual([
+      [1000, 1000, 0, 0, 0],
+      [100, 60, 3, 37, 739.63],
+      [10, 0, 0, 10, 490],
+      // Ended with one buyer still paying for a copy reserved before the end.
+      [50, 0, 1, 12, 30],
+    ]);
+    expect(totals).toEqual({ copiesSold: 59, revenue: 1259.63 });
+    expect(mine('s-unsold')).toEqual({ editions: [], totals: { copiesSold: 0, revenue: 0 } });
+    // Another creator's video matches nothing, as Inventory's filter by the token's subject does.
+    expect(mine('v1').editions).toEqual([]);
+    expect(call('GET /api/me/editions?videoId=s-published', { flags: ['signed-out'] }).status).toBe(401);
+    // Catalog's copy, which the video page reads, still lists the creator's editions by price.
+    expect((call('GET /api/videos/s-published/editions').body as Edition[]).map((e) => e.id)).toEqual([
       's-published-early',
       's-published-digital',
       's-published-dvd',
       's-published-box',
     ]);
-    expect(read('s-published-digital')).toMatchObject({
-      lockedAt: null,
-      endedAt: null,
-      copiesLeft: 1000,
-      copiesSold: 0,
-    });
-    expect(read('s-published-dvd')).toMatchObject({ endedAt: null, copiesTotal: 100, copiesLeft: 60, copiesSold: 37 });
-    expect(read('s-published-dvd').lockedAt).not.toBeNull();
-    expect(read('s-published-box')).toMatchObject({ endedAt: null, copiesLeft: 0, copiesSold: 10 });
-    expect(read('s-published-early').endedAt).not.toBeNull();
-    expect(listed.find((e) => e.id === 's-published-early')?.onSale).toBe(false);
-    expect(call('GET /api/videos/s-unsold/editions').body).toEqual([]);
-    expect(call('GET /api/editions/nope')).toMatchObject({ status: 404, body: { title: 'Edition not found.' } });
-    expect(call('GET /api/editions/s-published-dvd', { flags: ['signed-out'] }).status).toBe(401);
   });
 
   it('Creating_an_edition_follows_inventorys_rules', () => {
-    const { call } = setup();
+    const { call, mine } = setup();
     const create = (body: unknown, flags: Flag[] = []) => call('POST /api/editions', { flags, body });
     const dvd = { videoId: 's-unsold', format: 'Dvd', price: 12.5, copies: 50 };
 
@@ -400,8 +438,12 @@ describe('mock api', () => {
       lockedAt: null,
       endedAt: null,
     });
+    // A write answers Inventory's `EditionResponse`: no held copies, no revenue.
+    expect(edition).not.toHaveProperty('copiesHeld');
     expect((call('GET /api/videos/s-unsold/editions').body as Edition[]).map((e) => e.id)).toEqual([edition.id]);
-    expect(call(`GET /api/editions/${edition.id}`).body).toEqual(edition);
+    expect(mine('s-unsold').editions).toEqual([
+      expect.objectContaining({ id: edition.id, state: 'OnSale', canChange: true, copiesHeld: 0, revenue: 0 }),
+    ]);
   });
 
   it('An_open_edition_changes_and_a_locked_or_ended_one_does_not', () => {
@@ -441,22 +483,24 @@ describe('mock api', () => {
   });
 
   it('With_the_reserved_flag_a_buyer_gets_in_first_and_the_change_is_refused', () => {
-    const { call } = setup();
+    const { call, read } = setup();
 
     const refused = call('PATCH /api/editions/s-published-digital', { flags: ['reserved'], body: { price: 9 } });
 
     expect(refused).toMatchObject({ status: 409, body: { type: 'urn:newstore:problem:edition-locked' } });
-    const now = call('GET /api/editions/s-published-digital').body as CreatorEdition;
-    expect(now).toMatchObject({ price: 4.99, copiesLeft: 999 });
-    expect(now.lockedAt).not.toBeNull();
+    const now = read('s-published-digital');
+    expect(now).toMatchObject({ price: 4.99, copiesLeft: 999, copiesHeld: 1, state: 'OnSale', canChange: false });
+    expect(now?.lockedAt).not.toBeNull();
   });
 
   it('Ending_a_sale_withdraws_the_unsold_copies_once', () => {
-    const { call, wait } = setup();
+    const { call, read, wait } = setup();
 
     const ended = call('POST /api/editions/s-published-dvd/end-sale').body as CreatorEdition;
     expect(ended).toMatchObject({ copiesTotal: 100, copiesLeft: 0, copiesSold: 37 });
     expect(ended.endedAt).not.toBeNull();
+    // The three buyers who were paying keep their reservations.
+    expect(read('s-published-dvd')).toMatchObject({ state: 'SaleEnded', copiesLeft: 0, copiesHeld: 3 });
 
     // A second call changes nothing and still answers 200.
     wait(60_000);
@@ -481,14 +525,26 @@ describe('mock api', () => {
     expect(call('GET /api/editions/v1-dvd/copies').status).toBe(403);
   });
 
-  it('Buying_a_copy_of_the_creators_open_edition_locks_it', () => {
-    const { call } = setup();
+  it('Buying_a_copy_of_the_creators_open_edition_locks_it_and_paying_sells_it', () => {
+    const { call, mine, read, wait } = setup();
 
-    expect(call('POST /api/orders', { body: { editionId: 's-published-digital' } }).status).toBe(201);
+    const order = call('POST /api/orders', { body: { editionId: 's-published-digital' } }).body as Order;
+    expect(order.status).toBe('Reserved');
 
-    const edition = call('GET /api/editions/s-published-digital').body as CreatorEdition;
-    expect(edition.copiesLeft).toBe(999);
-    expect(edition.lockedAt).not.toBeNull();
+    expect(read('s-published-digital')).toMatchObject({
+      copiesLeft: 999,
+      copiesHeld: 1,
+      copiesSold: 0,
+      canChange: false,
+    });
+    expect(read('s-published-digital')?.lockedAt).not.toBeNull();
     expect(call('PATCH /api/editions/s-published-digital', { body: { price: 1 } }).status).toBe(409);
+
+    // Paid: the held copy becomes a sold one, and its price is counted.
+    call(`GET /mock-checkout/pay?order=${order.id}`);
+    wait(3000);
+    expect((call(`GET /api/orders/${order.id}`).body as Order).status).toBe('Completed');
+    expect(read('s-published-digital')).toMatchObject({ copiesHeld: 0, copiesSold: 1, revenue: 4.99 });
+    expect(mine().totals).toEqual({ copiesSold: 60, revenue: 1264.62 });
   });
 });

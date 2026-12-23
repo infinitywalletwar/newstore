@@ -8,7 +8,9 @@ import type {
   EditionChange,
   EditionCopy,
   MyCopy,
+  MyEditions,
   MyVideo,
+  MyVideoDetails,
   NewChannel,
   NewEdition,
   OpenedChannel,
@@ -52,9 +54,8 @@ export const api = {
     /** Opens the signed-in user's channel. Catalog allows one per user (409 `channel-exists`) and one per slug (409 `slug-taken`). */
     create: (channel: NewChannel) => http.post<OpenedChannel>('/api/channels', channel),
   },
-  /** Inventory's side of an edition: what its creator manages. A buyer reads `videos.editions`, Catalog's copy. */
+  /** Inventory's writes to an edition. Its creator reads them in `me.editions`; a buyer in `videos.editions`, Catalog's copy. */
   editions: {
-    get: (id: string, signal?: Signal) => http.get<CreatorEdition>(`/api/editions/${id}`, { signal }),
     /** Refused with 403 `not-your-video`, 409 `video-not-published`, 503 `dependency-unavailable`, or a validation problem. */
     create: (edition: NewEdition) => http.post<CreatorEdition>('/api/editions', edition),
     /** Changes the price, the number of copies or both. Refused with 409 `edition-locked` or `sale-ended`. */
@@ -75,6 +76,11 @@ export const api = {
     copies: (signal?: Signal) => http.get<MyCopy[]>('/api/me/copies', { signal }),
     shipments: (signal?: Signal) => http.get<ShipmentSummary[]>('/api/me/shipments', { signal }),
     videos: (signal?: Signal) => http.get<MyVideo[]>('/api/me/videos', { signal }),
+    /** One of my videos, a draft included (Catalog). 404 for someone else's video and for an unknown id. */
+    video: (id: string, signal?: Signal) => http.get<MyVideoDetails>(`/api/me/videos/${id}`, { signal }),
+    /** My editions of one video with their sales figures and totals (Inventory, ADR 0038). Newest first. */
+    editions: ({ videoId }: { videoId: string }, signal?: Signal) =>
+      http.get<MyEditions>(`/api/me/editions?${new URLSearchParams({ videoId })}`, { signal }),
     uploads: (signal?: Signal) => http.get<UploadSummary[]>('/api/me/uploads', { signal }),
   },
   downloads: {

@@ -4,7 +4,10 @@ import type {
   Edition,
   EditionCopy,
   MyCopy,
+  MyEdition,
+  MyEditions,
   MyVideo,
+  MyVideoDetails,
   Order,
   Position,
   ShipmentDetails,
@@ -116,6 +119,20 @@ export interface MockOrder extends Order {
   frozen?: boolean;
 }
 
+/** One of the visitor's videos as Catalog stores it: `GET /api/me/videos` lists it without its description. */
+export interface MockMyVideo extends MyVideo {
+  description: string;
+}
+
+/**
+ * Inventory's row of one of the visitor's editions: what a write answers (`CreatorEdition`), and what only
+ * `GET /api/me/editions` shows. Held copies are counted, not worked out: after a sale ended they are not a difference.
+ */
+export interface MockEdition extends CreatorEdition {
+  copiesHeld: number;
+  createdAt: string;
+}
+
 export interface World {
   now: () => number;
   /** Every channel, the fixtures' and those opened since the start: a slug is taken once. */
@@ -125,10 +142,10 @@ export interface World {
   /** Catalog's copy of the editions of `videos`, by video. The visitor's own editions are in `inventory`. */
   editions: Map<string, Edition[]>;
   /** Inventory's rows of the visitor's own editions, by edition id: what the creator pages read and change. */
-  inventory: Map<string, CreatorEdition>;
+  inventory: Map<string, MockEdition>;
   orders: Map<string, MockOrder>;
   copies: MyCopy[];
-  myVideos: MyVideo[];
+  myVideos: MockMyVideo[];
   uploads: Map<string, MockUpload>;
   nextId: number;
 }
@@ -251,11 +268,19 @@ function copyFixtures(now: number): MyCopy[] {
   ];
 }
 
-function studioFixtures(now: number): { myVideos: MyVideo[]; uploads: Map<string, MockUpload> } {
+function studioFixtures(now: number): { myVideos: MockMyVideo[]; uploads: Map<string, MockUpload> } {
   // `daysAgo`: when it was created. Each row has its own day, so sorting the studio by date has something to do.
-  const video = (id: string, title: string, status: string, published: boolean, daysAgo: number): MyVideo => ({
+  const video = (
+    id: string,
+    title: string,
+    status: string,
+    published: boolean,
+    daysAgo: number,
+    description = 'Recorded at the workshop bench, one take, no music.',
+  ): MockMyVideo => ({
     id,
     title,
+    description,
     status,
     createdAt: iso(now - daysAgo * DAY),
     publishedAt: published ? iso(now - (daysAgo - 0.5) * DAY) : null,
@@ -280,10 +305,18 @@ function studioFixtures(now: number): { myVideos: MyVideo[]; uploads: Map<string
   // One row in every state the studio shows, newest first as Catalog lists them, and two published ones: `s-published`
   // sells an edition in every state (inventoryFixtures), `s-unsold` has none yet.
   const myVideos = [
-    video('s-draft', 'A Draft Without a File', 'Draft', false, 1),
+    // No description: Catalog stores an empty one when the creator gave none.
+    video('s-draft', 'A Draft Without a File', 'Draft', false, 1, ''),
     video('s-uploading', 'Half an Upload (resume it with any 15 MB file named s-uploading.mp4)', 'Draft', false, 2),
     video('s-processing', 'Being Converted Forever', 'Draft', false, 3),
-    video('s-published', 'Bread Proofing on the Night Shift', 'Published', true, 4),
+    video(
+      's-published',
+      'Bread Proofing on the Night Shift',
+      'Published',
+      true,
+      4,
+      'Dough that rises while the bakery sleeps: eight hours of a night shift, from the first fold to the first loaf.',
+    ),
     video('s-failed', 'Not Really a Video', 'Draft', false, 5),
     video('s-expired', 'An Upload That Was Cancelled', 'Draft', false, 6),
     video('s-unsold', 'A Workbench Built in One Take', 'Published', true, 9),
@@ -301,16 +334,15 @@ function studioFixtures(now: number): { myVideos: MyVideo[]; uploads: Map<string
 }
 
 /** The visitor's own editions of `s-published`: one in every state of src/editions/edition-state.ts. */
-function inventoryFixtures(now: number): Map<string, CreatorEdition> {
+function inventoryFixtures(now: number): Map<string, MockEdition> {
   const edition = (
     suffix: string,
     format: string,
     price: number,
-    copiesTotal: number,
-    copiesLeft: number,
-    copiesSold: number,
+    [copiesTotal, copiesLeft, copiesHeld, copiesSold]: [number, number, number, number],
+    createdDaysAgo: number,
     endedAt: string | null = null,
-  ): CreatorEdition => ({
+  ): MockEdition => ({
     id: `s-published-${suffix}`,
     videoId: 's-published',
     creatorId: MOCK_USER_ID,
@@ -318,21 +350,24 @@ function inventoryFixtures(now: number): Map<string, CreatorEdition> {
     price,
     copiesTotal,
     copiesLeft,
+    copiesHeld,
     copiesSold,
+    createdAt: iso(now - createdDaysAgo * DAY),
     // Locked by the first reserve: any edition that has sold or holds a copy.
-    lockedAt: copiesSold > 0 || copiesLeft < copiesTotal ? iso(now - 3 * DAY) : null,
+    lockedAt: copiesSold > 0 || copiesHeld > 0 ? iso(now - 3 * DAY) : null,
     endedAt,
   });
+  // Total, left, held, sold; Inventory lists them newest first, so the order here is the page's.
   return new Map(
     [
       // Open: nobody reserved a copy, so the price and the copies can change.
-      edition('digital', 'Digital', 4.99, 1000, 1000, 0),
+      edition('digital', 'Digital', 4.99, [1000, 1000, 0, 0], 2),
       // Locked: 37 sold and 3 held by buyers who have not paid yet.
-      edition('dvd', 'Dvd', 19.99, 100, 60, 37),
+      edition('dvd', 'Dvd', 19.99, [100, 60, 3, 37], 3.5),
       // Sold out while the sale still runs.
-      edition('box', 'Dvd', 49, 10, 0, 10),
-      // Ended by the creator after 12 of 50: the other 38 were withdrawn.
-      edition('early', 'Digital', 2.5, 50, 0, 12, iso(now - DAY)),
+      edition('box', 'Dvd', 49, [10, 0, 0, 10], 3.6),
+      // Ended by the creator after 12 of 50: 37 were withdrawn, and one buyer who reserved before the end still pays.
+      edition('early', 'Digital', 2.5, [50, 0, 1, 12], 3.7, iso(now - DAY)),
     ].map((e) => [e.id, e]),
   );
 }
@@ -363,7 +398,7 @@ export function catalogVideos(world: World): VideoDetails[] {
           {
             id: video.id,
             title: video.title,
-            description: 'One of your own videos, as viewers see it.',
+            description: video.description,
             durationSeconds: 754,
             publishedAt: video.publishedAt,
             channel: channelRef(OWN_CHANNEL),
@@ -406,35 +441,9 @@ export function catalogEditions(world: World, videoId: string): Edition[] | unde
 
 // --- Inventory: the creator's side of an edition. ---
 
-/**
- * `GET /api/editions/{id}`: Inventory's row. The visitor's own editions are stored; another creator's is made from
- * Catalog's copy, so that a write to it can be refused with `not-your-edition`.
- */
-export function inventoryEdition(world: World, id: string): CreatorEdition | undefined {
-  const own = world.inventory.get(id);
-  if (own) {
-    return own;
-  }
-  for (const [videoId, editions] of world.editions) {
-    const edition = editions.find((e) => e.id === id);
-    if (edition) {
-      const copiesSold = edition.copiesTotal - edition.copiesLeft;
-      return {
-        id,
-        videoId,
-        creatorId: 'another-creator',
-        format: edition.format,
-        price: edition.price,
-        copiesTotal: edition.copiesTotal,
-        copiesLeft: edition.copiesLeft,
-        copiesSold,
-        lockedAt: copiesSold > 0 ? iso(world.now() - 3 * DAY) : null,
-        endedAt: null,
-      };
-    }
-  }
-  return undefined;
-}
+/** An edition of another creator's video: Inventory refuses a write to it with `not-your-edition`, not a 404. */
+export const isAnotherCreatorsEdition = (world: World, id: string): boolean =>
+  [...world.editions.values()].some((editions) => editions.some((e) => e.id === id));
 
 /** `GET /api/editions/{id}/copies`: one row per sold copy, by number, the first sold three days ago and one every hour. */
 export function editionCopies(world: World, edition: CreatorEdition): EditionCopy[] {
@@ -446,10 +455,64 @@ export function editionCopies(world: World, edition: CreatorEdition): EditionCop
   }));
 }
 
-/** A buyer reserves one copy, as Inventory's reserve does: one copy fewer, and the first reserve locks the edition. */
-export function reserveCopy(world: World, edition: CreatorEdition): void {
+/** A buyer reserves one copy, as Inventory's reserve does: one copy fewer, held, and the first reserve locks the edition. */
+export function reserveCopy(world: World, edition: MockEdition): void {
   edition.copiesLeft--;
+  edition.copiesHeld++;
   edition.lockedAt ??= iso(world.now());
+}
+
+/** A write's answer, Inventory's `EditionResponse`: the row without what only `GET /api/me/editions` shows. */
+export const editionResponse = ({ copiesHeld: _held, createdAt: _created, ...edition }: MockEdition): CreatorEdition =>
+  edition;
+
+/** Inventory's sum of money: `decimal` there, so the mock rounds to cents where floating point would not. */
+const cents = (amount: number) => Math.round(amount * 100) / 100;
+
+/**
+ * `GET /api/me/editions?videoId=`: the visitor's editions (of one video when `videoId` is given) with Inventory's
+ * figures (`MyEditionResponse`), newest first, and their totals. Another creator's video matches nothing.
+ */
+export function myEditions(world: World, videoId?: string): MyEditions {
+  const editions = [...world.inventory.values()]
+    .filter((e) => videoId === undefined || e.videoId === videoId)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))
+    .map((e): MyEdition => ({
+      id: e.id,
+      videoId: e.videoId,
+      format: e.format,
+      price: e.price,
+      copiesTotal: e.copiesTotal,
+      copiesLeft: e.copiesLeft,
+      copiesHeld: e.copiesHeld,
+      copiesSold: e.copiesSold,
+      revenue: cents(e.copiesSold * e.price),
+      state: e.endedAt !== null ? 'SaleEnded' : e.copiesLeft === 0 ? 'SoldOut' : 'OnSale',
+      canChange: e.lockedAt === null && e.endedAt === null,
+      createdAt: e.createdAt,
+      lockedAt: e.lockedAt,
+      endedAt: e.endedAt,
+    }));
+  return {
+    editions,
+    totals: {
+      copiesSold: editions.reduce((sum, e) => sum + e.copiesSold, 0),
+      revenue: cents(editions.reduce((sum, e) => sum + e.revenue, 0)),
+    },
+  };
+}
+
+/** `GET /api/me/videos` lists a video without its description (Catalog's `MyVideo`). */
+export const myVideoSummary = ({ description: _description, ...video }: MockMyVideo): MyVideo => video;
+
+/** `GET /api/me/videos/{id}` (Catalog's `MyVideoDetails`): a draft has no duration and no playlist yet. */
+export function myVideoDetails(video: MockMyVideo): MyVideoDetails {
+  const published = video.status === 'Published';
+  return {
+    ...video,
+    durationSeconds: published ? 754 : 0,
+    playbackUrl: published ? TEST_STREAM : null,
+  };
 }
 
 // --- Orders: a paid order completes by itself, as the saga would complete it. ---
@@ -473,6 +536,7 @@ export function currentOrder(world: World, id: string): MockOrder | undefined {
     const own = world.inventory.get(order.editionId);
     if (own) {
       own.copiesSold++;
+      own.copiesHeld = Math.max(0, own.copiesHeld - 1);
     }
     world.copies.unshift({
       orderId: order.id,

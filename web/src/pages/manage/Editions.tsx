@@ -1,15 +1,19 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { isStatus } from '../../api/http';
-import type { MyVideo } from '../../api/models';
+import type { MyEditions, MyVideo } from '../../api/models';
 import { queries } from '../../api/queries';
 import { Button } from '../../ui/Button';
 import { cx } from '../../ui/cx';
+import { formatPrice } from '../../ui/format';
 import { DiscIcon, RefreshIcon } from '../../ui/icons';
+import { Notice } from '../../ui/Notice';
+import { Skeleton } from '../../ui/Skeleton';
+import { StatTile } from '../../ui/StatTile';
 import { EmptyState, ErrorState } from '../../ui/States';
 import { ChangeEditionDialog } from './ChangeEditionDialog';
 import { CreateEditionDialog } from './CreateEditionDialog';
-import { EditionRow, EditionRowFailed, EditionRowSkeleton } from './EditionRow';
+import { EditionRow, EditionRowSkeleton } from './EditionRow';
 import { EndSaleDialog } from './EndSaleDialog';
 import { SignedOut } from './SignedOut';
 import { SoldCopiesDialog } from './SoldCopiesDialog';
@@ -17,24 +21,25 @@ import { SoldCopiesDialog } from './SoldCopiesDialog';
 /** The dialog that is open, if any. Each is mounted only while open, so it starts fresh every time. */
 type OpenDialog = { kind: 'create' } | { kind: 'change' | 'end-sale' | 'copies'; editionId: string };
 
+/** The video's two sums, two to a line on every screen. */
+const TOTALS = 'grid grid-cols-2 gap-2 sm:max-w-md sm:gap-3';
+
 /**
- * The editions of a published video, for its creator.
- *
- * Two services answer (`docs/creator-tools.md`, "Two services answer for one edition"): Catalog says which editions the
- * video has (Inventory has no list call), and Inventory says what each one is now, one read per row. Catalog's copy
- * lags Inventory by about two seconds, so an edition created here is kept on the page from Inventory's answer until
- * Catalog's list has it, even when a refresh comes first.
+ * The editions of a published video with their sales, for its creator: one read of Inventory's
+ * `GET /api/me/editions?videoId=` (ADR 0038), which has every edition with its state and figures, and the video's
+ * totals. Every write goes to Inventory too, so after one the page reads the list again and the change is already in
+ * it: no copy that lags, and nothing the page must remember between two reads.
  */
 export function Editions({ video }: { video: MyVideo }) {
-  const list = useQuery(queries.editions(video.id));
-  // Created on this page; Catalog's list may not have them yet.
-  const [created, setCreated] = useState<string[]>([]);
-  const listed = list.data?.map((e) => e.id) ?? [];
-  const ids = list.data ? [...listed, ...created.filter((id) => !listed.includes(id))] : [];
-  const rows = useQueries({ queries: ids.map((id) => queries.creatorEdition(id)) });
-  const editionOf = (id: string) => rows[ids.indexOf(id)]?.data;
-  // The session ended since the page was entered: one sign-in state for the section, whichever read met the 401.
-  const signedOut = isStatus(list.error, 401) || rows.some((row) => isStatus(row.error, 401));
+  const list = useQuery(queries.myEditions(video.id));
+  const editions = list.data?.editions ?? [];
+  const editionOf = (id: string) => editions.find((e) => e.id === id);
+  // The session ended since the page was entered: the sign-in state for the section, never a retry that fails again.
+  const signedOut = isStatus(list.error, 401);
+  // A read after the first one failed: the editions shown are the last that loaded, and the page says so.
+  const refreshFailed = list.isError && list.data !== undefined && !signedOut;
+  // Refresh, or the read again after a write: what is shown stays, dimmed, until the answer.
+  const refreshing = list.isRefetching;
 
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const close = () => setDialog(null);
@@ -45,17 +50,6 @@ export function Editions({ video }: { video: MyVideo }) {
   const newEditionButton = useRef<HTMLButtonElement>(null);
   const rowOfDialog = () => (dialog && dialog.kind !== 'create' ? rowElements.current.get(dialog.editionId) : null);
   const dialogEdition = dialog && dialog.kind !== 'create' ? editionOf(dialog.editionId) : undefined;
-
-  const [refreshing, setRefreshing] = useState(false);
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      // `refetch` never throws: a read that fails shows in its own place (the list, or its row).
-      await Promise.all([list.refetch(), ...rows.map((row) => row.refetch())]);
-    } finally {
-      setRefreshing(false);
-    }
-  };
 
   // One of the two is on the page at a time: the empty state's while there is no edition, the header's after.
   const newEdition = (
@@ -88,12 +82,12 @@ export function Editions({ video }: { video: MyVideo }) {
               data-testid="refresh-editions"
               loading={refreshing}
               leading={<RefreshIcon className="size-4" />}
-              onClick={() => void refresh()}
+              onClick={() => void list.refetch()}
             >
               Refresh
             </Button>
             {/* With no edition yet, the empty state below has the one New edition. */}
-            {ids.length > 0 && newEdition}
+            {editions.length > 0 && newEdition}
           </div>
         )}
       </div>
@@ -102,17 +96,21 @@ export function Editions({ video }: { video: MyVideo }) {
         <SignedOut />
       ) : list.isPending ? (
         <div role="status" aria-label="Loading the editions" className="flex flex-col gap-3">
+          <div className={cx(TOTALS, 'mb-3')}>
+            <Skeleton className="h-16" />
+            <Skeleton className="h-16" />
+          </div>
           <EditionRowSkeleton />
           <EditionRowSkeleton />
         </div>
       ) : list.data === undefined ? (
         <ErrorState
           title="Could not load the editions."
-          description="The catalog did not answer. It is usually back in a moment."
+          description="Inventory did not answer. It is usually back in a moment."
           onRetry={() => void list.refetch()}
           retrying={list.isFetching}
         />
-      ) : ids.length === 0 ? (
+      ) : editions.length === 0 ? (
         <EmptyState
           icon={<DiscIcon className="size-6" />}
           title="Not for sale yet."
@@ -120,56 +118,48 @@ export function Editions({ video }: { video: MyVideo }) {
           action={newEdition}
         />
       ) : (
-        <ul
-          aria-busy={refreshing || undefined}
-          className={cx(
-            'flex flex-col gap-3 transition-opacity duration-(--duration-base)',
-            refreshing && 'opacity-50',
+        <>
+          {refreshFailed && (
+            <Notice tone="danger" data-testid="editions-refresh-error" className="mb-4">
+              <p className="font-semibold">Could not refresh the editions.</p>
+              <p className="mt-0.5 text-ink-muted">
+                Inventory did not answer. The figures below are from the last time it did.
+              </p>
+            </Notice>
           )}
-        >
-          {ids.map((id, i) => {
-            const row = rows[i];
-            if (row?.data) {
-              const open = (kind: 'change' | 'end-sale' | 'copies') => () => setDialog({ kind, editionId: id });
-              return (
-                <EditionRow
-                  key={id}
-                  ref={(element) => {
-                    if (element) {
-                      rowElements.current.set(id, element);
-                    } else {
-                      rowElements.current.delete(id);
-                    }
-                  }}
-                  edition={row.data}
-                  onEdit={open('change')}
-                  onEndSale={open('end-sale')}
-                  onShowCopies={open('copies')}
-                />
-              );
-            }
-            return (
-              <li key={id}>
-                {row?.isError ? (
-                  <EditionRowFailed onRetry={() => void row.refetch()} retrying={row.isFetching} />
-                ) : (
-                  <div role="status" aria-label="Loading an edition">
-                    <EditionRowSkeleton />
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+          <div
+            aria-busy={refreshing || undefined}
+            className={cx('transition-opacity duration-(--duration-base)', refreshing && 'opacity-50')}
+          >
+            <SalesTotals totals={list.data.totals} />
+            <ul className="flex flex-col gap-3">
+              {editions.map((edition) => {
+                const open = (kind: 'change' | 'end-sale' | 'copies') => () =>
+                  setDialog({ kind, editionId: edition.id });
+                return (
+                  <EditionRow
+                    key={edition.id}
+                    ref={(element) => {
+                      if (element) {
+                        rowElements.current.set(edition.id, element);
+                      } else {
+                        rowElements.current.delete(edition.id);
+                      }
+                    }}
+                    edition={edition}
+                    onEdit={open('change')}
+                    onEndSale={open('end-sale')}
+                    onShowCopies={open('copies')}
+                  />
+                );
+              })}
+            </ul>
+          </div>
+        </>
       )}
 
       {dialog?.kind === 'create' && (
-        <CreateEditionDialog
-          video={video}
-          onCreated={(edition) => setCreated((ids) => [...ids, edition.id])}
-          onClose={close}
-          fallbackFocus={() => newEditionButton.current}
-        />
+        <CreateEditionDialog video={video} onClose={close} fallbackFocus={() => newEditionButton.current} />
       )}
       {dialog?.kind === 'change' && dialogEdition && (
         <ChangeEditionDialog edition={dialogEdition} onClose={close} fallbackFocus={rowOfDialog} />
@@ -181,5 +171,23 @@ export function Editions({ video }: { video: MyVideo }) {
         <SoldCopiesDialog edition={dialogEdition} onClose={close} fallbackFocus={rowOfDialog} />
       )}
     </section>
+  );
+}
+
+/**
+ * The video's sales: Inventory's `totals`, never a sum the page makes, and what "test revenue" means, in the words of
+ * the API's own description (ADR 0038).
+ */
+function SalesTotals({ totals }: { totals: MyEditions['totals'] }) {
+  return (
+    <div className="mb-5">
+      <dl className={TOTALS}>
+        <StatTile data-testid="sales-total-sold" label="Copies sold" value={totals.copiesSold} />
+        <StatTile data-testid="sales-total-revenue" label="Test revenue" value={formatPrice(totals.revenue)} />
+      </dl>
+      <p data-testid="sales-revenue-note" className="mt-2 max-w-2xl text-xs text-ink-muted">
+        Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its buyer’s payment succeeded.
+      </p>
+    </div>
   );
 }

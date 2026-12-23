@@ -1,4 +1,4 @@
-import type { CreatorEdition, DeliveryDetails, SessionUser } from '../src/api/models';
+import type { DeliveryDetails, SessionUser } from '../src/api/models';
 import { coverSvg } from './cover.ts';
 import {
   MOCK_USER_ID,
@@ -8,13 +8,18 @@ import {
   currentOrder,
   currentUpload,
   editionCopies,
-  inventoryEdition,
+  editionResponse,
+  isAnotherCreatorsEdition,
+  myEditions,
+  myVideoDetails,
+  myVideoSummary,
   newUpload,
   reserveCopy,
   shipmentSummary,
   shipments,
   uploadSummary,
   videoSummary,
+  type MockEdition,
   type MockOrder,
   type World,
 } from './world.ts';
@@ -121,16 +126,16 @@ function priceAndCopiesErrors(body: { price?: unknown; copies?: unknown }): Reco
  * Inventory's `AuthorizeCreatorAsync`: the edition, or the answer to send instead. 404 for an unknown edition, 403 for
  * another creator's, and both before the request's body is looked at.
  */
-function ownEdition(world: World, id: string): CreatorEdition | MockResponse {
-  const edition = inventoryEdition(world, id);
-  if (!edition) {
-    return notFound('Edition not found.');
+function ownEdition(world: World, id: string): MockEdition | MockResponse {
+  const own = world.inventory.get(id);
+  if (own) {
+    return own;
   }
-  return edition.creatorId === MOCK_USER_ID
-    ? edition
-    : problem(403, 'not-your-edition', 'This edition belongs to another creator.');
+  return isAnotherCreatorsEdition(world, id)
+    ? problem(403, 'not-your-edition', 'This edition belongs to another creator.')
+    : notFound('Edition not found.');
 }
-const isRefusal = (result: CreatorEdition | MockResponse): result is MockResponse => 'status' in result;
+const isRefusal = (result: MockEdition | MockResponse): result is MockResponse => 'status' in result;
 
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
   status: 302,
@@ -246,17 +251,18 @@ const ROUTES: [string, Handler][] = [
       if (request.flags.has('no-channel')) {
         return problem(409, 'no-channel', 'Open a channel before you add a video.');
       }
-      const { title } = request.body as { title: string };
+      const { title, description } = request.body as { title: string; description?: unknown };
       const video = {
         id: `s-new-${world.nextId++}`,
         title,
+        description: typeof description === 'string' ? description : '',
         status: 'Draft',
         createdAt: new Date(world.now()).toISOString(),
         publishedAt: null,
         thumbnailUrl: null,
       };
       world.myVideos.unshift(video);
-      return json(video, 201);
+      return json(myVideoSummary(video), 201);
     }),
   ],
   [
@@ -313,7 +319,7 @@ const ROUTES: [string, Handler][] = [
         );
       }
       const copies = body.copies as number;
-      const edition: CreatorEdition = {
+      const edition: MockEdition = {
         id: `${videoId}-e${world.nextId++}`,
         videoId,
         creatorId: MOCK_USER_ID,
@@ -321,19 +327,14 @@ const ROUTES: [string, Handler][] = [
         price: typeof body.price === 'number' ? body.price : 0,
         copiesTotal: copies,
         copiesLeft: copies,
+        copiesHeld: 0,
         copiesSold: 0,
+        createdAt: new Date(world.now()).toISOString(),
         lockedAt: null,
         endedAt: null,
       };
       world.inventory.set(edition.id, edition);
-      return { ...json(edition, 201), headers: { Location: `/editions/${edition.id}` } };
-    }),
-  ],
-  [
-    'GET /api/editions/:id',
-    signedIn((_request, [id], world) => {
-      const edition = inventoryEdition(world, id ?? '');
-      return edition ? json(edition) : notFound('Edition not found.');
+      return { ...json(editionResponse(edition), 201), headers: { Location: `/editions/${edition.id}` } };
     }),
   ],
   [
@@ -375,7 +376,7 @@ const ROUTES: [string, Handler][] = [
       edition.price = price ?? edition.price;
       edition.copiesTotal = copies ?? edition.copiesTotal;
       edition.copiesLeft = copies ?? edition.copiesLeft;
-      return json(edition);
+      return json(editionResponse(edition));
     }),
   ],
   [
@@ -390,7 +391,7 @@ const ROUTES: [string, Handler][] = [
         edition.endedAt = new Date(world.now()).toISOString();
         edition.copiesLeft = 0;
       }
-      return json(edition);
+      return json(editionResponse(edition));
     }),
   ],
 
@@ -462,7 +463,24 @@ const ROUTES: [string, Handler][] = [
   // --- The buyer's and the creator's own lists ---
   ['GET /api/me/copies', signedIn(list((_request, _params, world) => json(world.copies)))],
   ['GET /api/me/shipments', signedIn(list((_request, _params, world) => json(shipments(world).map(shipmentSummary))))],
-  ['GET /api/me/videos', signedIn(list((_request, _params, world) => json(world.myVideos)))],
+  ['GET /api/me/videos', signedIn(list((_request, _params, world) => json(world.myVideos.map(myVideoSummary))))],
+  // Catalog's: one of the visitor's videos, a draft included. Another creator's video is a 404, as an unknown id is.
+  [
+    'GET /api/me/videos/:id',
+    signedIn((_request, [id], world) => {
+      const video = world.myVideos.find((v) => v.id === id);
+      return video ? json(myVideoDetails(video)) : notFound('Video not found.');
+    }),
+  ],
+  // Inventory's: the visitor's editions of one video with their figures and totals (ADR 0038).
+  [
+    'GET /api/me/editions',
+    signedIn((request, _params, world) =>
+      request.flags.has('empty')
+        ? json({ editions: [], totals: { copiesSold: 0, revenue: 0 } })
+        : json(myEditions(world, request.query.get('videoId') ?? undefined)),
+    ),
+  ],
   [
     'GET /api/me/uploads',
     signedIn(

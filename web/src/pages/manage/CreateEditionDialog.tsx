@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../../api/endpoints';
-import type { CreatorEdition, Edition, EditionFormat, MyVideo, NewEdition } from '../../api/models';
+import type { EditionFormat, MyVideo, NewEdition } from '../../api/models';
 import { queries } from '../../api/queries';
 import { formatLabel, formatPrice } from '../../ui/format';
 import { useToast } from '../../ui/Toast';
@@ -9,32 +9,19 @@ import { formFieldErrors, useEditionDraft } from './edition-form';
 import { EditionFormDialog } from './EditionFormDialog';
 import { copiesCount, createErrorMessage } from './messages';
 
-/** Catalog's copy of a new edition (`EditionView`), as it will list it once its event has arrived. */
-const catalogCopy = (edition: CreatorEdition): Edition => ({
-  id: edition.id,
-  format: edition.format,
-  price: edition.price,
-  copiesTotal: edition.copiesTotal,
-  copiesLeft: edition.copiesLeft,
-  onSale: edition.endedAt === null && edition.copiesLeft > 0,
-});
-
 /**
  * A new edition of the video: a format, a price and a number of copies, posted to Inventory.
  *
- * Inventory answers with the edition, and the page shows it from that answer. Catalog's list of the video's editions
- * gets it about two seconds later (ADR 0011), so the list is not asked again: Inventory's answer goes into the cache
- * of the edition, and its Catalog shape is appended to the cached list (`docs/creator-tools.md`, "Two services answer
- * for one edition"). `onCreated` tells the page, which keeps the row until Catalog's list has it.
+ * Inventory has the edition from the moment it answers, so the page reads Inventory's list again and the row comes from
+ * that answer, with Inventory's own figures. The dialog stays busy until the list is back: when it closes, the row is
+ * there (`docs/creator-tools.md`, "Reads, writes and cache keys").
  */
 export function CreateEditionDialog({
   video,
-  onCreated,
   onClose,
   fallbackFocus,
 }: {
   video: MyVideo;
-  onCreated: (edition: CreatorEdition) => void;
   onClose: () => void;
   /** Where the focus goes after closing when the button that opened the dialog is gone (`Dialog`'s `fallbackFocus`). */
   fallbackFocus?: () => HTMLElement | null | undefined;
@@ -46,12 +33,9 @@ export function CreateEditionDialog({
 
   const create = useMutation({
     mutationFn: (edition: NewEdition) => api.editions.create(edition),
-    onSuccess: (created) => {
-      queryClient.setQueryData(queries.creatorEdition(created.id).queryKey, created);
-      queryClient.setQueryData(queries.editions(video.id).queryKey, (list) =>
-        list && !list.some((e) => e.id === created.id) ? [...list, catalogCopy(created)] : list,
-      );
-      onCreated(created);
+    // Async, so the mutation stays pending until the list has been read again.
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: queries.myEditions(video.id).queryKey });
       toast({
         title: 'Edition created',
         description: `The ${formatLabel(created.format)} edition is on sale: ${copiesCount(created.copiesTotal)} at ${formatPrice(created.price)}.`,

@@ -96,7 +96,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
 - **E-4** As a creator, I can see each edition's sales: copies sold, copies left and test revenue.
   - Copies sold and copies left come from Inventory.
   - Test revenue is the sum of the prices of the edition's completed orders.
-  - The video's page in the studio already shows copies sold, left and held, and each sold copy's number and time, from Inventory. Revenue has no API yet, so the page shows none (Phase 7).
+  - The video's page in the studio shows each edition's copies sold, left and held and its test revenue, the video's totals, and each sold copy's number and time, all from Inventory's `GET /me/editions` (below).
   - The figures may lag behind real sales by a few seconds.
   - Until a sales read model exists, Inventory's `GET /me/editions` answers all of a creator's editions in one call. A copy is sold when its reservation is confirmed after the payment, and its test revenue is copies sold × price: the same number as the sum of completed orders, because the price is fixed from the first reservation and a completed order is never refunded (ADR 0038).
 
@@ -498,3 +498,4 @@ newstore/
   - The studio filters in the browser, because `GET /me/videos` sends the whole list; the home list gets no filter or sort, because `GET /videos` has none and a page of 20 cannot be sorted honestly.
   - A new edition is shown from Inventory's answer, because Catalog's copy follows about two seconds later (ADR 0011).
   - What a full creator admin still needs from the backend (sales and revenue, editing a video, my channel, one call for my editions) is a slice of its own.
+  - Since 2026-12-23 the management page reads the creator's own endpoints: the video from Catalog's `GET /me/videos/{id}`, a draft included, and its editions with their sales and totals from Inventory's `GET /me/editions?videoId=` in one call, read again after every write, so no copy lags behind it (ADR 0038).
