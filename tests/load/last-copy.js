@@ -68,8 +68,7 @@ const STEADY_ARRIVALS = ((STEADY_START_RATE + STEADY_RATE) / 2) * STEADY_RAMP_SE
 // up to what a VU's first turn adds, its sign-in and its new connection, which the reserve's duration does not count.
 // It is k6's estimate "[median_iteration_duration * rate] + constant_for_variance" with the bound as the duration and the p99's
 // 1 % as the constant: 1,105 VUs in compose-smoke (300 a second, 3.5 s), 370 on kind's front door (100, 3.5 s), 355 on the Mac
-// (300, 1 s). k6 spread the arrivals evenly over all the VUs in every CI run (steady_vu_turns max 5 or 6 with 1,105), so
-// nearly every VU signs in on its first turn during the ramp, inside the measured window (tests/load/README.md).
+// (300, 1 s). Every VU signs in once, in the warm-up below, before the measured window.
 // kind's Job sets STEADY_VUS itself (deploy/kind/k6-job.yaml): it gates no latency, so it keeps the 200 it had.
 const STEADY_VUS = __ENV.STEADY_VUS
   ? Number(__ENV.STEADY_VUS)
@@ -89,6 +88,19 @@ const STEADY_EDITIONS = 100;
 // finished, so the expiry scenario's pays and polls do not disturb the steady numbers.
 const EXPIRY_WAIT_SECONDS = RESERVATION_TTL_SECONDS + SWEEP_SECONDS + 2;
 const STEADY_START = `${Math.ceil(START_DELAY_MS / 1000 + EXPIRY_WAIT_SECONDS + 15)}s`;
+// The warm-up (the owner's ruling, 2026-12-24): signing in is the load generator's own preparation, not what the steady
+// bound measures. Signed in on their first turns, 1,105 VUs asked Keycloak for up to about 200 tokens a second while it
+// issued at most about 100, and the last of them signed in 19.7 and 21.4 s into the steady load, inside the hold
+// (tests/load/README.md, "The sign-in warm-up"). So the steady scenario starts with STEADY_WARMUP_SECONDS at
+// STEADY_VUS / STEADY_WARMUP_HANDOUT_SECONDS arrivals a second, in which an arrival only signs its VU in (if it has not yet)
+// and buys nothing; the last seconds are slack for slow sign-ins. A 1 s step down to STEADY_START_RATE follows, still
+// warm-up, and then the measured window: the same ramp and hold as before, with the same thresholds. The warm-up's sign-ins
+// are tagged steady-login, which no threshold names; a failed one fails 'signed in' and so `checks`, as any sign-in does.
+// It adds STEADY_WARMUP_SECONDS + 1 s to the run.
+const STEADY_WARMUP_SECONDS = 20;
+const STEADY_WARMUP_HANDOUT_SECONDS = 15;
+const STEADY_WARMUP_RATE = Math.ceil(STEADY_VUS / STEADY_WARMUP_HANDOUT_SECONDS);
+const STEADY_MEASURED_FROM_MS = (STEADY_WARMUP_SECONDS + 1) * 1000;
 
 const copiesConfirmed = new Counter('copies_confirmed');
 const soldOut = new Counter('sold_out');
@@ -97,6 +109,11 @@ const serverErrors = new Counter('server_errors');
 const lateStart = new Trend('late_start_ms');
 // The turn number (1 for the first buy) of every steady iteration. Its max is the most editions one VU walked through.
 const steadyVuTurns = new Trend('steady_vu_turns');
+// The steady VUs' sign-ins: in the warm-up, and in the measured window (a VU the warm-up never reached; k6 does not
+// promise which VU runs an arrival). And when each one finished, in seconds after the steady scenario started.
+const steadyWarmupSignins = new Counter('steady_warmup_signins');
+const steadyLateSignins = new Counter('steady_late_signins');
+const steadySigninAt = new Trend('steady_signin_at_s');
 
 // VU-local state of the steady scenario: each VU signs in once.
 let steadyToken = null;
@@ -154,12 +171,12 @@ export const options = {
       iterations: 1,
       maxDuration: '3m',
     },
-    // Starts after the burst and the expiry scenario have finished (STEADY_START).
+    // Starts after the burst and the expiry scenario have finished (STEADY_START), with the warm-up (above).
     steady: {
       executor: 'ramping-arrival-rate',
       exec: 'steady',
       startTime: STEADY_START,
-      startRate: STEADY_START_RATE,
+      startRate: STEADY_WARMUP_RATE,
       timeUnit: '1s',
       // All STEADY_VUS exist before the scenario starts. k6 docs: "allocating VUs as the test runs can overload the load generator
       // and skew results" and "In almost all cases, the best thing to do is to pre-allocate the number of VUs you need beforehand"
@@ -168,6 +185,10 @@ export const options = {
       preAllocatedVUs: STEADY_VUS,
       maxVUs: STEADY_VUS,
       stages: [
+        // The warm-up: sign-ins only.
+        { target: STEADY_WARMUP_RATE, duration: `${STEADY_WARMUP_SECONDS}s` },
+        { target: STEADY_START_RATE, duration: '1s' },
+        // The measured window.
         { target: STEADY_RATE, duration: `${STEADY_RAMP_SECONDS}s` },
         { target: STEADY_RATE, duration: `${STEADY_HOLD_SECONDS}s` },
       ],
@@ -326,10 +347,18 @@ export function expiry(data) {
 }
 
 // One arrival of the steady load. Nobody is refused: the editions have far more copies than the holds that exist at once.
+// In the warm-up it only signs the VU in; in the measured window it buys.
 export function steady(data) {
+  const elapsedMs = Date.now() - exec.scenario.startTime;
+  const measured = elapsedMs >= STEADY_MEASURED_FROM_MS;
   if (steadyToken === null) {
     // A buyer of this VU's own (USER_COUNT).
-    steadyToken = passwordToken(userName(exec.vu.idInTest - 1), BUYER_PASSWORD);
+    steadyToken = passwordToken(userName(exec.vu.idInTest - 1), BUYER_PASSWORD, 'steady-login');
+    (measured ? steadyLateSignins : steadyWarmupSignins).add(1);
+    steadySigninAt.add((Date.now() - exec.scenario.startTime) / 1000);
+  }
+  if (!measured) {
+    return;
   }
   const edition = data.steady[(exec.vu.idInTest + steadyTurn++) % STEADY_EDITIONS];
   steadyVuTurns.add(steadyTurn);

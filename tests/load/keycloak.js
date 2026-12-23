@@ -112,14 +112,14 @@ export function createUsers(names, size) {
   }
 }
 
-// A user's access token, as the browser would get through the gateway. The request is tagged `login`.
-export function passwordToken(username, password) {
+// A user's access token, as the browser would get through the gateway. The request is tagged `login`, or `name`.
+export function passwordToken(username, password, name = 'login') {
   const res = http.post(TOKEN_URL, {
     grant_type: 'password',
     client_id: CLIENT_ID,
     username,
     password,
-  }, { tags: { name: 'login' } });
+  }, { tags: { name } });
   check(res, { 'signed in': (r) => r.status === 200 });
   return res.json('access_token');
 }
