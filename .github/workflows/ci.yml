@@ -71,20 +71,6 @@ jobs:
       - run: deploy/helm/tests/check-charts.sh
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
-      - name: TEMP (load-gates, reverted before review) the format of k6's --summary-export
-        run: |
-          probe="$RUNNER_TEMP/probe"; mkdir -p "$probe"; chmod 777 "$probe"
-          printf '%s\n' "import http from 'k6/http';" \
-            "export const options = { thresholds: { 'http_req_duration{name:reserve}': ['p(99)>=0'], 'http_req_duration{name:other}': ['p(99)<8000'] } };" \
-            "export default function () { http.get('http://127.0.0.1:8099/', { tags: { name: 'reserve' } }); http.get('http://127.0.0.1:8099/', { tags: { name: 'other' } }); }" \
-            > "$probe/probe.js"
-          (cd "$probe" && python3 -m http.server 8099 > /dev/null 2>&1 &)
-          sleep 2
-          source deploy/kind/versions.env
-          docker run --rm --network host -v "$probe:/probe" "$K6_IMAGE" run --no-color --iterations 20 \
-            '--summary-trend-stats=med,p(95),p(99),max' --summary-export=/probe/summary.json /probe/probe.js || echo "k6 exited with $?"
-          jq -c 'keys' "$probe/summary.json"
-          jq '.metrics | with_entries(select(.key | startswith("http_req_duration")))' "$probe/summary.json"
       - name: last-copy.js gates on correctness alone in kind's Job, and on its bounds too everywhere else
         # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment (on kind's
         # front door the burst's p99 is measured, not gated) and the steady load's VUs; the Job blocks kind-smoke on every
@@ -136,24 +122,7 @@ jobs:
         run: lscpu | grep -E '^(Model name|CPU\(s\)):'
       - name: Run the last-copy load test
         # The runner is slower than the Mac, so the latency threshold is looser (tests/load/README.md).
-        run: |
-          # TEMP (load-gates, reverted before review): k6's and Keycloak's CPU and memory (docker stats) every 2 s, the
-          # runner's load average, and the k6 container's cgroup memory.peak.
-          (
-            while :; do
-              k6id="$(docker ps -q --no-trunc --filter name=k6-run | head -n 1)"
-              peak="$( [ -n "$k6id" ] && cat "/sys/fs/cgroup/system.slice/docker-$k6id.scope/memory.peak" 2> /dev/null || echo -)"
-              echo "$(date +%T) load $(cut -d' ' -f1-3 /proc/loadavg) k6-peak $peak $(docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' $k6id newstore-keycloak-1 2> /dev/null | tr '\n' ' ')"
-              sleep 2
-            done
-          ) > "$RUNNER_TEMP/stats.txt" 2>&1 &
-          sampler=$!
-          code=0
-          docker compose -f compose.yaml -f compose.load.yaml run --rm k6 || code=$?
-          kill "$sampler" || true
-          echo "--- TEMP: k6 and Keycloak, every 2 s"
-          cat "$RUNNER_TEMP/stats.txt"
-          exit "$code"
+        run: docker compose -f compose.yaml -f compose.load.yaml run --rm k6
         env:
           # The runner is slower and noisier than the Mac (same-code runs vary 1.6 to 2.8 s), so this guards against gross
           # regressions only; the rule on the Mac is 1 s (tests/load/README.md). The burst's bound is soft by design and its p99
