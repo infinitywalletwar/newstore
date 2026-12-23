@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
 
+using NewStore.Catalog.Caching;
 using NewStore.Catalog.Videos;
 
 namespace NewStore.Catalog.Tests;
@@ -94,6 +95,64 @@ public class CachingTests(PostgresServer postgres, KafkaServer kafka, RedisCatal
         using var secondClient = second.CreateClient();
         Assert.Equal("Shared after", (await secondClient.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", ct))!.Title);
         Assert.Equal("Shared after", (await client.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", ct))!.Title);
+    }
+
+    [Fact]
+    public async Task A_copy_that_already_holds_the_pages_serves_the_old_text_until_its_own_entries_expire()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var studio = await Studio.OpenAsync(factory, "Held Channel");
+        var video = await studio.AddVideoAsync("Held title");
+        await Studio.PublishAsync(factory, video.Id);
+        await using var second = factory.StartSecondHost();
+        using var held = second.CreateClient();
+        var cached = Stopwatch.StartNew();
+        // The second copy reads each page twice: the first read caches it in its memory and in Redis, the second is a hit
+        // in its memory, which makes it look up the pages' tags in Redis, as a copy that has been serving for a while has.
+        Assert.Equal(("Held title", "Held Channel", "Held Channel", "Held title"), await PagesAsync(held, video.Id, studio.Slug));
+        Assert.Equal(("Held title", "Held Channel", "Held Channel", "Held title"), await PagesAsync(held, video.Id, studio.Slug));
+
+        // Both edits go to the first copy, which drops video:{id} and channel:{slug} in its memory and in Redis.
+        (await studio.Client.PatchAsJsonAsync($"/videos/{video.Id}", new { title = "New title" }, ct)).EnsureSuccessStatusCode();
+        (await studio.Client.PatchAsJsonAsync("/me/channel", new { name = "New Channel" }, ct)).EnsureSuccessStatusCode();
+        var edited = cached.Elapsed;
+        var fresh = ("New title", "New Channel", "New Channel", "New title");
+
+        // At once, the second copy still answers from its own memory, which the drop does not reach.
+        Assert.Equal(("Held title", "Held Channel", "Held Channel", "Held title"), await PagesAsync(held, video.Id, studio.Slug));
+
+        // Then once a second until both pages are new, and on past the bound: never old again.
+        var bound = CacheExtensions.EntryLifetime + TimeSpan.FromSeconds(5);
+        TimeSpan? firstFresh = null;
+        while (cached.Elapsed < bound + TimeSpan.FromSeconds(5))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            var pages = await PagesAsync(held, video.Id, studio.Slug);
+            if (pages == fresh)
+            {
+                firstFresh ??= cached.Elapsed;
+            }
+            else
+            {
+                Assert.True(firstFresh is null, $"The old text came back at {cached.Elapsed.TotalSeconds:F1} s.");
+            }
+        }
+
+        // The bound is the entry lifetime counted from when this copy cached the pages, plus the slack of reading once a second:
+        // a copy taken from Redis lives no longer than the Redis entry it came from, and every old entry was made before the edit.
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"Cached at 0 s, edited at {edited.TotalSeconds:F1} s, first new answer at {firstFresh?.TotalSeconds:F1} s.");
+        Assert.NotNull(firstFresh);
+        Assert.InRange(firstFresh.Value, edited, bound);
+    }
+
+    /// <summary>The video page's title and channel name, and the channel page's name and first title.</summary>
+    private static async Task<(string, string, string, string)> PagesAsync(HttpClient client, Guid videoId, string slug)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var video = (await client.GetFromJsonAsync<VideoDetails>($"/videos/{videoId}", ct))!;
+        var channel = (await client.GetFromJsonAsync<NewStore.Catalog.Channels.ChannelPage>($"/channels/{slug}", ct))!;
+        return (video.Title, video.Channel.Name, channel.Name, channel.Videos.Items[0].Title);
     }
 
     private async Task WaitForServerSpansAsync(string path, int count)
