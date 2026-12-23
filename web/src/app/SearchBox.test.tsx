@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 import type { PagedResult, VideoSummary } from '../api/models';
 import { CARD_DEFAULTS } from '../test/card-defaults';
-import { fakeApi, json, problem } from '../test/fake-api';
+import { fakeApi, json, problem, type FakeApi } from '../test/fake-api';
 import { renderApp } from '../test/render';
 import { SEARCH_DELAY_MS } from './SearchBox';
 
@@ -38,6 +38,12 @@ function open(route = '/') {
   return { api, ...renderApp(route) };
 }
 
+/**
+ * The grid's calls of `GET /api/videos`. The home page's shelves call it too, each with a `sort` and no `q`
+ * (src/pages/home/Shelf.tsx); the grid always sends `q`, empty or not. Only a call that is a shelf's by both marks
+ * is skipped, so any other call still counts against the grid's.
+ */
+const gridCalls = (api: FakeApi) => api.calls(VIDEOS).filter((r) => !(r.search.has('sort') && !r.search.has('q')));
 const box = () => screen.getByTestId('search');
 const list = () => screen.queryByTestId('search-suggestions');
 const cards = () => screen.getAllByTestId('video-card');
@@ -54,7 +60,7 @@ describe('search box', () => {
     expect(router.state.location.search).toBe('?q=sour');
     // Replaced, not pushed: Back leaves the page instead of undoing letters. One request for the word.
     expect(router.state.historyAction).toBe('REPLACE');
-    expect(api.calls(VIDEOS).map((r) => r.search.get('q'))).toEqual(['', 'sour']);
+    expect(gridCalls(api).map((r) => r.search.get('q'))).toEqual(['', 'sour']);
   });
 
   it('Typing_on_another_page_goes_home_with_the_text', async () => {
@@ -85,7 +91,7 @@ describe('search box', () => {
     await act(() => vi.advanceTimersByTimeAsync(SEARCH_DELAY_MS * 2));
 
     expect(router.state.location.pathname).toBe('/nowhere');
-    expect(api.calls(VIDEOS).map((r) => r.search.get('q'))).toEqual(['']);
+    expect(gridCalls(api).map((r) => r.search.get('q'))).toEqual(['']);
     // The box keeps what was typed: only the search is dropped.
     expect(box()).toHaveValue('sour');
   });
