@@ -26,7 +26,7 @@ const ALL = 'all';
 
 /**
  * The controls of the studio's list: a search by title and the sort on one line from `sm` up, and under them the
- * status pills, each with how many rows choosing it would show.
+ * status pills on one line, each with how many rows choosing it would show.
  */
 export function StudioFilters({ filters, text, counts, onSearch, onStatus, onSort, className }: StudioFiltersProps) {
   const sortId = useId();
@@ -57,8 +57,10 @@ export function StudioFilters({ filters, text, counts, onSearch, onStatus, onSor
           </Select>
         </div>
       </div>
+      {/* One line that scrolls sideways: seven pills wrap to three rows on a phone. */}
       <SegmentedControl
         label="Status"
+        overflow="scroll"
         data-testid="studio-filter"
         options={[
           { value: ALL, label: 'All', count: counts.all },
