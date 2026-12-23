@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import type { PagedResult, VideoSummary } from '../api/models';
 import { CARD_DEFAULTS } from '../test/card-defaults';
 import { fakeApi, json, problem } from '../test/fake-api';
 import { renderApp } from '../test/render';
+import { SEARCH_DELAY_MS } from './SearchBox';
 
 const VIDEOS = 'GET /api/videos';
 const SUGGEST = 'GET /api/search/suggest';
@@ -69,6 +70,24 @@ describe('search box', () => {
     await waitFor(() => expect(cards()).toHaveLength(1));
     expect(cards()[0]).toHaveTextContent('Soldering Under a Microscope');
     expect(box()).toHaveValue('solder');
+  });
+
+  it('A_search_still_waiting_is_dropped_when_the_viewer_leaves', async () => {
+    // tests/e2e fills the box and clicks a card at once, inside the pause. The box is the shell's, so it outlives the
+    // page: the search it was about to run must not take the viewer back to the grid. The test leaves for a page with
+    // no code to fetch, so the navigation lands at once and the rule alone decides.
+    const { router, api } = open('/');
+    await waitFor(() => expect(cards()).toHaveLength(3));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+
+    fireEvent.change(box(), { target: { value: 'sour' } });
+    await act(() => router.navigate('/nowhere'));
+    await act(() => vi.advanceTimersByTimeAsync(SEARCH_DELAY_MS * 2));
+
+    expect(router.state.location.pathname).toBe('/nowhere');
+    expect(api.calls(VIDEOS).map((r) => r.search.get('q'))).toEqual(['']);
+    // The box keeps what was typed: only the search is dropped.
+    expect(box()).toHaveValue('sour');
   });
 
   it('Suggestions_show_from_two_characters', async () => {
