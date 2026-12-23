@@ -905,7 +905,7 @@ Write the assertion files first (two Deployments per chart; the worker's volume 
 
 `kind-smoke` gains `routing.sh https://localhost:8443 ca.crt` (all four checks now have their service), `seed.sh https://localhost:8443/api http://localhost:4566 ca.crt`, the worker's FFmpeg version through `kubectl exec`, and "every Deployment is Available and no pod has restarted" over all of `newstore` and `stubs`. Expected: green. Commit: `ci(kind): the routing and seed checks run against the cluster`.
 
-- [ ] **Step 3: The browser tests on the cluster** (not built in Task 9's pull request, #242; Task 12 builds `kind-e2e` before its step 1)
+- [x] **Step 3: The browser tests on the cluster** (not built in Task 9's pull request, #242; built by Task 12, #293: the four specs passed unchanged on the cluster in run 51379330021)
 
 Add `kind-e2e`. After Tasks 7 and 8 have merged, merge `main`. Expected: `checkout.spec.ts`, `delivery.spec.ts`, `video.spec.ts` and `trace.spec.ts` pass with no change to a spec. `delivery.spec.ts` is the WebSocket's proof, and `trace.spec.ts` is the proof that one purchase is one trace from `front-door` to Delivery on the cluster. If the map never moves, read the upgrade's status in Envoy's access log, apply the fallback, and run again. If a spec fails for a reason outside this task, stop and report with the trace attached. Commit: `ci: the browser tests run against the cluster`.
 
@@ -1049,19 +1049,19 @@ Branch `phase-5/done-5`. Owns the Mac's cluster. Read: topics 01 to 08 again, fo
 - **`kind-smoke`, final order:** the cluster's refusals, the `ExternalSecret`s, `front-door.sh`, `routing.sh`, `seed.sh`, `service-token.sh`, `check-policies.sh`, the last-copy Job, `telemetry.sh`, the dashboards, the autoscaling proof, the rollout proof, "every Deployment is Available".
 - **`nightly.yml`:** the Compose `e2e` job as it is today, in its own concurrency group.
 
-- [ ] **Step 1: The final jobs**
+- [x] **Step 1: The final jobs** (#293, run 51379330021: every job green; the limits are 60 minutes, the owner's of 2026-12-22)
 
 Add the flood and the dashboard check to `kind-e2e`. Expected: `charts`, `kind-smoke` and `kind-e2e` green on the branch, each under its 40-minute limit; write the three durations and `df -h`'s lowest free space into the pull request.
 
-- [ ] **Step 2: Compose's browser tests move to the night**
+- [x] **Step 2: Compose's browser tests move to the night** (#293; the nightly run after the merge is the owner's step)
 
 Only after step 1 is green: move the job. `build-test`, `web` and `compose-smoke` do not change. Expected: the pull request's checks no longer list `e2e`; after the merge, `gh workflow run nightly` runs it once and it passes (it must pass once before the phase counts as done). Commit: `ci: the browser tests gate on the cluster; Compose's run nightly`.
 
-- [ ] **Step 3: From nothing, on the Mac, without a browser**
+- [ ] **Step 3: From nothing, on the Mac, without a browser** (held: the Mac's Compose stack was in use; the steps are in #293)
 
 `deploy/kind/down.sh`, record `docker stats` for `sql-labs` and `azure-local`, then time `deploy/kind/up.sh`. Expected: it ends with every Deployment Available; the three smoke scripts of the front door pass; `helm rollback orders` to the previous revision works and the search keeps answering; a deleted Delivery pod is replaced; the other projects' containers are untouched. Then `deploy/kind/down.sh` and `docker compose up -d --wait`: Compose works as before. Write the owner's steps (below) into the pull request.
 
-- [ ] **Step 4: Docs, follow-ups, pull request**
+- [x] **Step 4: Docs, follow-ups, pull request** (#293; the follow-ups are offered there)
 
 1. **README:** the status line says Phase 5 is done, waiting for the owner's checks; the layout is final.
 2. **AGENTS.md, Commands:** the kind commands as they ended up.
