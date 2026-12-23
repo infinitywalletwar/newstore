@@ -186,7 +186,7 @@ Edit channel is a dialog with Catalog's limits for opening a channel (`ChannelEn
 
 Catalog caches each page of a channel for 60 seconds and drops a channel's entries when one of its videos is published (`src/Services/Catalog/Videos/VideoPublishedHandler.cs:56`). With more than one Catalog instance, another instance's in-process cache "still serve[s] the old entry until the 60 seconds pass" (ADR 0009, Consequences), so a video published a moment ago can be missing for up to a minute. The page does not poll for it.
 
-**The home list gets no new filter or sort.** `GET /api/videos` takes `q`, `page` and `pageSize` and nothing else (`src/Services/Catalog/Videos/VideoEndpoints.cs:17-22`); it orders by text rank for a search and by `publishedAt` otherwise (`VideoQueries.cs:26-36`). Sorting or filtering one page of 20 in the browser would misorder the whole list, so the home page offers only what the service does. Its search already finds a channel by name (`VideoQueries.cs:25`).
+**The home list gets no new filter or sort.** `GET /api/videos` takes `q`, `page` and `pageSize` and nothing else (`src/Services/Catalog/Videos/VideoEndpoints.cs:17-22`); it orders by text rank for a search and by `publishedAt` otherwise (`VideoQueries.cs:26-36`). Sorting or filtering one page of 20 in the browser would misorder the whole list, so the home page offers only what the service does. Its search already finds a channel by name (`VideoQueries.cs:25`). This held until Phase 8a: its task A9 adds `category`, `onSale` and `sort` to Catalog's list, and the home page's chips and shelves use them (`src/pages/home/`), each shown only once Catalog's answer carries what it needs.
 
 ## data-testid
 
