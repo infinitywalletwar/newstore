@@ -34,6 +34,7 @@ There is no "My channel" link: no API tells the app whether the user has a chann
 | Call                               | `api.*`            | `queries.*` and its key                                 | Used by                |
 | ---------------------------------- | ------------------ | ------------------------------------------------------- | ---------------------- |
 | `GET /api/me/videos`               | `me.videos`        | `myVideos()` `['me','videos']`                          | studio                 |
+| `GET /api/me/channel`              | `me.channel`       | `myChannel()` `['me','channel']`                        | studio                 |
 | `GET /api/me/videos/{id}`          | `me.video`         | `myVideo(id)` `['me','videos',id]`                      | manage                 |
 | `GET /api/me/editions?videoId=`    | `me.editions`      | `myEditions(videoId)` `['me','editions',{videoId}]`     | manage                 |
 | `GET /api/me/uploads`              | `me.uploads`       | `myUploads()` `['me','uploads']`                        | studio, manage (draft) |
@@ -161,6 +162,12 @@ The rows are `GET /api/me/videos` joined with `GET /api/me/uploads` by `videoId`
 - **Empty states**: no videos at all (as now); nothing matches the filters (`studio-no-match`, with `clear-filters`).
 - A row that is filtered out keeps uploading: the runs live in the page (`useUploadRuns`), not in the row.
 - **A row links to its management page** by its title (`manage-link`). A published row also links straight to its public page (`view-video-link`, "Watch"); a draft has no public page, because `GET /api/videos/{id}` answers 404 for it, "its creator's included" (`src/Services/Catalog/Videos/VideoQueries.cs:56-65`).
+
+## My channel
+
+Catalog's `GET /api/me/channel` (`src/Services/Catalog/Channels/ChannelEndpoints.cs`) answers the signed-in user's channel, read straight from its database, or 404 `no-channel` for a user who has not opened one. `queries.myChannel()` (`['me','channel']`) is the one read of it.
+
+**The studio asks first.** A creator without a channel sees the channel step (`channel-step`) in the new-video form from the start, not after a refused Create video. While the answer is on its way, and when it failed, the video form is ready, and the 409 `no-channel` of `POST /api/videos` still opens the step: the answer can change between the two calls. The channel's name takes the focus only when a refused create brought the step; a step that the first read brought appears without moving the focus, because the creator may be typing the title. After the channel is opened the studio reads `myChannel()` again.
 
 ## A channel's page
 

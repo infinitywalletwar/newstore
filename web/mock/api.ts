@@ -226,7 +226,8 @@ const ROUTES: [string, Handler][] = [
       }
       const videos = request.flags.has('empty') ? [] : catalogVideos(world).filter((v) => v.channel.slug === slug);
       const items = videos.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
-      return json({ ...channel, videos: { items, ...paged, total: videos.length } });
+      const { id, name, description } = channel;
+      return json({ id, name, slug, description, videos: { items, ...paged, total: videos.length } });
     },
   ],
   [
@@ -250,11 +251,14 @@ const ROUTES: [string, Handler][] = [
         name: (body.name as string).trim(),
         slug,
         description: typeof body.description === 'string' ? body.description : '',
+        createdAt: new Date(world.now()).toISOString(),
       };
       world.channels.push(channel);
+      world.myChannelId = channel.id;
       // The visitor has a channel now: the flag goes, so the next video is created.
+      const { createdAt: _createdAt, ...opened } = channel;
       return {
-        ...json(channel, 201),
+        ...json(opened, 201),
         headers: { Location: `/channels/${slug}` },
         flags: [...request.flags].filter((f) => f !== 'no-channel'),
       };
@@ -502,6 +506,16 @@ const ROUTES: [string, Handler][] = [
   // --- The buyer's and the creator's own lists ---
   ['GET /api/me/copies', signedIn(list((_request, _params, world) => json(world.copies)))],
   ['GET /api/me/shipments', signedIn(list((_request, _params, world) => json(shipments(world).map(shipmentSummary))))],
+  // Catalog's: the visitor's own channel, or 404 `no-channel` for a visitor who has not opened one.
+  [
+    'GET /api/me/channel',
+    signedIn((request, _params, world) => {
+      const channel = world.channels.find((c) => c.id === world.myChannelId);
+      return request.flags.has('no-channel') || !channel
+        ? problem(404, 'no-channel', 'You have no channel.')
+        : json(channel);
+    }),
+  ],
   ['GET /api/me/videos', signedIn(list((_request, _params, world) => json(world.myVideos.map(myVideoSummary))))],
   // Catalog's: one of the visitor's videos, a draft included. Another creator's video is a 404, as an unknown id is.
   [

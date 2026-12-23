@@ -38,7 +38,12 @@ export const MOCK_USER_ID = 'mock-user';
 
 export interface MockChannel extends Channel {
   description: string;
+  /** Only `GET /api/me/channel` sends it (Catalog's `MyChannel`). */
+  createdAt: string;
 }
+
+/** A fixed day for the fixture channels' `createdAt`: nothing on a page depends on it. */
+const OPENED = '2026-10-01T09:00:00.000Z';
 
 const CHANNELS: MockChannel[] = [
   {
@@ -46,16 +51,24 @@ const CHANNELS: MockChannel[] = [
     name: 'Orbital Kitchen',
     slug: 'orbital-kitchen',
     description: 'Cooking experiments for people who float.',
+    createdAt: OPENED,
   },
   {
     id: 'c-tape',
     name: 'Tape Garden',
     slug: 'tape-garden',
     description: 'Tape machines, lathes and what they sound like.',
+    createdAt: OPENED,
   },
-  { id: 'c-north', name: 'North Window', slug: 'north-window', description: 'Slow films from cold places.' },
+  {
+    id: 'c-north',
+    name: 'North Window',
+    slug: 'north-window',
+    description: 'Slow films from cold places.',
+    createdAt: OPENED,
+  },
   // No description: Catalog stores an empty one when the creator gave none.
-  { id: 'c-slow', name: 'Slow Machines', slug: 'slow-machines', description: '' },
+  { id: 'c-slow', name: 'Slow Machines', slug: 'slow-machines', description: '', createdAt: OPENED },
 ];
 /** A channel with more videos than one page holds (Catalog's page is 20): `/channels/long-take`. */
 const ARCHIVE: MockChannel = {
@@ -64,16 +77,24 @@ const ARCHIVE: MockChannel = {
   slug: 'long-take',
   description:
     'Single takes, uncut and unnumbered until now. Every reel in the archive is one camera, one room and no edit, published in the order they were found.',
+  createdAt: OPENED,
 };
 const ARCHIVE_SIZE = 24;
 /** A channel that has published nothing: `/channels/quiet-room`. */
-const QUIET: MockChannel = { id: 'c-quiet', name: 'Quiet Room', slug: 'quiet-room', description: 'Opening soon.' };
+const QUIET: MockChannel = {
+  id: 'c-quiet',
+  name: 'Quiet Room',
+  slug: 'quiet-room',
+  description: 'Opening soon.',
+  createdAt: OPENED,
+};
 /** The signed-in visitor's own channel: what they publish in the studio is listed at `/channels/ada-workshop`. */
 const OWN_CHANNEL: MockChannel = {
   id: 'c-ada',
   name: 'Ada’s Workshop',
   slug: 'ada-workshop',
   description: 'Bread, benches and things that take all night.',
+  createdAt: OPENED,
 };
 
 const channelRef = ({ id, name, slug }: Channel): Channel => ({ id, name, slug });
@@ -137,6 +158,8 @@ export interface World {
   now: () => number;
   /** Every channel, the fixtures' and those opened since the start: a slug is taken once. */
   channels: MockChannel[];
+  /** The visitor's own channel: Ada's, until a visitor with the `no-channel` flag opens one. */
+  myChannelId: string;
   /** Other creators' published videos. The visitor's own are `myVideos`; `catalogVideos` is both. */
   videos: VideoDetails[];
   /** Catalog's copy of the editions of `videos`, by video. The visitor's own editions are in `inventory`. */
@@ -378,6 +401,7 @@ export function createWorld(now: () => number = Date.now): World {
   return {
     now,
     channels: [...CHANNELS, ARCHIVE, QUIET, OWN_CHANNEL].map((c) => ({ ...c })),
+    myChannelId: OWN_CHANNEL.id,
     videos,
     editions: editionFixtures(videos),
     inventory: inventoryFixtures(start),

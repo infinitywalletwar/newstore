@@ -29,6 +29,8 @@ export const queries = {
     queryOptions({ queryKey: ['orders', id], queryFn: ({ signal }) => api.orders.get(id, signal) }),
   myCopies: () => queryOptions({ queryKey: ['me', 'copies'], queryFn: ({ signal }) => api.me.copies(signal) }),
   myShipments: () => queryOptions({ queryKey: ['me', 'shipments'], queryFn: ({ signal }) => api.me.shipments(signal) }),
+  /** The signed-in user's channel. The studio, the account menu and a channel's page share this one read. */
+  myChannel: () => queryOptions({ queryKey: ['me', 'channel'], queryFn: ({ signal }) => api.me.channel(signal) }),
   myVideos: () => queryOptions({ queryKey: ['me', 'videos'], queryFn: ({ signal }) => api.me.videos(signal) }),
   /** Under `['me', 'videos']`, so invalidating my videos reads this one again too. */
   myVideo: (id: string) =>

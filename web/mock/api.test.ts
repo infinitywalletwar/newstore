@@ -47,6 +47,7 @@ describe('mock api', () => {
       'GET /api/me/shipments',
       'GET /api/me/videos',
       'GET /api/me/uploads',
+      'GET /api/me/channel',
       'GET /api/me/videos/s-published',
       'GET /api/me/editions?videoId=s-published',
       'GET /api/uploads/upload-s-uploading',
@@ -251,6 +252,33 @@ describe('mock api', () => {
       status: 409,
       body: { type: 'urn:newstore:problem:slug-taken', title: 'This slug is taken.' },
     });
+  });
+
+  it('My_channel_is_the_visitors_and_a_visitor_without_one_gets_no_channel', () => {
+    const { call } = setup();
+
+    expect(call('GET /api/me/channel').body).toEqual({
+      id: 'c-ada',
+      name: 'Ada’s Workshop',
+      slug: 'ada-workshop',
+      description: 'Bread, benches and things that take all night.',
+      createdAt: expect.any(String),
+    });
+    // Catalog's answer for a user who has not opened one (Problems.NoChannel).
+    expect(call('GET /api/me/channel', { flags: ['no-channel'] })).toMatchObject({
+      status: 404,
+      body: { type: 'urn:newstore:problem:no-channel', title: 'You have no channel.' },
+    });
+    expect(call('GET /api/me/channel', { flags: ['signed-out'] }).status).toBe(401);
+
+    // Once opened, it is the visitor's channel.
+    const opened = call('POST /api/channels', { flags: ['no-channel'], body: { name: 'Pots', slug: 'pots-and-pans' } });
+    expect(call('GET /api/me/channel', { flags: opened.flags }).body).toMatchObject({
+      name: 'Pots',
+      slug: 'pots-and-pans',
+    });
+    // The public page of a channel has no createdAt, as Catalog's ChannelPage has none.
+    expect(call('GET /api/channels/ada-workshop').body).not.toHaveProperty('createdAt');
   });
 
   it('Opening_a_channel_follows_catalogs_rules', () => {

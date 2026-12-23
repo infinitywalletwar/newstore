@@ -8,6 +8,7 @@ import type {
   EditionChange,
   EditionCopy,
   MyCopy,
+  MyChannel,
   MyEditions,
   MyVideo,
   MyVideoDetails,
@@ -79,6 +80,8 @@ export const api = {
     copies: (signal?: Signal) => http.get<MyCopy[]>('/api/me/copies', { signal }),
     shipments: (signal?: Signal) => http.get<ShipmentSummary[]>('/api/me/shipments', { signal }),
     videos: (signal?: Signal) => http.get<MyVideo[]>('/api/me/videos', { signal }),
+    /** My channel (Catalog), or 404 `no-channel` for a user who has not opened one. */
+    channel: (signal?: Signal) => http.get<MyChannel>('/api/me/channel', { signal }),
     /** One of my videos, a draft included (Catalog). 404 for someone else's video and for an unknown id. */
     video: (id: string, signal?: Signal) => http.get<MyVideoDetails>(`/api/me/videos/${id}`, { signal }),
     /** My editions of one video with their sales figures and totals (Inventory, ADR 0038). Newest first. */

@@ -31,6 +31,15 @@ export interface OpenedChannel extends Channel {
   description: string;
 }
 
+/**
+ * `GET /api/me/channel` and the answer of `PATCH /api/me/channel` (Catalog's `MyChannel`): the signed-in user's own
+ * channel, read straight from Catalog's database. A user without one gets 404 `no-channel`.
+ */
+export interface MyChannel extends Channel {
+  description: string;
+  createdAt: string;
+}
+
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;

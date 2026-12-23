@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../api/endpoints';
 import type { NewChannel } from '../../api/models';
@@ -22,17 +22,23 @@ interface NewVideo {
 /**
  * A new video: a title and a description, posted as a draft. Its file is uploaded from its row in the list.
  *
- * A video belongs to its creator's channel, and a new account has none: Catalog then refuses the video with the
- * problem `no-channel`. The form shows the channel step in place of an error, and its button opens the channel
- * (`POST /api/channels`) and then creates the video with what the creator typed. `channel-exists` (opened meanwhile,
- * in another tab) is as good as a new channel: the video is created all the same.
+ * A video belongs to its creator's channel, and a new account has none. The studio asks Catalog first
+ * (`GET /api/me/channel`): a creator without one sees the channel step in the form from the start. Catalog can still
+ * refuse the video with `no-channel` (the first read failed, or the answer changed in between), and the form then shows
+ * the step in place of an error. Its button opens the channel (`POST /api/channels`) and then creates the video with
+ * what the creator typed. `channel-exists` (opened meanwhile, in another tab) is as good as a new channel: the video is
+ * created all the same.
  */
 export function CreateVideoForm({ className }: { className?: string }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [step, setStep] = useState<'video' | 'channel'>('video');
+  const myChannel = useQuery(queries.myChannel());
+  // What the creator's last action decided; until one, Catalog's first answer does. While that answer is on its way,
+  // and when it failed, the video form is ready: a refused create still leads to the step.
+  const [chosen, setChosen] = useState<'video' | 'channel' | null>(null);
+  const step = chosen ?? (isProblem(myChannel.error, 'no-channel') ? 'channel' : 'video');
   const [channel, setChannel] = useState<ChannelDraft>(EMPTY_CHANNEL);
 
   const create = useMutation({
@@ -50,7 +56,7 @@ export function CreateVideoForm({ className }: { className?: string }) {
     },
     onError: (error) => {
       if (isProblem(error, 'no-channel')) {
-        setStep('channel');
+        setChosen('channel');
       }
     },
   });
@@ -71,8 +77,10 @@ export function CreateVideoForm({ className }: { className?: string }) {
       if (opened) {
         toast({ title: 'Channel opened', description: `Your videos go on ${opened.name}.`, tone: 'success' });
       }
-      setStep('video');
+      setChosen('video');
       setChannel(EMPTY_CHANNEL);
+      // The channel exists now: the studio, the account menu and the channel's page learn it from Catalog.
+      void queryClient.invalidateQueries({ queryKey: queries.myChannel().queryKey });
       create.mutate(video);
     },
   });
@@ -149,6 +157,7 @@ export function CreateVideoForm({ className }: { className?: string }) {
               onDescription={(text) => editChannel((draft) => ({ ...draft, description: text }))}
               errors={openChannel.isError ? channelErrors(openChannel.error) : {}}
               busy={busy}
+              focusName={chosen === 'channel'}
             />
             <div className="flex flex-col gap-2">
               <Button
@@ -167,7 +176,7 @@ export function CreateVideoForm({ className }: { className?: string }) {
                 data-testid="cancel-channel"
                 disabled={busy}
                 onClick={() => {
-                  setStep('video');
+                  setChosen('video');
                   openChannel.reset();
                 }}
               >
