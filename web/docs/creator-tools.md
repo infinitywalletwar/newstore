@@ -182,7 +182,7 @@ Edit channel is a dialog with Catalog's limits for opening a channel (`ChannelEn
 
 ## A channel's page
 
-`GET /api/channels/{slug}?page=` (`src/Services/Catalog/Channels/ChannelEndpoints.cs:25-52`) answers the channel (`id`, `name`, `slug`, `description`) and `videos`, a `PagedResult` of its published videos, newest first (`VideoQueries.cs:44-54`), 20 to a page (`Paging.cs:9`). An unknown slug is a 404 "Channel not found." (line 48). The page keeps `page` in the address and shows the grid with `VideoCard channelLink={false}` and `Pager`, as the home page does.
+`GET /api/channels/{slug}?page=` (`src/Services/Catalog/Channels/ChannelEndpoints.cs:25-52`) answers the channel (`id`, `name`, `slug`, `description`) and `videos`, a `PagedResult` of its published videos, newest first (`VideoQueries.cs:44-54`), 20 to a page (`Paging.cs:9`). An unknown slug is a 404 "Channel not found." (line 48). The page keeps `page` in the address and shows the grid with `VideoCard channelLink={false}` and `Pager`, as the home page did until Phase 8a gave it a grid that grows.
 
 Catalog caches each page of a channel for 60 seconds and drops a channel's entries when one of its videos is published (`src/Services/Catalog/Videos/VideoPublishedHandler.cs:56`). With more than one Catalog instance, another instance's in-process cache "still serve[s] the old entry until the 60 seconds pass" (ADR 0009, Consequences), so a video published a moment ago can be missing for up to a minute. The page does not poll for it.
 
