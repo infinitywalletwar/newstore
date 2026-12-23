@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Button, type ButtonVariant } from './Button';
 import { Dialog } from './Dialog';
 import { Notice } from './Notice';
@@ -21,6 +21,8 @@ export interface ConfirmDialogProps {
   loading?: boolean;
   /** Why the action failed. Shown in the dialog as an alert; the user can try again or cancel. */
   error?: ReactNode;
+  /** Where the focus goes after closing when the button that asked is gone (`Dialog`'s `fallbackFocus`). */
+  fallbackFocus?: () => HTMLElement | null | undefined;
   confirmTestId?: string;
   cancelTestId?: string;
   errorTestId?: string;
@@ -40,10 +42,12 @@ export function ConfirmDialog({
   onConfirm,
   loading = false,
   error,
+  fallbackFocus,
   confirmTestId,
   cancelTestId,
   errorTestId,
 }: ConfirmDialogProps) {
+  const cancel = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
       open={open}
@@ -55,11 +59,12 @@ export function ConfirmDialog({
       title={title}
       description={description}
       size="sm"
+      initialFocus={cancel}
+      fallbackFocus={fallbackFocus}
       footer={
         <>
-          {/* Focused when the dialog mounts: Radix leaves the focus where it is when it is already inside. */}
           <Button
-            autoFocus
+            ref={cancel}
             variant="ghost"
             disabled={loading}
             data-testid={cancelTestId}

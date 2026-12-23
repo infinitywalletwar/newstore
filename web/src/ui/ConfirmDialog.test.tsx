@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -75,5 +76,54 @@ describe('confirm dialog', () => {
     render(<ConfirmDialog {...base} open={false} onConfirm={() => {}} onOpenChange={() => {}} />);
 
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Cancel_gives_the_focus_back_to_the_button_that_opened_it', async () => {
+    function Page() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>End sale</button>
+          {open && <ConfirmDialog {...base} onConfirm={() => {}} onOpenChange={setOpen} />}
+        </>
+      );
+    }
+    render(<Page />);
+    const opener = screen.getByRole('button', { name: 'End sale' });
+
+    await userEvent.click(opener);
+    expect(screen.getByTestId('cancel-end-sale')).toHaveFocus();
+    await userEvent.click(screen.getByTestId('cancel-end-sale'));
+
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('When_the_opener_is_gone_the_focus_goes_to_the_fallback_and_not_to_the_top_of_the_page', async () => {
+    function Page() {
+      const [state, setState] = useState<'idle' | 'asking' | 'done'>('idle');
+      return (
+        <>
+          {state !== 'done' && <button onClick={() => setState('asking')}>End sale</button>}
+          <p tabIndex={-1} data-testid="row">
+            The edition
+          </p>
+          {state === 'asking' && (
+            <ConfirmDialog
+              {...base}
+              onConfirm={() => setState('done')}
+              onOpenChange={() => setState('idle')}
+              fallbackFocus={() => screen.getByTestId('row')}
+            />
+          )}
+        </>
+      );
+    }
+    render(<Page />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'End sale' }));
+    // Confirming removes the button that opened the dialog, as ending a sale removes "End sale".
+    await userEvent.click(screen.getByTestId('confirm-end-sale'));
+
+    await waitFor(() => expect(screen.getByTestId('row')).toHaveFocus());
   });
 });

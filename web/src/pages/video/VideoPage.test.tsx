@@ -240,6 +240,20 @@ describe('video page', () => {
     expect(within(await editionOf('Dvd')).getByTestId('buy')).toBeEnabled();
   });
 
+  it('Closing_the_delivery_dialog_returns_the_focus_to_buy', async () => {
+    const { api, user } = await open({ editions: [edition(), dvd()] });
+    api.on('POST /api/orders', problem(409, { title: 'Sold out.' }));
+    const buy = within(await editionOf('Dvd')).getByTestId('buy');
+    await user.click(buy);
+    await screen.findByTestId('delivery-form');
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The dialog has no Radix trigger (the page opens it from state), so the shared Dialog gives the focus back itself.
+    await waitFor(() => expect(buy).toHaveFocus());
+  });
+
   it('Shows_skeletons_while_the_video_loads', async () => {
     const api = fakeApi();
     await signIn(api, true);
