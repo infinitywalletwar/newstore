@@ -237,22 +237,71 @@ runner_cloud() { # [<.setup_info file>]; without one, the running runner's
 job_blocks() { # <cloud>
     [ "${1:-}" != AWS ]
 }
-# kind's latency gate measures the burst's p99 without gating on it (last-copy.js with LATENCY_BOUNDS=steady; the
-# owner, 2026-12-23, ADR 0036). This prints that p99, from k6's summary export, next to its bound, and when it is at or
-# over the bound (k6's rule would be p(99)<bound) a GitHub Actions warning that names the runner's cloud and CPU, as the
-# Job's result on AWS is reported. It never fails: k6's exit code gates. A summary it cannot read is a warning too, so
-# a missing number shows. k6 writes each Trend's statistics in milliseconds under .metrics[<name>] (grafana/k6:2.4.0).
-report_burst_p99() { # <summary export> <bound in ms> <cloud> <CPU model>
-    local p99="" under="" runner="a runner in ${3:-an unknown cloud} (${4:-an unknown CPU})"
-    read -r p99 under <<< "$(jq -r --argjson bound "$2" '.metrics["http_req_duration{name:reserve}"]["p(99)"] // empty
-        | "\(. * 10 | round / 10) \(. < $bound)"' "$1" 2> /dev/null || true)"
-    if [ -z "$p99" ]; then
-        echo "::warning title=The burst's p99 could not be read (ADR 0036)::no p(99) of http_req_duration{name:reserve} in $1 on $runner; the burst's latency on kind went unreported"
-    elif [ "$under" = true ]; then
-        echo "the burst's reserve p99: $p99 ms, under its bound of $2 ms"
-    else
-        echo "the burst's reserve p99: $p99 ms, at or over its bound of $2 ms"
-        echo "::warning title=The burst's p99 is over its bound (ADR 0036)::the burst's reserve p99 was $p99 ms against BURST_P99_MS=$2 on $runner; on kind it does not fail the run, and compose-smoke still gates it"
+# The runner's CPU model as lscpu names it ("AMD EPYC 7763 64-Core Processor"): the first "Model name:" line, trimmed,
+# because a host with several sockets or kinds of core prints one line for each. Nothing when lscpu cannot be read or
+# names no model.
+runner_cpu_model() { # [<lscpu output file>]; without one, the running host's lscpu
+    { if [ -n "${1:-}" ]; then cat "$1"; else lscpu; fi; } 2> /dev/null \
+        | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1 | sed 's/[[:space:]]*$//' || true
+}
+# "a runner in <cloud> (<CPU model>)", for a warning; "unknown" for what cannot be read.
+runner_named() { # <cloud> <CPU model>
+    echo "a runner in ${1:-an unknown cloud} (${2:-an unknown CPU model})"
+}
+# The CPU models on which compose-smoke's load test only warns about its latency (the owner, 2026-12-23; ADR 0036, "The
+# slowest runner warns"): the steady and the burst's p99 and the drops are printed against their bounds, and correctness
+# still gates. One model a line, exactly as runner_cpu_model prints it; add or remove one only with runs that show it.
+#   AMD EPYC 7763: in run 51418408615 attempt 4 the stack completed about 165 to 205 buys a second of the 300 offered,
+#   steady p99 5.10 s and 605 arrivals dropped, while every copy sold right; the same code passed on five other runners.
+slow_cpu_models() {
+    cat <<'MODELS'
+AMD EPYC 7763 64-Core Processor
+MODELS
+}
+# The LATENCY_BOUNDS compose-smoke runs last-copy.js with on a runner of this CPU model: report on a model of
+# slow_cpu_models, on everywhere else. An empty model (lscpu unreadable) gets on: the rule fails closed, as job_blocks does.
+compose_latency_bounds() { # <CPU model>
+    if [ -n "${1:-}" ] && slow_cpu_models | grep -qxF -- "$1"; then echo report; else echo on; fi
+}
+# Prints, from k6's summary export, each latency of last-copy.js that does not gate this run next to its bound: kind's
+# burst everywhere (LATENCY_BOUNDS=steady) and all three on a slow CPU model's compose-smoke (LATENCY_BOUNDS=report;
+# ADR 0036). Then one GitHub Actions warning that names the runner and every value at or over its bound, and one for
+# every value the summary lacks. It never fails: k6's exit code gates.
+# A bound is burst=<ms> (the burst's reserve p99), steady=<ms> (the steady load's) or dropped=<count> (arrivals k6 could not
+# start). k6's rules are p(99)<bound and count==0, so a p99 at its bound is over, and so is any drop. k6 writes each
+# metric's statistics, times in milliseconds, under .metrics[<name>] (grafana/k6:2.4.0). A p99 prints floored to 0.1 ms,
+# so one just under its bound never prints as the bound.
+report_latency() { # <summary export> <runner> <what it does not fail> <bound>...
+    local summary="$1" runner="$2" consequence="$3" bound name limit metric stat label unit rule value over over_all="" missing=""
+    shift 3
+    for bound in "$@"; do
+        name="${bound%%=*}" limit="${bound#*=}" unit=" ms" rule=below
+        case "$name" in
+            burst) metric='http_req_duration{name:reserve}' stat='p(99)' label="the burst's reserve p99" ;;
+            steady) metric='http_req_duration{name:reserve-steady}' stat='p(99)' label="the steady load's reserve p99" ;;
+            dropped) metric=dropped_iterations stat=count label="arrivals dropped" unit="" rule=at-most ;;
+            *) echo "report_latency: no bound named '$name'" >&2; return 2 ;;
+        esac
+        value="" over=""
+        read -r value over <<< "$(jq -r --arg m "$metric" --arg s "$stat" --argjson b "$limit" --arg rule "$rule" '
+            .metrics[$m][$s] // empty
+            | "\(. * 10 | floor / 10) \(if $rule == "below" then . >= $b else . > $b end)"' "$summary" 2> /dev/null || true)"
+        if [ -z "$value" ]; then
+            missing="$missing, $label"
+        elif [ "$over" = true ]; then
+            if [ "$rule" = below ]; then echo "$label: $value$unit, at or over its bound of $limit$unit"
+            else echo "$label: $value$unit, over its bound of $limit$unit"; fi
+            over_all="$over_all, $label $value$unit against $limit$unit"
+        else
+            if [ "$rule" = below ]; then echo "$label: $value$unit, under its bound of $limit$unit"
+            else echo "$label: $value$unit, within its bound of $limit$unit"; fi
+        fi
+    done
+    if [ -n "$over_all" ]; then
+        echo "::warning title=A latency bound that does not gate here was crossed (ADR 0036)::$runner: ${over_all#, }. $consequence"
+    fi
+    if [ -n "$missing" ]; then
+        echo "::warning title=A latency could not be read (ADR 0036)::$runner: no value for ${missing#, } in $summary, so it went unreported. $consequence"
     fi
 }
 # How long since the load started, for the log: "+37 s".
