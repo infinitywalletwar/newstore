@@ -4,7 +4,7 @@ newstore is a video platform with a store built in. Creators upload videos, and 
 
 It's a home practice project, not a business. Its purpose is hands-on practice with the skills a senior ASP.NET Core backend developer is expected to have, and a chance to learn new ones.
 
-> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); the owner's by-hand check, with `docker compose stop delivery` mid-trip, passed on 2026-12-06, and its mock interview ran the same days. Phase 4 (Front door and monitoring) is done, following [its plan](docs/plans/2026-12-06-phase-4-front-door.md); it waits for the owner's checks (a purchase in their own browser followed through Grafana, and the mock interview). Phase 5 (Kubernetes) is planned in [its plan](docs/plans/2026-12-10-phase-5-kubernetes.md), over two sprints; none of it is built yet. To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
+> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); the owner's by-hand check, with `docker compose stop delivery` mid-trip, passed on 2026-12-06, and its mock interview ran the same days. Phase 4 (Front door and monitoring) is done, following [its plan](docs/plans/2026-12-06-phase-4-front-door.md); it waits for the owner's checks (a purchase in their own browser followed through Grafana, and the mock interview). Phase 5 (Kubernetes) is planned in [its plan](docs/plans/2026-12-10-phase-5-kubernetes.md), over two sprints; none of it is built yet. Phase 8 (Community: views, likes, subscriptions, comments, reviews, a personal area and a fuller studio) is planned in three stages, and it runs before Phase 6; the first stage, 8a, has [its plan](docs/plans/2026-12-23-phase-8a-watch.md), and none of Phase 8 is built yet. To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
 
 ## Goals
 
@@ -23,7 +23,9 @@ These are out of scope. Some may come later as stretch work.
 
 - Real money: payments run in test mode, and creators are never paid out.
 - Real delivery companies or real DVD manufacturing. Both are simulated.
-- Comments, likes, subscriptions, recommendations and ads.
+- Recommendations from a model, and ads. "Up next" is a rule: the same channel first, then the same category by views.
+- Shorts, live streams, community posts, memberships, direct messages, @mentions, and rich text or links in comments. Replies go one level deep.
+- Playlists other than Watch later, subtitles, chapters, scheduled publishing and a site in two languages.
 - Mobile apps, DRM and multiple regions.
 
 ## Anti-goals
@@ -36,12 +38,19 @@ The project fails, even if every feature works, if any of these happen:
 - **Weeks of setup with nothing working:** every phase ends with something that runs end to end.
 - **Code that isn't understood:** every non-obvious choice has a recorded reason (see [Decision records](#decision-records)).
 
+From Phase 8, four more:
+
+- **A wrong count:** two likes from one user count as two, or a like is lost when 1,000 users like one video in the same second.
+- **Community in the money path:** the reserve, pay or confirm call gains a call to Community or waits on it, and the last-copy test's numbers get worse.
+- **Community down breaks watching:** the home page or the video page shows an error because Community does not answer.
+- **A private video leaks:** a private or removed video's title shows in a feed, in history, in a notification, in "Up next" or in search.
+
 ## Users
 
 | Role | Can do |
 |------|--------|
-| Viewer | Browse and watch without an account. Sign in to buy copies, see owned copies and track deliveries. |
-| Creator | Everything a viewer can do, plus upload videos, create editions and see sales. |
+| Viewer | Browse and watch without an account. Sign in to buy copies, see owned copies and track deliveries. From Phase 8, a signed-in viewer can also like or dislike a video, subscribe to a channel and read its feed, comment, leave a review with 1 to 5 stars, keep a watch history with Watch later and Liked lists, and get notifications. |
+| Creator | Everything a viewer can do, plus upload videos, create editions and see sales. From Phase 8, a creator also sees each video's views, likes and dislikes by day, answers, pins and removes comments on their videos, and sets a video's visibility. |
 | Admin | Remove videos and block users. |
 
 ## Terms
@@ -52,6 +61,12 @@ The project fails, even if every feature works, if any of these happen:
 - **Order:** one buyer's purchase of one copy, from the reservation to a copy number, a failed payment or a refund.
 - **Shipment:** the delivery of one physical copy from the warehouse to the buyer.
 - **Courier:** the simulated driver who carries a shipment and reports its position.
+- **Reaction (from Phase 8):** one user's like or dislike of one video. A user has at most one per video.
+- **Review (from Phase 8):** one user's opinion of one video: 1 to 5 stars and an optional text. The video's rating is the average of its reviews.
+- **Subscription (from Phase 8):** one user follows one channel. Its videos then show in the user's subscriptions feed.
+- **Notification (from Phase 8):** a stored message to one user about something that happened, such as a copy assigned, a reply or a new video. It is kept for 90 days.
+- **Watch later (from Phase 8):** a user's own list of videos to come back to. It is the only playlist.
+- **Visibility (from Phase 8):** who can see a published video. Public: everyone, everywhere. Unlisted: anyone with its address, and it appears in no list, search, feed or notification. Private: only its creator.
 
 ## Requirements
 
@@ -84,6 +99,20 @@ Requirements are written as user stories with acceptance criteria. They are the 
   - Reads keep working when the cache is down.
 - **V-5** As an admin, I can remove a video.
   - A removed video is hidden, and sales of its editions stop.
+- **V-6** As a viewer, I can browse by category and find what to watch next. (Phase 8a)
+  - A video has one category from a fixed list (Music, Film and animation, Gaming, Education, Technology, Sports, Travel, Food, Comedy, Other) and up to 10 tags of up to 30 characters. Search matches tags too.
+  - The home page shows category chips, the shelves "Almost sold out", "New editions" and "Popular this week", and a grid that keeps loading as I scroll.
+  - A card shows the video's channel and views and, when an edition is on sale, the lowest price and the copies left.
+  - The search box suggests up to 8 titles that start with what I typed.
+  - "Up next" on a video's page lists up to 12 videos: the same channel first, then the same category by views in the last 7 days.
+- **V-7** As a creator, I can set a video's visibility and remove my video. (Phase 8c)
+  - A published video is Public, Unlisted or Private (see [Terms](#terms)).
+  - A private or removed video shows in no list, feed, history, notification, "Up next" or search.
+  - When I remove a video, sales of its editions stop.
+- **V-8** As a creator, I can see how my videos do. (Phase 8c)
+  - The studio's list shows each video's views, likes and visibility.
+  - Analytics show views, likes, dislikes, comments and copies sold by day for a video, and subscribers gained and lost by day for the channel.
+  - One page lists the comments on all my videos.
 
 ### Editions
 
@@ -121,6 +150,12 @@ Requirements are written as user stories with acceptance criteria. They are the 
 - **L-1** As a buyer, I can see all my copies, with each copy's number and delivery status.
 - **L-2** As the owner of a digital copy, I can download the original video file.
   - Only the owner can get a download link. The link expires after 15 minutes; until then it works for whoever holds it, like any presigned URL.
+- **L-3** As a signed-in viewer, I can continue a video from where I stopped. (Phase 8c)
+  - The player saves my position every 15 seconds and on pause.
+  - A video starts from the saved position when I watched more than 10 seconds and less than 95 % of it.
+  - I can remove one entry from my history, clear it all, and pause it.
+- **L-4** As a signed-in viewer, I can keep a Watch later list and see the videos I liked. (Phase 8c)
+- **L-5** As a buyer, I can see all my orders, newest first, and save up to 5 delivery addresses that the checkout offers. (Phase 8c)
 
 ### Delivery
 
@@ -133,6 +168,48 @@ Requirements are written as user stories with acceptance criteria. They are the 
   - Status moves through Preparing, Picked up, In transit and Delivered.
 - **D-3** As a buyer, I can watch the courier move live on a map, along with the delivery status.
   - Updates keep arriving when Delivery runs as two or more instances.
+
+### Community (Phase 8)
+
+- **S-1** As the system, I count a view once. (Phase 8a)
+  - The player reports a view after 10 seconds of playback, or at the end of a shorter video.
+  - One view counts per viewer per video per 30 minutes. A signed-in viewer is their account; an anonymous one is a key the gateway computes, never a value the browser chooses.
+  - A count on a card may lag behind by a few seconds.
+  - When Redis is down the view is lost and nothing else fails.
+- **S-2** As a signed-in viewer, I can like or dislike a video and take it back. (Phase 8a)
+  - Repeating the same reaction changes nothing. Changing a like to a dislike moves one count down and the other up.
+  - The like count is public. The dislike count is shown only to the video's creator.
+  - 1,000 users who like one video at the same moment add exactly 1,000 likes, and a second pass by the same users adds none. A k6 load test proves it in CI.
+- **S-3** As a signed-in viewer, I can subscribe to a channel and unsubscribe. (Phase 8a)
+  - I can't subscribe to my own channel. The subscriber count is public.
+  - My subscriptions feed shows the public videos of my channels, newest first.
+- **S-4** As a signed-in user, I can comment on a video and reply to a comment. (Phase 8b)
+  - A comment is 1 to 2,000 characters of plain text. Replies go one level deep.
+  - Comments come 20 at a time, sorted "top" (pinned first, then likes, then newest) or "newest". A comment can be liked.
+  - I can edit my comment, which then shows "edited", and delete it. A deleted comment is never shown again.
+  - The video's creator can delete any comment on their video, pin one, and turn comments off for the video. A comment by the creator carries a "creator" mark.
+  - A user with a channel appears under the channel's name; a user without one under a display name they can change.
+  - One user can post at most 10 comments a minute.
+- **S-5** As a signed-in user, I can review a video. (Phase 8b)
+  - One review per user per video: 1 to 5 stars and an optional text of up to 1,000 characters. I can change or delete it. A video's creator can't review it.
+  - The video shows the average, the number of reviews and a bar for each star.
+  - A review by someone who owns a copy of the video says so, for example "owner of copy 37, DVD".
+- **S-6** As a signed-in user, I can report a comment, a review or a video, with a reason from a fixed list. (Phase 8b)
+  - The report is stored. The admin's queue of reports comes in Phase 7.
+- **S-7** As the system, I keep watching and buying independent of Community. (Phase 8a)
+  - With Community stopped, the home page, the video page and the whole checkout still work, and the four existing browser tests pass.
+  - A social control whose call fails is switched off with a short note. It never replaces the page with an error.
+  - Cards keep showing the last counts Catalog received.
+
+### Notifications (Phase 8)
+
+- **N-1** As a signed-in user, I am told what happened. (Phase 8b)
+  - A buyer is told when a copy is assigned and when a shipment is delivered.
+  - A creator is told when a copy sells, when someone comments on their video and when someone subscribes. Unread ones of the same kind collapse into one, such as "5 new comments".
+  - The author of a comment is told about a reply, and every subscriber of a channel about its new public video.
+  - Each subscriber gets exactly one notification of a new video, even when the service stops halfway through writing them.
+  - Notifications are kept for 90 days. The bell asks for the unread count every 30 seconds at first and gets live updates later.
+- **N-2** As a signed-in user, I can turn each kind of notification off. (Phase 8c)
 
 ## Architecture
 
@@ -171,6 +248,7 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 | Delivery courier | nothing of its own: it leases shipments in Delivery's database | A second container of Delivery (`Delivery:Role` Courier) that drives the simulated couriers and produces their positions straight to Kafka (ADR 0022). |
 | Keycloak | users, service clients | Sign-in, and tokens for calls between services. It's off-the-shelf software, not our code. |
 | FakePay | payment sessions, in memory | A stand-in for a hosted payment page until Stripe test mode in Phase 7. A test double, not part of the store. |
+| Community (from Phase 8, planned) | reactions, subscriptions, view counts, comments, reviews, watch history and lists, notifications, a read copy of videos and channels (from Catalog's events) and of who owns which copy (from Inventory's) | The social side of the site. It calls no service and no service calls it. Watching and buying work without it. |
 
 ### The checkout flow
 
@@ -248,6 +326,33 @@ The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is
 - **Scaling:** the services on the request path run as two copies. The HTTP services scale on CPU with an HPA, and Delivery scales on the lag of the positions stream with KEDA, up to the partition count of its smallest topic. The last-copy test passes with two copies of Orders and of Inventory, which shows that correctness lives in Postgres and not in one process.
 - **Monitoring:** the same stores and dashboards as Compose. Prometheus also scrapes what cannot push (the cluster's own state, the operators), and a second collector on each node reads the logs of pods that do not speak OTLP. A third dashboard shows the cluster: restarts, OOM kills, throttling and pending pods.
 
+### Community (from Phase 8)
+
+Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. None of it is built yet; this section describes the plan.
+
+```mermaid
+flowchart LR
+    Web[React app] --> Gateway[YARP gateway]
+    Gateway --> Catalog & Community
+    Community --> CommunityDb[(community database)]
+    Community --> Redis[(Redis: view memory and buffer)]
+    Catalog -- "video and channel snapshots" --> Kafka[(Kafka)]
+    Inventory -- "copy assigned" --> Kafka
+    Kafka --> Community
+    Community -- "video and channel stats" --> Kafka
+    Kafka --> Catalog
+```
+
+The gateway sends a browser's social calls to Community and everything else where it goes today. Catalog and Community talk only through Kafka: Catalog tells Community what exists, and Community tells Catalog the counts.
+
+- **One service, not three and not Catalog:** putting likes and comments into Catalog would tie watching to them, and three services do not fit the cluster's memory. Inside Community the code is split by folder, so that cutting one part out later is a move, not a rewrite.
+- **Counts on a card:** Community publishes a snapshot of a video's counts at most once a second, and Catalog stores the newest, as it stores Inventory's edition snapshots (ADR 0011). A home page of 20 cards is one request to Catalog, and with Community down the cards show the last known counts. What is the viewer's own (did I like it, am I subscribed) is one separate call from the video page.
+- **What a video is:** Catalog publishes a snapshot of a video and of a channel with every change, and Community keeps a copy. Community asks Catalog nothing, so a like does not wait for Catalog.
+- **Lists of videos:** Community decides which videos and in which order (a feed, the history, Watch later) and returns ids. Catalog turns up to 50 ids into cards and leaves out any video that is not public, so a private or removed video can't show in a list whatever Community still holds.
+- **Views and likes are counted differently:** a like is a row in PostgreSQL, written in one transaction with its counter, and is never lost. A view is remembered in Redis for 30 minutes and added to PostgreSQL by a background pass every 5 seconds, so a Redis restart can lose 5 seconds of views.
+- **Notifications:** a new video writes one row per subscriber (fan-out on write).
+- **Never in the money path:** the reserve, pay and confirm calls don't know Community exists.
+
 ## Stack
 
 | Area | Choice |
@@ -289,7 +394,12 @@ Each phase ends with a working system and has a clear test for when it's done.
 | 4 | **Front door and monitoring:** Nginx, rate limiting and Grafana dashboards for checkout and Kafka consumer lag | One purchase shows as a single trace through every service in Grafana. | Reverse proxy versus API gateway, rate limiting, OpenTelemetry |
 | 5 | **Kubernetes:** Helm charts, health probes, configuration and secrets, autoscaling | The whole system runs on kind and the same tests pass. | Kubernetes, Helm |
 | 6 | **AWS:** Terraform for the VPC, EKS, RDS, S3, CloudFront and ECR, plus a GitHub Actions deploy | `terraform apply` and a deploy give a working public URL, and `terraform destroy` leaves nothing billable. | AWS, IAM, Terraform, CD |
-| 7 | **Hardening:** Stripe test mode, Pact contract tests, admin pages and the creator sales page | Contract tests run in CI, and a Stripe test payment completes a purchase. | Contract testing, third-party webhooks |
+| 7 | **Hardening:** Stripe test mode, Pact contract tests, and the platform admin's pages (A-2, V-5) with the queue of reports. Of the creator sales page, the figures from Inventory are built (E-4, ADR 0038) and the studio's Sales page comes in Phase 8c; what is left here is a sales read model fed by completed orders. | Contract tests run in CI, and a Stripe test payment completes a purchase. | Contract testing, third-party webhooks |
+| 8a | **Community, watch like on a video site:** the Community service, views, likes and dislikes, subscriptions and their feed, categories, shelves and "Up next", and the web app's new shell, home, watch and channel pages | A signed-in viewer likes a video, subscribes, and finds the video in Subscriptions (a browser test). 1,000 users like one video and report a view at the same moment: the video shows exactly 1,000 likes and 1,000 views, and a second pass by the same users changes neither (a k6 test). With Community stopped, the four existing browser tests pass. | Counters under a burst, a write-behind buffer, keyset pagination, a read model fed by events, a page that degrades |
+| 8b | **Community, the conversation:** comments with replies, reviews with stars, notifications and reports | With two users in a browser test, one comments, the creator replies and pins, and the first one's bell shows the reply. A review changes the average on the card. With 10,000 subscribers and the handler killed halfway, every subscriber has exactly one notification of a new video. | Fan-out on write, moderation rules, a second event-fed read model |
+| 8c | **Community, the personal area and the studio:** watch history, Watch later, Liked, Orders and Settings; visibility and removal; the studio's analytics, comments, sales and channel pages | In a browser test, a video watched in part continues where it stopped, the order shows in Orders, and the studio shows today's view and today's sale. A private video appears in no list, feed, history or notification. | Analytics by day, visibility enforced across services |
+
+Phase 8 runs before Phase 6: the owner decided on 2026-12-23 to build it straight after Phase 5, so that AWS is then set up once, for the whole product. The platform admin's pages stay in Phase 7.
 
 Watermarking each digital copy with its number and owner is stretch work after phase 7.
 
