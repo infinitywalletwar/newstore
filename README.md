@@ -162,7 +162,7 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 |---------|------|-----|
 | Gateway (YARP) | user sessions, in Redis | The backend-for-frontend: signs the browser in, keeps its tokens on the server and forwards API calls with the user's access token. From Phase 4 it also limits request rates, by user, and trusts Nginx alone for the request's scheme and the client's address. |
 | Nginx (from Phase 4) | the certificate it makes for itself | The front door: ends HTTPS, serves the web app, passes `/api` and `/auth` to the gateway, and starts each request's trace. The trace id, returned as `X-Trace-Id`, is the correlation id. It's off-the-shelf software with our configuration. |
-| Catalog | channels, video details and whether each video is a draft or published, a read copy of editions | Browsing, search and channel pages. |
+| Catalog | channels, video details and whether each video is a draft or published, a read copy of editions | Browsing, search and channel pages, and the creator's own channel and videos: reading them, drafts included, and editing their name, title and description. A channel's slug never changes. |
 | Media | uploads, processing jobs, files in S3, the owners of digital copies (from Inventory's events) | Upload links, FFmpeg conversion to HLS in a worker container of its own, download links. |
 | Inventory | editions, stock, reservations, copies | Reservations and copy numbers. This is where the last copy is decided. |
 | Orders | orders | Runs the checkout saga. |
