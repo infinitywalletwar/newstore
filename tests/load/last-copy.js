@@ -1,9 +1,9 @@
 // Two jobs through the gateway (tests/load/README.md):
 //  - the burst (scenarios last_copy and expiry): BUYERS buyers (1,000 by default) fight for the last 10 copies at once, and the winners pay. It is the
 //    correctness test: exactly 10 orders complete with distinct copy numbers 1..10, expired holds go back on sale, nobody gets a
-//    5xx. Its latency bound is soft (BURST_P99_MS).
+//    5xx. Its latency bound is soft (BURST_P99_MS), and on kind it is printed, not gated (LATENCY_BOUNDS=steady).
 //  - the steady load (scenario steady): buyers arrive at a rate that ramps up and holds, nobody is refused. It is the latency
-//    rule: reserve p99 under P99_MS (1 s on the Mac).
+//    rule: reserve p99 under P99_MS (1 s on the Mac), with enough VUs to reach it (STEADY_VUS).
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { check, sleep } from 'k6';
@@ -16,12 +16,16 @@ const BASE_URL = __ENV.BASE_URL || 'http://localhost:8100';
 const FAKEPAY_URL = __ENV.FAKEPAY_URL || 'http://localhost:8105';
 const P99_MS = __ENV.P99_MS || '1000';
 const BURST_P99_MS = __ENV.BURST_P99_MS || '3000';
-// on (the default): the run gates on its latency bounds as well as on correctness. off: on correctness only. kind's Job k6
-// sets off and kind's latency gate runs from k6 on the runner through the front door (deploy/kind/k6-job.yaml, ADR 0036):
-// on GitHub's AWS-hosted runners the pod network between the gateway and the Job stalls for about a minute (#261).
+// Which latency bounds gate the run; the correctness thresholds (in options) always do (ADR 0036):
+//  - on, the default (Compose, the Mac, compose-smoke): the burst's p99, the steady load's p99 and dropped_iterations.
+//  - steady (kind's latency gate, from k6 on the runner through the front door): the steady load's p99 and
+//    dropped_iterations. The burst's p99 is measured, and CI prints it against BURST_P99_MS, with a warning when it is
+//    over (the owner, 2026-12-23): on the slowest shared runners it passed 8 s while every copy sold right.
+//  - off (kind's Job k6, deploy/kind/k6-job.yaml): none. On GitHub's AWS-hosted runners the pod network between the
+//    gateway and the Job stalls for about a minute (#261).
 const LATENCY_BOUNDS = __ENV.LATENCY_BOUNDS || 'on';
-if (LATENCY_BOUNDS !== 'on' && LATENCY_BOUNDS !== 'off') {
-  throw new Error(`LATENCY_BOUNDS is on or off, not '${LATENCY_BOUNDS}'`);
+if (!['on', 'steady', 'off'].includes(LATENCY_BOUNDS)) {
+  throw new Error(`LATENCY_BOUNDS is on, steady or off, not '${LATENCY_BOUNDS}'`);
 }
 // The overlay's one source for the reservation TTL (compose.load.yaml gives the same number to Inventory). 30 s, not 3 s: a
 // winner's 201 arrives after Inventory committed the hold (Orders saves its order after reserving), and on a slow CI runner the
@@ -32,8 +36,6 @@ const COPIES = 10;
 // The burst's size: buyers who press Buy at the same moment for the COPIES copies. 1,000 on Compose and the Mac; kind's Job
 // sets a lighter load (deploy/kind/k6-job.yaml, ADR 0036), still far more buyers than copies, so the race stays real.
 const BUYERS = Number(__ENV.BUYERS || '1000');
-// The buyers, plus ten holders and ten new buyers in the expiry scenario.
-const USER_COUNT = BUYERS + 2 * COPIES;
 // Editions are a creator's to make (C-1): the script signs in as the sample creator who owns this sample video, "Sourdough in Zero
 // Gravity". Inventory asks Catalog who owns it, so the stack must be seeded.
 const VIDEO_ID = '00000000-0000-7000-8001-000000000011';
@@ -41,18 +43,34 @@ const CREATOR = 'orbital-kitchen';
 // No default: compose.load.yaml passes it, and setup() fails with a message when it is missing.
 const CREATOR_PASSWORD = __ENV.CREATOR_PASSWORD;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
-// Test-only: with one hash iteration 1,020 users can be created and signed in within minutes. Unsafe anywhere else (README).
+// Test-only: with one hash iteration the buyers (USER_COUNT, below) can be created and signed in within minutes. Unsafe anywhere
+// else (README).
 const WEAK_POLICY = 'hashAlgorithm(pbkdf2-sha256) and hashIterations(1)';
 // Every buyer signs in on its own and then waits for this moment, so the reserves are as simultaneous as the VUs allow.
 const START_DELAY_MS = 20_000;
 // The steady scenario: 300 buyers a second is about a million buys an hour, far above what Phase 1 expects, and it is a rate this
 // stack serves (the 1,000 buyers of the burst arrive within 0.3 s, a rate of 3,000 a second, which no single Mac VM serves under
-// 1 s: tests/load/README.md). It ramps for 15 s so the processes and pools grow into it, then holds for 10 s.
+// 1 s: tests/load/README.md). It ramps from 10 a second for 15 s so the processes and pools grow into it, then holds for 10 s.
 // kind's Job sets a lower rate (ADR 0036): one 4-CPU CI runner hosts the whole cluster.
 const STEADY_RATE = Number(__ENV.STEADY_RATE || '300');
-// Two VUs for each buy a second: 300 a second at a mean reserve latency of 2 s needs 600 busy VUs, and more than that is a stack too
-// slow for the rate.
-const STEADY_VUS = 2 * STEADY_RATE;
+const STEADY_START_RATE = 10;
+const STEADY_RAMP_SECONDS = 15;
+const STEADY_HOLD_SECONDS = 10;
+// Every buy the steady load starts: 5,325 at 300 a second ((10 + 300) / 2 × 15 + 300 × 10), 1,825 at kind's 100.
+const STEADY_ARRIVALS = ((STEADY_START_RATE + STEADY_RATE) / 2) * STEADY_RAMP_SECONDS + STEADY_RATE * STEADY_HOLD_SECONDS;
+// Enough VUs that k6 runs out of them only after the steady bound P99_MS is broken, so "nothing dropped" is no stricter than
+// the bound (#102). k6 starts the arrivals evenly and a VU runs one at a time (k6 docs, arrival-rate VU allocation): when every
+// VU is busy, at most STEADY_RATE × the bound of them started within the last bound's length, and the others have run longer
+// than the bound. Make those others 1 % of the arrivals and one more: that many buys at or over the bound put the p99 there too.
+// It is k6's estimate "[median_iteration_duration * rate] + constant_for_variance" with the bound as the duration and the p99's
+// 1 % as the constant: 1,105 VUs in compose-smoke (300 a second, 3.5 s), 370 on kind's front door (100, 3.5 s), 355 on the Mac
+// (300, 1 s), 120 in kind's Job (100; no bound gates there, so P99_MS keeps its 1 s). A VU's first turn also signs it in, which
+// the reserve's duration does not count.
+const STEADY_VUS = Math.ceil((STEADY_RATE * Number(P99_MS)) / 1000) + Math.ceil(STEADY_ARRIVALS / 100) + 1;
+// A buyer for every VU: the burst's BUYERS, the expiry scenario's ten holders and ten new buyers, and one for each steady VU, which
+// signs in as users[its VU id - 1]. k6 numbers VUs from 1 ("sequentially generated starting from ... one", k6-execution), and
+// this test has BUYERS + COPIES + STEADY_VUS of them, so no two steady VUs share a buyer and meet each other's open order.
+const USER_COUNT = BUYERS + 2 * COPIES + STEADY_VUS;
 // Buyers sign in once per VU and buy from many editions in turn, so a buyer is not handed its own open order back (a 200, not a
 // reservation) while its hold is still open. With the 30 s TTL a VU must not come back to an edition at all during the run: the
 // scenario lasts 25 s, so the threshold steady_vu_turns (below) fails if any VU reaches its 101st edition.
@@ -77,16 +95,28 @@ let steadyTurn = 0;
 // A 409 is an answer the test expects, not a failed request.
 http.setResponseCallback(http.expectedStatuses(200, 201, 204, 409));
 
-// The latency bounds, which LATENCY_BOUNDS=off leaves out. The correctness thresholds (in options) always apply.
-const latencyThresholds = LATENCY_BOUNDS === 'off' ? {} : {
-  // The burst's bound is soft: 1,000 buyers in 0.3 s queue at every hop (tests/load/README.md). The rule is the steady load's.
-  'http_req_duration{name:reserve}': ['p(99)<' + BURST_P99_MS],
+// The latency bounds, as LATENCY_BOUNDS chooses (above). The correctness thresholds (in options) always apply.
+const steadyBounds = {
   'http_req_duration{name:reserve-steady}': ['p(99)<' + P99_MS],
   // "The number of iterations that weren't started due to lack of VUs (for the arrival-rate executors)" (k6 metrics reference).
-  // At 300/s with 600 VUs (STEADY_VUS) this trips when the mean reserve latency passes about 2 s (600 VUs / 300 per s), which can be before
-  // P99_MS does: if CI fails, check dropped_iterations first, and the busy VU count in the steady progress lines.
+  // With STEADY_VUS a drop means more than 1 % of the steady buys took longer than P99_MS, so it fails with the p99 bound, not
+  // before it; it also says the run measured fewer buys than it asked for. Before, the steady load had 2 VUs for each buy a
+  // second (600 at 300), all busy once the buys averaged 2 s: CI failed on drops alone with the p99 at 2.16 to 2.5 s (#102).
   dropped_iterations: ['count==0'],
 };
+const latencyThresholds = {
+  on: {
+    // The burst's bound is soft: 1,000 buyers in 0.3 s queue at every hop (tests/load/README.md). The rule is the steady load's.
+    'http_req_duration{name:reserve}': ['p(99)<' + BURST_P99_MS],
+    ...steadyBounds,
+  },
+  steady: {
+    // Cannot fail: it only makes k6 keep the burst's reserves as a metric of their own, so the summary prints their p99.
+    'http_req_duration{name:reserve}': ['p(99)>=0'],
+    ...steadyBounds,
+  },
+  off: {},
+}[LATENCY_BOUNDS];
 
 export const options = {
   setupTimeout: '5m',
@@ -112,17 +142,17 @@ export const options = {
       executor: 'ramping-arrival-rate',
       exec: 'steady',
       startTime: STEADY_START,
-      startRate: 10,
+      startRate: STEADY_START_RATE,
       timeUnit: '1s',
-      // All 600 VUs exist before the scenario starts. k6 docs: "allocating VUs as the test runs can overload the load generator and
-      // skew results" and "In almost all cases, the best thing to do is to pre-allocate the number of VUs you need beforehand"
+      // All STEADY_VUS exist before the scenario starts. k6 docs: "allocating VUs as the test runs can overload the load generator
+      // and skew results" and "In almost all cases, the best thing to do is to pre-allocate the number of VUs you need beforehand"
       // (arrival-rate-vu-allocation). With 150 here and a ceiling of 600, CI dropped 39 and 109 iterations while k6 allocated VUs at
-      // 185 to 220 busy (#102). maxVUs equals preAllocatedVUs, so dropped_iterations now means every VU was busy.
+      // 185 to 220 busy (#102). maxVUs equals preAllocatedVUs, so dropped_iterations means every VU was busy.
       preAllocatedVUs: STEADY_VUS,
       maxVUs: STEADY_VUS,
       stages: [
-        { target: STEADY_RATE, duration: '15s' },
-        { target: STEADY_RATE, duration: '10s' },
+        { target: STEADY_RATE, duration: `${STEADY_RAMP_SECONDS}s` },
+        { target: STEADY_RATE, duration: `${STEADY_HOLD_SECONDS}s` },
       ],
     },
   },
@@ -278,7 +308,8 @@ export function expiry(data) {
 // One arrival of the steady load. Nobody is refused: the editions have far more copies than the holds that exist at once.
 export function steady(data) {
   if (steadyToken === null) {
-    steadyToken = passwordToken(data.users[exec.vu.idInTest % BUYERS], BUYER_PASSWORD);
+    // A buyer of this VU's own (USER_COUNT).
+    steadyToken = passwordToken(data.users[exec.vu.idInTest - 1], BUYER_PASSWORD);
   }
   const edition = data.steady[(exec.vu.idInTest + steadyTurn++) % STEADY_EDITIONS];
   steadyVuTurns.add(steadyTurn);
