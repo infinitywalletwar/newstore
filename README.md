@@ -4,7 +4,7 @@ newstore is a video platform with a store built in. Creators upload videos, and 
 
 It's a home practice project, not a business. Its purpose is hands-on practice with the skills a senior ASP.NET Core backend developer is expected to have, and a chance to learn new ones.
 
-> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); the owner's by-hand check, with `docker compose stop delivery` mid-trip, passed on 2026-12-06, and its mock interview ran the same days. Phase 4 (Front door and monitoring) is done, following [its plan](docs/plans/2026-12-06-phase-4-front-door.md); it waits for the owner's checks (a purchase in their own browser followed through Grafana, and the mock interview). Phase 5 (Kubernetes) is planned in [its plan](docs/plans/2026-12-10-phase-5-kubernetes.md), over two sprints; none of it is built yet. Phase 8 (Community: views, likes, subscriptions, comments, reviews, a personal area and a fuller studio) is planned in three stages, and it runs before Phase 6; the first stage, 8a, has [its plan](docs/plans/2026-12-23-phase-8a-watch.md), and none of Phase 8 is built yet. To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
+> **Status:** Phase 0 (Foundation), Phase 1a (Buy the last copy) and Phase 1b (Checkout) done; Phase 1b's mock interview and sprint review are still to come. Phase 2 (Video pipeline) is done, following [its plan](docs/plans/2026-11-14-phase-2-video-pipeline.md); it waits for the owner's checks (the by-hand upload, resume and purchase, and the mock interview). Phase 3 (Delivery tracking) is done, following [its plan](docs/plans/2026-11-24-phase-3-delivery.md); the owner's by-hand check, with `docker compose stop delivery` mid-trip, passed on 2026-12-06, and its mock interview ran the same days. Phase 4 (Front door and monitoring) is done, following [its plan](docs/plans/2026-12-06-phase-4-front-door.md); it waits for the owner's checks (a purchase in their own browser followed through Grafana, and the mock interview). Phase 5 (Kubernetes) is built, following [its plan](docs/plans/2026-12-10-phase-5-kubernetes.md): the whole system runs on a kind cluster, and every pull request runs the same tests against one (`kind-smoke`, and `kind-e2e` for the browser tests; Compose's browser run is nightly). It is not done yet. It is done when the nightly drain proof and Compose's nightly browser run have each passed once on `main`, and then the owner's checks (`deploy/kind/up.sh` from nothing on the Mac, a purchase in their own browser followed through Grafana, a deleted Delivery pod, a drained worker and a `helm rollback` by hand, and the mock interviews of sprints 7 and 8). The drain proof has failed six nights in a row, in three ways: the kept worker had no room for the drained pods, the drain did not finish, or requests stalled during the drain (#258). Phase 8 (Community: views, likes, subscriptions, comments, reviews, a personal area and a fuller studio) is planned in three stages, and it runs before Phase 6; the first stage, 8a, has [its plan](docs/plans/2026-12-23-phase-8a-watch.md), and none of Phase 8 is built yet. To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
 
 ## Goals
 
@@ -455,12 +455,16 @@ newstore/
 │   mock/ (a dev-only mock API for `npm run start:mock`), build/ (the first-load budget and the contrast of the design's colours)
 │   Dockerfile (two targets: front-door, Compose's Nginx, and files, the cluster's files-only Nginx) and nginx/ (the front door's
 │   configuration, its security headers, the script that makes its certificate, and files.conf for the cluster)
-├── .github/workflows/  ci.yml (every pull request) and nightly.yml (the 1 GB upload, nightly and on demand)
+├── .github/          workflows/ci.yml (every pull request: build-test, web, charts, compose-smoke, kind-smoke, kind-e2e),
+│                     workflows/nightly.yml (nightly and on demand: the 1 GB upload, the node drain on kind, Compose's browser
+│                     tests), actions/kind-up/ (the kind jobs' shared start: the pinned kind and Helm, then up.sh)
 ├── compose.load.yaml overlay for the k6 load test: a short reservation TTL, FakePay's test endpoints and the k6 service
-├── compose.e2e.yaml  overlay for CI's e2e job: the courier's trip takes 30 s instead of 5 minutes
+├── compose.e2e.yaml  overlay for the nightly e2e job, Compose's browser tests: the courier's trip takes 30 s instead of 5 minutes
 ├── tests/            unit, integration, contract and load tests
 │   ├── load/         k6 scripts and how to run them
-│   ├── e2e/          Playwright (CI only): a new buyer buys a copy in Chromium, a buyer of a DVD watches the courier deliver it, and one purchase is one trace in Grafana; a creator uploads a video that plays in Chrome, and a broken file fails
+│   ├── smoke/        the smoke checks as scripts that take the stack's address, Compose's or the cluster's: the front door,
+│   │                 routing, the seed, a service token, telemetry and the flood
+│   ├── e2e/          Playwright (CI only: on the cluster in kind-e2e, on Compose every night): a new buyer buys a copy in Chromium, a buyer of a DVD watches the courier deliver it, and one purchase is one trace in Grafana; a creator uploads a video that plays in Chrome, and a broken file fails
 │   ├── Messaging.Tests/  the outbox, relay and consumer against real Kafka and PostgreSQL
 │   ├── Orders.Tests/     buy, pay and the checkout saga against real PostgreSQL and Kafka, with stubs for Inventory and Payments
 │   ├── Media.Tests/      uploads, the worker and downloads against real PostgreSQL, Kafka and Floci (the local S3), with the test playing the browser; `LargeUploadTests` is the 1 GB test, run by the nightly workflow
@@ -470,11 +474,16 @@ newstore/
 │   ├── Gateway.Tests/    sign-in, sessions and routing against real Keycloak and Redis
 │   └── Shared/       NewStore.TestSupport: the app factory, span sink, and the PostgreSQL and Kafka servers every test project uses
 ├── .config/          dotnet-tools.json: the pinned `dotnet-ef` tool
-├── deploy/           files Compose mounts (the collector's, Tempo's, Loki's, Prometheus's and Grafana's configuration), Helm charts and Terraform
+├── deploy/           what each environment runs from: Compose, the kind cluster, and Terraform from Phase 6
+│   ├── compose/      the files Compose mounts (the collector's, Tempo's, Loki's, Prometheus's and Grafana's configuration, init.sql);
+│   │                 grafana/dashboards/ and check-dashboards.sh, which the cluster loads and runs too
 │   ├── helm/         from Phase 5: newstore-service/ (the library chart every service uses), services/<name>/ (a thin chart per service),
 │   │                 platform/ (our custom resources: namespaces, quotas, policies, secrets, Postgres, Kafka, Redis, Keycloak, the Gateway),
-│   │                 addons/ (one values file per upstream chart), env/kind.yaml (what the environment decides), tests/ (the chart checks)
-│   └── kind/         from Phase 5: the cluster file, versions.env (every pin), up.sh and down.sh, images.sh, and the cluster's test scripts
+│   │                 addons/ (one values file per upstream chart; dashboards/cluster.json), env/kind.yaml (what the environment
+│   │                 decides), tests/ (the chart checks, the memory budget and the no-secret rule)
+│   └── kind/         from Phase 5: the cluster file and kubeadm-patches/, versions.env (every pin), services.txt and paths.txt;
+│                     up.sh, down.sh, stop.sh, start.sh and images.sh; the checks (check-*.sh), the proofs (rollout-proof.sh,
+│                     autoscaling-proof.sh) and the load runs (k6.sh, k6-front-door.sh)
 └── docs/
     ├── getting-started.md   how to start or resume a phase in a fresh session
     ├── adr/
