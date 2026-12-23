@@ -6,7 +6,6 @@ docs/
 tests/
 web/node_modules
 web/dist
-web/.angular
 deploy/
 .superpowers/
 **/*.md

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>newstore</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0b0e" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- The page is dark before the style sheet arrives, so a slow connection never flashes white. -->
+    <style>
+      html {
+        background: #0a0b0e;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- React mounts here. The element keeps the name Angular gave it: tests/smoke/front-door.sh finds the app by `<app-root`. -->
+    <app-root></app-root>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

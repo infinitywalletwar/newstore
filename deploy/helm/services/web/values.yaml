@@ -1,4 +1,4 @@
-# web: the Angular app's files, from the files target of web/Dockerfile (Nginx on plain HTTP, ADR 0032). The Gateway's
+# web: the web app's files, from the files target of web/Dockerfile (Nginx on plain HTTP, ADR 0032). The Gateway's
 # route web sends / here; Envoy does TLS, the trace and the headers. The library chart newstore-service writes the
 # objects.
 workloads:

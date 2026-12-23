@@ -1,0 +1,151 @@
+import { screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { replaceBrowserLocation } from '../api/browser-location';
+import { http } from '../api/http';
+import { fakeApi, json, problem, type FakeApi } from '../test/fake-api';
+import { renderApp } from '../test/render';
+
+const ann = { isAuthenticated: true, sub: 's', name: 'Ann Lee', logoutUrl: '/auth/logout?sid=1' };
+
+/** A video and its editions, for a test that opens the video page. */
+function answerSourdough(fake: FakeApi): void {
+  fake.on(
+    'GET /api/videos/v1',
+    json({
+      id: 'v1',
+      title: 'Sourdough',
+      description: 'Bread',
+      durationSeconds: 60,
+      publishedAt: '2026-01-01T00:00:00Z',
+      channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
+      thumbnailUrl: null,
+      playbackUrl: null,
+    }),
+  );
+  fake.on('GET /api/videos/v1/editions', json([]));
+}
+
+/** The API as the home page and the shell need it; `user` is what /auth/user answers. */
+function api(user: object): FakeApi {
+  const fake = fakeApi();
+  fake.on('GET /auth/user', json(user));
+  fake.on('GET /api/videos', json({ items: [], page: 1, pageSize: 20, total: 0 }));
+  return fake;
+}
+
+describe('app shell', () => {
+  it('A_signed_out_viewer_sees_sign_in_and_no_member_links', async () => {
+    api({ isAuthenticated: false });
+    renderApp('/');
+
+    expect(await screen.findByTestId('sign-in')).toHaveTextContent('Sign in');
+    expect(screen.queryByTestId('studio-link')).toBeNull();
+    expect(screen.queryByTestId('my-copies-link')).toBeNull();
+    expect(screen.queryByTestId('user-name')).toBeNull();
+  });
+
+  it('A_signed_in_viewer_sees_their_name_and_the_member_links', async () => {
+    api(ann);
+    renderApp('/');
+
+    expect(await screen.findByTestId('user-name')).toHaveTextContent('Ann Lee');
+    // getByTestId throws when two elements have the id: each exists once, as tests/e2e needs.
+    expect(screen.getByTestId('studio-link')).toHaveAttribute('href', '/studio');
+    expect(screen.getByTestId('my-copies-link')).toHaveAttribute('href', '/me/copies');
+    expect(screen.queryByTestId('sign-in')).toBeNull();
+  });
+
+  it('Shows_neither_sign_in_nor_a_name_until_the_session_answers', async () => {
+    const fake = api(ann);
+    const held = fake.hold('GET /auth/user');
+    renderApp('/');
+
+    await screen.findByRole('link', { name: 'newstore' });
+    expect(screen.queryByTestId('sign-in')).toBeNull();
+    expect(screen.queryByTestId('user-name')).toBeNull();
+
+    held.respond(json(ann));
+    expect(await screen.findByTestId('user-name')).toBeInTheDocument();
+  });
+
+  it('Sign_in_goes_to_the_gateway_and_comes_back_to_this_page', async () => {
+    const location = replaceBrowserLocation({
+      origin: 'http://localhost:3000',
+      pathname: '/videos/v1',
+      search: '',
+      href: '',
+    });
+    api({ isAuthenticated: false });
+    const { user } = renderApp('/videos/v1');
+
+    await user.click(await screen.findByTestId('sign-in'));
+
+    expect(location.href).toBe('/auth/login?returnUrl=%2Fvideos%2Fv1');
+  });
+
+  it('The_user_menu_signs_out', async () => {
+    const location = replaceBrowserLocation({ origin: 'http://localhost:3000', pathname: '/', search: '', href: '' });
+    api(ann);
+    const { user } = renderApp('/');
+
+    await user.click(await screen.findByRole('button', { name: /Ann Lee/ }));
+    await user.click(await screen.findByTestId('sign-out'));
+
+    expect(location.href).toBe('/auth/logout?sid=1');
+  });
+
+  it('Says_when_the_session_ended_and_offers_sign_in', async () => {
+    const fake = api(ann);
+    renderApp('/');
+    await screen.findByTestId('user-name');
+    expect(screen.queryByTestId('session-notice')).toBeNull();
+
+    fake.on('GET /api/me/copies', problem(401, { type: 'urn:newstore:problem:session-expired' }));
+    await http.get('/api/me/copies').catch(() => {});
+
+    const notice = await screen.findByTestId('session-notice');
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent('Your session ended. Sign in again.');
+    await waitFor(() => expect(screen.getByTestId('sign-in')).toBeInTheDocument());
+  });
+
+  it('A_signed_in_route_opens_for_a_signed_in_viewer', async () => {
+    api(ann);
+    renderApp('/me/copies');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'My copies' })).toBeInTheDocument();
+    expect(screen.getByTestId('my-copies-link')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('A_lazy_page_loads_inside_the_shell', async () => {
+    answerSourdough(api({ isAuthenticated: false }));
+    renderApp('/videos/v1');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sourdough' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'newstore' })).toHaveAttribute('href', '/');
+  });
+
+  it('Videos_is_the_current_link_on_the_home_page_and_on_a_video', async () => {
+    answerSourdough(api(ann));
+    const { router } = renderApp('/');
+    expect(await screen.findByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page');
+
+    // A video is one of the videos: the link stays current there.
+    await router.navigate('/videos/v1');
+    await screen.findByRole('heading', { level: 1, name: 'Sourdough' });
+    expect(screen.getByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('studio-link')).not.toHaveAttribute('aria-current');
+
+    await router.navigate('/nowhere');
+    await screen.findByText('There is no such page.');
+    expect(screen.getByRole('link', { name: 'Videos' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('An_unknown_address_says_so', async () => {
+    api({ isAuthenticated: false });
+    renderApp('/nowhere');
+
+    // The message is the whole page, so it is the page's heading.
+    expect(await screen.findByRole('heading', { level: 1, name: 'There is no such page.' })).toBeInTheDocument();
+  });
+});

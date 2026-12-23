@@ -133,7 +133,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
 
 ```mermaid
 flowchart LR
-    Browser[Angular app] --> Nginx[Nginx reverse proxy]
+    Browser[React app] --> Nginx[Nginx reverse proxy]
     Nginx --> Gateway[YARP gateway, the BFF]
     Gateway --> Catalog & Media & Inventory & Orders & Delivery
     Orders --> Inventory & Payments
@@ -156,7 +156,7 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 | Service | Owns | Job |
 |---------|------|-----|
 | Gateway (YARP) | user sessions, in Redis | The backend-for-frontend: signs the browser in, keeps its tokens on the server and forwards API calls with the user's access token. From Phase 4 it also limits request rates, by user, and trusts Nginx alone for the request's scheme and the client's address. |
-| Nginx (from Phase 4) | the certificate it makes for itself | The front door: ends HTTPS, serves the Angular app, passes `/api` and `/auth` to the gateway, and starts each request's trace. The trace id, returned as `X-Trace-Id`, is the correlation id. It's off-the-shelf software with our configuration. |
+| Nginx (from Phase 4) | the certificate it makes for itself | The front door: ends HTTPS, serves the web app, passes `/api` and `/auth` to the gateway, and starts each request's trace. The trace id, returned as `X-Trace-Id`, is the correlation id. It's off-the-shelf software with our configuration. |
 | Catalog | channels, video details and whether each video is a draft or published, a read copy of editions | Browsing, search and channel pages. |
 | Media | uploads, processing jobs, files in S3, the owners of digital copies (from Inventory's events) | Upload links, FFmpeg conversion to HLS in a worker container of its own, download links. |
 | Inventory | editions, stock, reservations, copies | Reservations and copy numbers. This is where the last copy is decided. |
@@ -194,7 +194,7 @@ Every event is published through a transactional outbox, and every consumer igno
 - **Monitoring:** every service sends metrics, logs and traces with OpenTelemetry to an OpenTelemetry Collector. The collector forwards them over OTLP to Prometheus, Loki and Tempo, and Grafana shows all three from files in the repository. The collector also reads each consumer group's lag from Kafka. A single purchase, from the Pay click to the copy number and the shipment, appears as one trace across every service that takes part in it: Payments keeps the Pay click's trace with the payment and continues it when the provider calls back (ADR 0026).
 - **Rate limits:** the gateway limits every client with a token bucket and buying with a stricter sliding window. The key is the signed-in user, or the address Nginx reported for an anonymous visitor. A refusal is a 429 problem; the token bucket's also says when to retry, in `Retry-After`, while the sliding window's does not (ADR 0025).
 - **Live updates:** the browser holds one WebSocket to Delivery's SignalR hub, through the gateway, with no fallback transport. Because it skips negotiation, the Delivery instances need no sticky sessions; a Redis backplane carries a message to a browser connected to the other instance. A browser can't add the CSRF header to a WebSocket, so the gateway checks the upgrade's `Origin` instead (ADR 0023).
-- **Front door:** Nginx handles HTTPS and serves the Angular app, then passes `/api`, `/auth` and WebSocket traffic to the YARP gateway. It does what needs no knowledge of the user: TLS, static files with cache headers, security headers, a body-size limit, and the start of the trace. The gateway keeps what does: the session, the tokens, CSRF, the routes and the rate limits (ADR 0024). Locally the certificate is self-signed and made inside the Nginx container, so nothing is installed on the Mac.
+- **Front door:** Nginx handles HTTPS and serves the web app, then passes `/api`, `/auth` and WebSocket traffic to the YARP gateway. It does what needs no knowledge of the user: TLS, static files with cache headers, security headers, a body-size limit, and the start of the trace. The gateway keeps what does: the session, the tokens, CSRF, the routes and the rate limits (ADR 0024). Locally the certificate is self-signed and made inside the Nginx container, so nothing is installed on the Mac.
 
 ### On Kubernetes (from Phase 5)
 
@@ -249,7 +249,7 @@ The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is
 |------|--------|
 | Backend | ASP.NET Core on .NET 10, EF Core with PostgreSQL |
 | Messaging | Kafka in KRaft mode, with the Confluent.Kafka client |
-| Frontend | Angular, Angular Material, Leaflet with OpenStreetMap, hls.js |
+| Frontend | React with TypeScript, built by Vite; React Router, TanStack Query, Tailwind CSS and our own components on Radix primitives (ADR 0037; Angular until then); Leaflet with OpenStreetMap, hls.js |
 | Sign-in | Keycloak. AWS Cognito is an option once the system runs in AWS. |
 | Gateway | Nginx reverse proxy, then the YARP API gateway. On Kubernetes the reverse proxy is Envoy Gateway (Gateway API), with certificates from cert-manager. |
 | Storage | S3: Floci on the Mac, real S3 and CloudFront in AWS. Not LocalStack, which now needs an account token and whose repository is archived, and not MinIO, whose repository is archived with no published images. |
@@ -267,7 +267,7 @@ The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is
 - **Machine:** an Apple Silicon Mac with 32 GB of RAM. Every container image must run on arm64, and the full stack should fit in about 12 GB of Docker memory. Locally, one PostgreSQL server holds a separate database for each service.
 - **Memory on the cluster (from Phase 5):** Kubernetes costs more than Compose for the same system, so the Compose rule cannot hold there. The rule has three parts. The sum of memory requests, plus Kubernetes itself, stays under 12 GiB. The sum of limits may go to about 14.45 GiB (14,797 MiB). And a hard fence caps what pods can really use: at most 1.5 GiB on the control plane node and 5 GiB on each worker, about 11.9 GiB with the kubelets. When pods go over, something inside the cluster is killed, never another project on the Mac. Compose and the cluster never run at the same time. Every image used on the cluster needs an amd64 build too, for CI.
 - **SDK:** a .NET 11 preview SDK is also installed and `dotnet` uses it by default, so the repository pins .NET 10 with `global.json`.
-- **Tools still to install:** Terraform. kind (v0.33.0), Helm (v4.3.2) and kubectl (v1.33.9) are installed, and Phase 5 installs nothing else: any other tool, k6 included, runs in a container or as a chart in the cluster. Node 26 is installed, for the Angular app, and FFmpeg (Homebrew), for Media's tests. Playwright's browser is installed only in CI (the owner chose not to download Chromium on the Mac).
+- **Tools still to install:** Terraform. kind (v0.33.0), Helm (v4.3.2) and kubectl (v1.33.9) are installed, and Phase 5 installs nothing else: any other tool, k6 included, runs in a container or as a chart in the cluster. Node 26 is installed, for the web app, and FFmpeg (Homebrew), for Media's tests. Playwright's browser is installed only in CI (the owner chose not to download Chromium on the Mac).
 - **Repository:** newstore is its own git repository on GitHub, with its own CI, issues and board.
 
 ## Phases
@@ -278,7 +278,7 @@ Each phase ends with a working system and has a clear test for when it's done.
 |---|-------|-----------|-----------|
 | 0 | **Foundation:** the solution, Docker Compose with PostgreSQL, Kafka, Keycloak and Redis, one service with health checks and OpenTelemetry, and a CI pipeline that builds and tests | `docker compose up` starts everything and CI is green. | Project structure, Docker, GitHub Actions |
 | 1a | **Buy the last copy:** Inventory with editions, reservations and copy numbers, the outbox and Kafka library, and Catalog with sample videos, browsing and search. No sign-in and no pages yet. | The k6 test with 1,000 buyers and 10 copies sells exactly 10, numbers 1 to 10 are each used once, expired reservations go back on sale, and the reserve call's p99 stays under 1 s on the Mac. | Concurrency, EF Core, transactions, Kafka, outbox, idempotency, caching |
-| 1b | **Checkout:** Orders, Payments with the fake provider, the gateway, sign-in, plus Angular pages for browsing, a video, buying and "my copies" | A signed-in buyer buys a copy in the browser (CI's Playwright test), and the last-copy test passes through the gateway: the burst sells exactly 10 with a soft latency bound, and reserve p99 stays under 1 s on the Mac under a steady load. | Saga, JWT, authorization policies, API gateway |
+| 1b | **Checkout:** Orders, Payments with the fake provider, the gateway, sign-in, plus the web app's pages for browsing, a video, buying and "my copies" (Angular then; React since ADR 0037) | A signed-in buyer buys a copy in the browser (CI's Playwright test), and the last-copy test passes through the gateway: the burst sells exactly 10 with a soft latency bound, and reserve p99 stays under 1 s on the Mac under a steady load. | Saga, JWT, authorization policies, API gateway |
 | 2 | **Video pipeline:** uploads to S3, FFmpeg conversion to HLS, the player and digital downloads | An uploaded 1 GB file becomes playable, and a broken file shows as Failed. | S3 and presigned URLs, background services, resumable work |
 | 3 | **Delivery tracking:** Delivery, the courier simulator, SignalR and the map | Buying a DVD shows the courier moving live until Delivered, including with two Delivery instances. | Real-time updates, SignalR scale-out, high-frequency events |
 | 4 | **Front door and monitoring:** Nginx, rate limiting and Grafana dashboards for checkout and Kafka consumer lag | One purchase shows as a single trace through every service in Grafana. | Reverse proxy versus API gateway, rate limiting, OpenTelemetry |
@@ -331,12 +331,13 @@ newstore/
 │   └── Shared/       outbox, Kafka and OpenTelemetry setup
 │       ├── Messaging/    NewStore.Messaging: the outbox, the relay, the idempotent consumer, topics, and streams
 │       └── Contracts/    NewStore.Contracts: the events other services consume, one folder per producer
-├── web/              the Angular app
-│   src/app: auth/ (session state, CSRF header, guard), videos/, orders/, copies/, api/ (JSON types); the Nginx image builds and serves it
+├── web/              the React app (ADR 0037); web/ARCHITECTURE.md is its map and web/README.md says how to run it
+│   src/: app/ (the shell, the routes), api/ (the HTTP client with the CSRF header, JSON types, endpoints, query keys), auth/ (session
+│   state, the signed-in guard), ui/ (the design system's components), pages/ (one folder per page), maps/ (the Leaflet map with
+│   OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (shipment statuses)
+│   mock/ (a dev-only mock API for `npm run start:mock`), build/ (the first-load budget and the contrast of the design's colours)
 │   Dockerfile (two targets: front-door, Compose's Nginx, and files, the cluster's files-only Nginx) and nginx/ (the front door's
 │   configuration, its security headers, the script that makes its certificate, and files.conf for the cluster)
-│   studio/ (video creation, resumable uploads straight to S3, processing status), videos/ also holds the hls.js player; copies/ has the Download button
-│   maps/ (the Leaflet map with OpenStreetMap tiles), delivery/ (the checkout form with the pin), shipments/ (the tracking page and the SignalR client); copies/ also shows each DVD's delivery status
 ├── .github/workflows/  ci.yml (every pull request) and nightly.yml (the 1 GB upload, nightly and on demand)
 ├── compose.load.yaml overlay for the k6 load test: a short reservation TTL, FakePay's test endpoints and the k6 service
 ├── compose.e2e.yaml  overlay for CI's e2e job: the courier's trip takes 30 s instead of 5 minutes
@@ -385,7 +386,7 @@ newstore/
   - A reservation is held while the buyer pays, up to a hard limit of 45 minutes owned by Inventory. The provider's payment session lasts 30 minutes, and a payment that succeeds after the hold ran out is refunded.
   - Services call each other with client-credentials tokens, and each callee names the clients it accepts.
   - Creator is not a role: a creator is a user with a channel, and permissions compare the token's `sub` with the resource's `CreatorId`.
-  - The browser sign-in path gets the deep walkthrough; the rest of the Angular app gets short ones.
+  - The browser sign-in path gets the deep walkthrough; the rest of the web app gets short ones.
   - The gateway is the BFF, following RFC 10017 (BCP 212).
   - One plan for the whole of 1b.
   - A message consumer retries a failure caused by a service being down without a limit, and dead-letters only a message that can never succeed.
@@ -419,7 +420,7 @@ newstore/
 - Tools:
   - newstore gets its own GitHub repository.
   - Docker Compose for daily work. After you pull a change that adds a service, a database role or a realm client, run `docker compose down -v` once. The `-v` is for PostgreSQL: it runs its init scripts (`init.sql` creates each service's database and role) only when the data directory is empty ([postgres image](https://hub.docker.com/_/postgres), "Initialization scripts"), and that directory is the named volume `postgres-data`, which `down` removes only with `-v` ("Remove named volumes declared in the "volumes" section of the Compose file", [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/)). Keycloak needs only the `down`: `compose.yaml` gives it no volume (only the realm file, mounted read-only), so `start-dev` keeps the realm in its default database inside the container ("By default, the server uses the `dev-file` database.", [Keycloak databases](https://www.keycloak.org/server/db)), and `down` removes the container. A Keycloak container that is still there keeps the old realm, because `--import-realm` skips a realm that already exists ("If a realm already exists in the server, the import operation is skipped.", [Keycloak import and export](https://www.keycloak.org/server/importExport)), and `docker compose up` alone recreates a container only when "the service's configuration or image was changed after the container's creation" ([docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)), which a new realm file is not. Without it a stack from before the change misses the new database or client ([#136](https://github.com/infinitywalletwar/newstore/issues/136)).
-  - The gateway serves the Angular app until Nginx arrives in Phase 4.
+  - The gateway serves the web app until Nginx arrives in Phase 4.
   - Playwright runs on the host, against the Compose stack, in its own CI job.
   - k6 gets user tokens through the password grant, which RFC 9700 forbids for real clients, so the load test creates that client itself and no other client allows the grant.
   - Helm for Kubernetes.
@@ -450,7 +451,7 @@ newstore/
   - The map is Leaflet 1.9.4 with OpenStreetMap's tiles and their attribution, and the browser test never fetches a tile. L-1's delivery status comes from Delivery; Orders never learns it.
   - `delivery-b`, the second API instance, and `delivery-courier` publish no port. Delivery's three containers add 1.25 GB, so the stack's limits come to 10 GB.
 - Phase 4, decided 2026-12-06. The owner asked Claude to decide every Phase 4 choice («решай все сам») and to write the design on Fable 5.2; any of these can change in the Phase 4 plan's pull request:
-  - Nginx is the front door at `https://localhost:8443`, in an image that holds the Angular build. The gateway stops serving the app and keeps port 8100 for tools that carry a bearer token. Nginx does TLS, static files, three security headers, a 1 MiB body limit and its own errors as problem details; the gateway keeps the session, CSRF, the routes and the rate limits (ADR 0024).
+  - Nginx is the front door at `https://localhost:8443`, in an image that holds the web app's build. The gateway stops serving the app and keeps port 8100 for tools that carry a bearer token. Nginx does TLS, static files, three security headers, a 1 MiB body limit and its own errors as problem details; the gateway keeps the session, CSRF, the routes and the rate limits (ADR 0024).
   - HTTPS uses a self-signed certificate for `localhost` that the Nginx container makes on its first start, in a volume. No mkcert, no trust prompt and no key in git; a browser warns once, CI passes the certificate to `curl`, and Playwright ignores HTTPS errors. Keycloak, Floci and FakePay stay on HTTP on their own ports, because they stand in for outside services.
   - There is no HSTS on `localhost`: the policy covers every port of a host ([RFC 6797](https://www.rfc-editor.org/rfc/rfc6797.html), section 1), so it would force Keycloak, Floci and FakePay to HTTPS too. It waits for a domain of its own in Phase 6. A Content-Security-Policy waits for Phase 7, and HTTP/2 at the front door waits for a change to ADR 0023's WebSocket check.
   - The gateway trusts forwarded headers from one address only, Nginx's, which Compose fixes (`172.31.250.10` in `172.31.250.0/24`). Never from the whole network, and never with `ASPNETCORE_FORWARDEDHEADERS_ENABLED`.
@@ -477,3 +478,10 @@ newstore/
   - HTTP services scale on CPU with an HPA, and Delivery on consumer lag with KEDA. With two gateway pods each keeps its own rate-limit counters, so a client can get up to twice the limit; that is accepted and recorded.
   - CI gets a fast chart check and two kind jobs. The browser tests gate a pull request on the cluster, and Compose's browser run moves to the nightly workflow; `compose-smoke` stays on every pull request so Compose does not rot.
   - Out of this phase: a service mesh, alerts, canary and blue-green rollouts, backups, high availability for Postgres, Kafka and Keycloak, and the 1 GB upload on kind.
+- The web app, decided 2026-12-22 (ADR 0037):
+  - The web app is rewritten from Angular to React, with a designed look: one dark theme, large covers, one bright colour for Buy and the copies counter.
+  - Vite builds static files for the same two Nginx images; React Router, TanStack Query, Tailwind CSS and our own components on Radix primitives. Leaflet, hls.js and the SignalR client stay.
+  - The browser tests (`tests/e2e`) are the contract: every `data-testid`, route and behaviour they use is kept, and they are not edited.
+  - The first load keeps its 500 kB budget as a build failure, and the map, the player and the live-updates client stay in lazy chunks.
+  - Every npm dependency is pinned to a version at least two weeks old, and no package's install script runs.
+  - `npm run start:mock` serves the app from fixtures, for looking at a page with no service running; it proves nothing, and no build contains it.
