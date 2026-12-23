@@ -68,6 +68,29 @@ describe('a video, managed', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
+  it('A_401_from_the_editions_asks_to_sign_in_and_offers_no_retry', async () => {
+    const api = fakeStudio();
+    api.on(LIST, problem(401, { title: 'Unauthorized' }));
+    renderManage();
+
+    // The same words as when my videos answer 401, under the video's own heading.
+    expect(await screen.findByText('Sign in to manage your videos.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Bread Proofing on the Night Shift');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.queryByTestId('new-edition')).toBeNull();
+  });
+
+  it('A_401_from_one_edition_asks_to_sign_in_instead_of_a_failed_row', async () => {
+    const api = fakeStudio();
+    api.on(EDITION(LOCKED.id), problem(401, { title: 'Unauthorized' }));
+    renderManage();
+
+    expect(await screen.findByText('Sign in to manage your videos.')).toBeInTheDocument();
+    expect(screen.queryByTestId('edition-load-error')).toBeNull();
+    expect(screen.queryByTestId('creator-edition')).toBeNull();
+  });
+
   it('A_draft_says_why_it_cannot_be_sold_and_reads_no_editions', async () => {
     const api = fakeApi();
     api.on(VIDEOS, json([myVideo({ status: 'Draft', publishedAt: null })]));

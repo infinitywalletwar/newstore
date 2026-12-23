@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { isStatus } from '../../api/http';
 import type { MyVideo } from '../../api/models';
 import { queries } from '../../api/queries';
 import { Button } from '../../ui/Button';
@@ -10,6 +11,7 @@ import { ChangeEditionDialog } from './ChangeEditionDialog';
 import { CreateEditionDialog } from './CreateEditionDialog';
 import { EditionRow, EditionRowFailed, EditionRowSkeleton } from './EditionRow';
 import { EndSaleDialog } from './EndSaleDialog';
+import { SignedOut } from './SignedOut';
 import { SoldCopiesDialog } from './SoldCopiesDialog';
 
 /** The dialog that is open, if any. Each is mounted only while open, so it starts fresh every time. */
@@ -31,6 +33,8 @@ export function Editions({ video }: { video: MyVideo }) {
   const ids = list.data ? [...listed, ...created.filter((id) => !listed.includes(id))] : [];
   const rows = useQueries({ queries: ids.map((id) => queries.creatorEdition(id)) });
   const editionOf = (id: string) => rows[ids.indexOf(id)]?.data;
+  // The session ended since the page was entered: one sign-in state for the section, whichever read met the 401.
+  const signedOut = isStatus(list.error, 401) || rows.some((row) => isStatus(row.error, 401));
 
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const close = () => setDialog(null);
@@ -77,7 +81,7 @@ export function Editions({ video }: { video: MyVideo }) {
             copies.
           </p>
         </div>
-        {list.data && (
+        {list.data && !signedOut && (
           <div className="flex shrink-0 gap-2">
             <Button
               variant="ghost"
@@ -94,7 +98,9 @@ export function Editions({ video }: { video: MyVideo }) {
         )}
       </div>
 
-      {list.isPending ? (
+      {signedOut ? (
+        <SignedOut />
+      ) : list.isPending ? (
         <div role="status" aria-label="Loading the editions" className="flex flex-col gap-3">
           <EditionRowSkeleton />
           <EditionRowSkeleton />

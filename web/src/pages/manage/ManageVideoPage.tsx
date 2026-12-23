@@ -2,14 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { isStatus } from '../../api/http';
 import { queries } from '../../api/queries';
-import { session, useSession } from '../../auth/session';
-import { Button, buttonClass } from '../../ui/Button';
+import { buttonClass } from '../../ui/Button';
 import { FilmIcon, UploadIcon } from '../../ui/icons';
 import { NARROW_PAGE } from '../../ui/layout';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
 import { Editions } from './Editions';
 import { EditionRowSkeleton } from './EditionRow';
+import { SignedOut } from './SignedOut';
 import { PUBLISHED, StudioBackLink, VideoHeader, VideoHeaderSkeleton } from './VideoHeader';
 
 /**
@@ -94,18 +94,8 @@ export function ManageVideoPage() {
 
 /** Why there is no video to show: the session is gone, or the studio's list did not load. */
 function NotLoaded({ error, onRetry, retrying }: { error: Error; onRetry: () => void; retrying: boolean }) {
-  const { notice } = useSession();
   if (isStatus(error, 401)) {
-    return (
-      <EmptyState
-        icon={<FilmIcon className="size-6" />}
-        title="Sign in to manage your videos."
-        titleAs="h1"
-        description="A video is managed by the account that created it."
-        // When the session ended, the shell's notice says so and has its own Sign in; the page adds neither.
-        action={notice ? undefined : <Button onClick={() => session.signIn()}>Sign in</Button>}
-      />
-    );
+    return <SignedOut titleAs="h1" />;
   }
   return (
     <ErrorState
