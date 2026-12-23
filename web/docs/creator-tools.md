@@ -22,19 +22,20 @@ flowchart LR
     manage -->|"View public page (published only)"| video["/videos/:id"]
     video -->|"the channel's name"| channel["/channels/:slug"]
     home["/"] -->|"a card's channel name"| channel
+    menu["account menu"] -->|"My channel"| channel
     channel -->|"a card's title"| video
 ```
 
 A creator opens the studio from the header, finds the video with the filters, and opens its management page by the row's title; a published row also has a "Sell copies" button to the same place and "Watch", straight to its public page. The management page's back link returns to `/studio`. The header's Studio link stays the current one on `/studio/videos/:id`, and Videos on `/channels/:slug` (`NavItem`'s `also`, `src/app/AppShell.tsx`).
 
-There is no "My channel" link: no API tells the app whether the user has a channel or what its slug is (`backend-gaps.md`).
+A user with a channel opens it from the account menu (My channel, `my-channel-link`), which asks Catalog's `GET /api/me/channel` (below).
 
 ## Reads, writes and cache keys
 
 | Call                               | `api.*`            | `queries.*` and its key                                 | Used by                |
 | ---------------------------------- | ------------------ | ------------------------------------------------------- | ---------------------- |
 | `GET /api/me/videos`               | `me.videos`        | `myVideos()` `['me','videos']`                          | studio                 |
-| `GET /api/me/channel`              | `me.channel`       | `myChannel()` `['me','channel']`                        | studio                 |
+| `GET /api/me/channel`              | `me.channel`       | `myChannel()` `['me','channel']`                        | studio, account menu   |
 | `GET /api/me/videos/{id}`          | `me.video`         | `myVideo(id)` `['me','videos',id]`                      | manage                 |
 | `GET /api/me/editions?videoId=`    | `me.editions`      | `myEditions(videoId)` `['me','editions',{videoId}]`     | manage                 |
 | `GET /api/me/uploads`              | `me.uploads`       | `myUploads()` `['me','uploads']`                        | studio, manage (draft) |
@@ -168,6 +169,8 @@ The rows are `GET /api/me/videos` joined with `GET /api/me/uploads` by `videoId`
 Catalog's `GET /api/me/channel` (`src/Services/Catalog/Channels/ChannelEndpoints.cs`) answers the signed-in user's channel, read straight from its database, or 404 `no-channel` for a user who has not opened one. `queries.myChannel()` (`['me','channel']`) is the one read of it.
 
 **The studio asks first.** A creator without a channel sees the channel step (`channel-step`) in the new-video form from the start, not after a refused Create video. While the answer is on its way, and when it failed, the video form is ready, and the 409 `no-channel` of `POST /api/videos` still opens the step: the answer can change between the two calls. The channel's name takes the focus only when a refused create brought the step; a step that the first read brought appears without moving the focus, because the creator may be typing the title. After the channel is opened the studio reads `myChannel()` again.
+
+**The account menu** has My channel, a link to `/channels/{slug}`, for a user whose read answered; a user without a channel, and a read that failed, get no item. `UserMenu` is a lazy chunk mounted for a signed-in user, and it asks when it is first shown rather than when it opens, so the item is there when the menu is; a signed-out visitor asks nothing. The item is Radix's `DropdownMenu.Item` rendered as the router's `<Link>` (`asChild`): Enter on the trigger opens the menu on it ("opens the dropdown menu and focuses the first item", [Radix, Dropdown Menu, Keyboard Interactions](https://www.radix-ui.com/primitives/docs/components/dropdown-menu#keyboard-interactions)), and Enter follows it (`AppShell.test.tsx`, `My_channel_opens_with_the_keyboard`).
 
 ## A channel's page
 

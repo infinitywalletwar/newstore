@@ -238,14 +238,15 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 ### Shell (`src/app/`)
 
-| Id               | Element                       | Notes                                                                   |
-| ---------------- | ----------------------------- | ----------------------------------------------------------------------- |
-| `sign-in`        | the header's Sign in button   | **e2e** clicks it. Only when signed out and `ready`.                    |
-| `user-name`      | the user's name in the header | **e2e**: contains the token's name ("Ada").                             |
-| `studio-link`    | nav link to `/studio`         | **e2e** clicks it: visible in the header on a desktop, never in a menu. |
-| `my-copies-link` | nav link to `/me/copies`      | **e2e** clicks it, same rule.                                           |
-| `sign-out`       | the user menu's Sign out item | In the DOM while the menu is open.                                      |
-| `session-notice` | the "session ended" notice    | New in React. `role="status"`.                                          |
+| Id                | Element                                                       | Notes                                                                                                                     |
+| ----------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `sign-in`         | the header's Sign in button                                   | **e2e** clicks it. Only when signed out and `ready`.                                                                      |
+| `user-name`       | the user's name in the header                                 | **e2e**: contains the token's name ("Ada").                                                                               |
+| `studio-link`     | nav link to `/studio`                                         | **e2e** clicks it: visible in the header on a desktop, never in a menu.                                                   |
+| `my-copies-link`  | nav link to `/me/copies`                                      | **e2e** clicks it, same rule.                                                                                             |
+| `sign-out`        | the user menu's Sign out item                                 | In the DOM while the menu is open.                                                                                        |
+| `my-channel-link` | the user menu's My channel item: a link to `/channels/{slug}` | In the DOM while the menu is open, for a user whose `GET /api/me/channel` answered. The menu asks when it is first shown. |
+| `session-notice`  | the "session ended" notice                                    | New in React. `role="status"`.                                                                                            |
 
 ### Home (`src/pages/home/`)
 
