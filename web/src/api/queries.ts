@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import { api } from './endpoints';
+import { isProblem } from './problem';
 
 /**
  * The cache key and the read of every GET, in one place. A page spreads one into `useQuery` and adds what is its own
@@ -29,8 +30,28 @@ export const queries = {
     queryOptions({ queryKey: ['orders', id], queryFn: ({ signal }) => api.orders.get(id, signal) }),
   myCopies: () => queryOptions({ queryKey: ['me', 'copies'], queryFn: ({ signal }) => api.me.copies(signal) }),
   myShipments: () => queryOptions({ queryKey: ['me', 'shipments'], queryFn: ({ signal }) => api.me.shipments(signal) }),
-  /** The signed-in user's channel. The studio, the account menu and a channel's page share this one read. */
-  myChannel: () => queryOptions({ queryKey: ['me', 'channel'], queryFn: ({ signal }) => api.me.channel(signal) }),
+  /**
+   * The signed-in user's channel, or null for a user who has none: Catalog's 404 `no-channel` is an answer here, not an
+   * error. The studio, the account menu and a channel's page share this one read, asked once per visit: it never goes
+   * stale by time, and the writes that change it (opening a channel, editing it) invalidate it or set it. As data,
+   * `null` keeps the "none" answer fresh; an error has no data, and TanStack Query counts "a query with no data" as
+   * always stale, so a 404 would be asked again on every page.
+   */
+  myChannel: () =>
+    queryOptions({
+      queryKey: ['me', 'channel'],
+      queryFn: async ({ signal }) => {
+        try {
+          return await api.me.channel(signal);
+        } catch (error) {
+          if (isProblem(error, 'no-channel')) {
+            return null;
+          }
+          throw error;
+        }
+      },
+      staleTime: Infinity,
+    }),
   myVideos: () => queryOptions({ queryKey: ['me', 'videos'], queryFn: ({ signal }) => api.me.videos(signal) }),
   /** Under `['me', 'videos']`, so invalidating my videos reads this one again too. */
   myVideo: (id: string) =>

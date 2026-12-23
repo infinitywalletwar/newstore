@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { MyChannel } from '../../api/models';
+import { queries } from '../../api/queries';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { StudioPage } from './StudioPage';
@@ -31,7 +32,7 @@ function studio(myChannel: Response) {
 
 describe('the studio asks for the channel first', () => {
   it('A_creator_without_a_channel_sees_the_channel_step_first', async () => {
-    const { api, user } = studio(noChannelYet());
+    const { api, user, queryClient } = studio(noChannelYet());
 
     const step = await screen.findByTestId('channel-step');
     expect(step).toHaveAccessibleName('Open your channel');
@@ -43,6 +44,8 @@ describe('the studio asks for the channel first', () => {
 
     api.on(OPEN, json({ id: 'c9', name: 'Pottery Hour', slug: 'pottery-hour', description: '' }, 201));
     api.on(CREATE, json({}, 201));
+    // What Catalog answers once the channel exists.
+    api.on(MY_CHANNEL, json({ ...ADA, id: 'c9', name: 'Pottery Hour', slug: 'pottery-hour', description: '' }));
     await user.type(screen.getByTestId('new-video-title'), 'First bowl');
     await user.type(screen.getByTestId('channel-name'), 'Pottery Hour');
     await user.click(screen.getByTestId('open-channel'));
@@ -52,9 +55,13 @@ describe('the studio asks for the channel first', () => {
       { name: 'Pottery Hour', slug: 'pottery-hour', description: null },
     ]);
     expect(api.calls(CREATE).map((r) => r.body)).toEqual([{ title: 'First bowl', description: '' }]);
-    // The studio asks again, and the answer is the new channel: the step is gone.
-    await waitFor(() => expect(screen.queryByTestId('channel-step')).toBeNull());
-    expect(api.calls(MY_CHANNEL).length).toBeGreaterThan(1);
+    // Opening the channel is a write that changes the answer: the studio asks once more, and the cache, which the
+    // account menu and the channel's page share, holds the new channel.
+    await waitFor(() => expect(api.calls(MY_CHANNEL)).toHaveLength(2));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(queries.myChannel().queryKey)).toMatchObject({ slug: 'pottery-hour' }),
+    );
+    expect(screen.queryByTestId('channel-step')).toBeNull();
   });
 
   it('A_creator_with_a_channel_sees_only_the_video_form', async () => {

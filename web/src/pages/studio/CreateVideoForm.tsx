@@ -38,7 +38,8 @@ export function CreateVideoForm({ className }: { className?: string }) {
   // What the creator's last action decided; until one, Catalog's first answer does. While that answer is on its way,
   // and when it failed, the video form is ready: a refused create still leads to the step.
   const [chosen, setChosen] = useState<'video' | 'channel' | null>(null);
-  const step = chosen ?? (isProblem(myChannel.error, 'no-channel') ? 'channel' : 'video');
+  // `null`: Catalog answered that there is no channel (`queries.myChannel()`).
+  const step = chosen ?? (myChannel.data === null ? 'channel' : 'video');
   const [channel, setChannel] = useState<ChannelDraft>(EMPTY_CHANNEL);
 
   const create = useMutation({
