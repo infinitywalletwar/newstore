@@ -104,7 +104,7 @@ expect_load "defaults" "$(load)" "1000 buyers, 300 a second"
 expect_vus "defaults" "$(vus)" "355 preallocated, at most 355"
 # The warm-up: 20 s at VUs / 15 a second (24), each arrival only signing its VU in, then 1 s down to 10 a second. Then the
 # measured window, the same as before the warm-up: from 10 to 300 a second over 15 s, then 300 a second for 10 s.
-expect_shape "defaults" "$(shape)" "at 68s from 24: 24/20s 10/1s 300/15s 300/10s"
+expect_shape "defaults" "$(shape)" "at 1m8s from 24: 24/20s 10/1s 300/15s 300/10s"
 defaults="$(thresholds)"
 expect_names "defaults" "$defaults" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "defaults" "$defaults" sold_out "count==990"
@@ -117,7 +117,7 @@ compose_options=(-e P99_MS=3500 -e BURST_P99_MS=8000)
 expect_load "compose-smoke" "$(load "${compose_options[@]}")" "1000 buyers, 300 a second"
 # 300 a second for 3.5 s, plus 1 % of the 5,325 arrivals and one: 1,050 + 54 + 1 (#102).
 expect_vus "compose-smoke" "$(vus "${compose_options[@]}")" "1105 preallocated, at most 1105"
-expect_shape "compose-smoke" "$(shape "${compose_options[@]}")" "at 68s from 74: 74/20s 10/1s 300/15s 300/10s"
+expect_shape "compose-smoke" "$(shape "${compose_options[@]}")" "at 1m8s from 74: 74/20s 10/1s 300/15s 300/10s"
 compose="$(thresholds "${compose_options[@]}")"
 expect_names "compose-smoke" "$compose" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 # Compose keeps gating the burst's latency under the full load (the owner, 2026-12-23).
@@ -132,7 +132,7 @@ while IFS= read -r line; do job_env+=(-e "$line"); done < <(k6_job_env)
 expect_load "the Job" "$(load "${job_env[@]}")" "250 buyers, 100 a second"
 # The Job gates no latency, so it keeps the 200 steady VUs it had: k6-job.yaml sets STEADY_VUS (the owner, 2026-12-23).
 expect_vus "the Job" "$(vus "${job_env[@]}")" "200 preallocated, at most 200"
-expect_shape "the Job" "$(shape "${job_env[@]}")" "at 68s from 14: 14/20s 10/1s 100/15s 100/10s"
+expect_shape "the Job" "$(shape "${job_env[@]}")" "at 1m8s from 14: 14/20s 10/1s 100/15s 100/10s"
 job="$(thresholds "${job_env[@]}")"
 expect_names "the Job" "$job" "$correctness"
 expect_value "the Job" "$job" sold_out "count==240"
@@ -151,7 +151,7 @@ door_options=("${door_env[@]}" -e LATENCY_BOUNDS=steady -e P99_MS=3500)
 expect_load "the front door" "$(load "${door_options[@]}")" "250 buyers, 100 a second"
 # 100 a second for 3.5 s, plus 1 % of the 1,825 arrivals and one: 350 + 19 + 1.
 expect_vus "the front door" "$(vus "${door_options[@]}")" "370 preallocated, at most 370"
-expect_shape "the front door" "$(shape "${door_options[@]}")" "at 68s from 25: 25/20s 10/1s 100/15s 100/10s"
+expect_shape "the front door" "$(shape "${door_options[@]}")" "at 1m8s from 25: 25/20s 10/1s 100/15s 100/10s"
 door="$(thresholds "${door_options[@]}")"
 expect_names "the front door" "$door" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "the front door" "$door" sold_out "count==240"
@@ -181,7 +181,7 @@ slow_options=(-e P99_MS=3500 -e BURST_P99_MS=8000 -e LATENCY_BOUNDS=report)
 # The same load as on every other runner: only what gates changes.
 expect_load "a slow runner" "$(load "${slow_options[@]}")" "1000 buyers, 300 a second"
 expect_vus "a slow runner" "$(vus "${slow_options[@]}")" "1105 preallocated, at most 1105"
-expect_shape "a slow runner" "$(shape "${slow_options[@]}")" "at 68s from 74: 74/20s 10/1s 300/15s 300/10s"
+expect_shape "a slow runner" "$(shape "${slow_options[@]}")" "at 1m8s from 74: 74/20s 10/1s 300/15s 300/10s"
 slow="$(thresholds "${slow_options[@]}")"
 expect_names "a slow runner" "$slow" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 # Measured, not gated: thresholds that cannot fail keep the metrics in the summary.
