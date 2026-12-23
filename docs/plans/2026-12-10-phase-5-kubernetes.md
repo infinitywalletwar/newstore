@@ -1053,7 +1053,7 @@ Branch `phase-5/done-5`. Owns the Mac's cluster. Read: topics 01 to 08 again, fo
 
 Add the flood and the dashboard check to `kind-e2e`. Expected: `charts`, `kind-smoke` and `kind-e2e` green on the branch, each under its 40-minute limit; write the three durations and `df -h`'s lowest free space into the pull request.
 
-- [x] **Step 2: Compose's browser tests move to the night** (#293; the nightly run after the merge is the owner's step)
+- [x] **Step 2: Compose's browser tests move to the night** (#293; the nightly pass is still to come: the owner starts it after the merge)
 
 Only after step 1 is green: move the job. `build-test`, `web` and `compose-smoke` do not change. Expected: the pull request's checks no longer list `e2e`; after the merge, `gh workflow run nightly` runs it once and it passes (it must pass once before the phase counts as done). Commit: `ci: the browser tests gate on the cluster; Compose's run nightly`.
 

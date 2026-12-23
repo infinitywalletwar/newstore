@@ -21,13 +21,13 @@ The owner's checks (the plan's "Phase 5 is done when", item 4):
 - [ ] `deploy/kind/down.sh`, `docker stats --no-stream` for `sql-labs` and `azure-local`, then `deploy/kind/up.sh` from nothing: every Deployment Available, and the other projects' containers untouched (`docker stats` again).
 - [ ] Buy a DVD at `https://localhost:8443` in your own browser, watch the courier, and open the purchase's trace in Grafana at `http://localhost:3000`: one trace from `front-door` to Delivery.
 - [ ] During a trip, delete a Delivery pod (`kubectl -n newstore delete pod <a delivery pod>`) and watch the map keep moving.
-- [ ] Drain a worker (`kubectl drain newstore-worker2 --ignore-daemonsets --delete-emptydir-data`) and keep using the site; then `kubectl uncordon newstore-worker2`.
+- [ ] Drain a worker (`kubectl drain newstore-worker2 --ignore-daemonsets --delete-emptydir-data --timeout=5m`) and keep using the site; then `kubectl uncordon newstore-worker2`. Without `--timeout` a drain can wait for ever (its default, `0s`, "means infinite"). If it ends with "global timeout reached", `newstore-worker` had no room for a pod whose budget allows only one copy down: uncordon, note the pod it names, and count the step as not passed.
 - [ ] `helm -n newstore rollback orders` and keep searching.
 - [ ] Make the small change that Task 10's and Task 11's walkthroughs suggest.
 - [ ] `deploy/kind/down.sh`, then `docker compose up -d --wait`: Compose works as before.
 - [ ] After #293 merges: `gh workflow run nightly`, and its `e2e` job (Compose's browser tests) passes.
 
-Open when the sprint's code was done: the drain under load drops arrivals (#258), so nightly's `kind-drain` has not passed yet; the pod network between the gateway and the k6 Job stalls on AWS-hosted runners (#261); the autoscalers' proof can miss Delivery's lag on an AWS-hosted runner (#292).
+Open when the sprint's code was built: nightly's `kind-drain` has never passed on `main`. It failed six nights in a row, in three ways: the kept worker had no room for the drained pods, the drain did not finish, or requests stalled during the drain and k6 dropped arrivals (#258). What happens to the drain is the owner's decision and a separate task. Also open: the pod network between the gateway and the k6 Job stalls on AWS-hosted runners (#261); the autoscalers' proof can miss Delivery's lag on an AWS-hosted runner (#292).
 
 The sprint ends with a mock interview on topics 02, 03, 04 and 08: probes and graceful shutdown, rollouts and zero downtime, resources and autoscaling, and troubleshooting.
 
