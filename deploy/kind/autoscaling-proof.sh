@@ -20,14 +20,17 @@
 # The Kafka half comes first because the halves' third copies share newstore's quota of requests: the HTTP services'
 # third copies stay for their 300 s window after the HTTP half, and in run 51381932588 gateway's, inventory's and
 # orders' (896 MiB; with the tools pod, 5,024 of 5,120) left no room for Delivery's 256: its HPA wanted 3 from
-# 17:02:41 and every reading until 17:07:12, 271 s later, found 2 ready. From the minimum (4,000 MiB) Delivery's third copy and the tools pod fit; after them, the HTTP half needs one
-# third copy, 320 MiB at most, of the 864 left.
+# 17:02:41 and every reading until 17:07:12, 271 s later, found 2 ready. From the minimum (4,000 MiB) Delivery's third
+# copy and the tools pod fit; after them, the HTTP half needs one third copy, 320 MiB at most, of the 864 left. The
+# cost: the Kafka half no longer runs inside the HTTP services' scale-down window, so the step is longer by about its
+# 40 s.
 #
-# The backlog (#292): rounds of one Kafka transaction each, 30,000 records at 1,000 a second for 30 s, written by Kafka's
-# producer tool, until the lag has asked. Delivery's consumer reads only committed records (librdkafka's isolation.level
-# is read_committed by default), so it cannot read past an open transaction; KEDA counts every record up to each
-# partition's end, so its lag stays at its cap (6 partitions × lagThreshold 25 = 150, 75 a copy with 2 copies) for the
-# whole 30 s, through at least one of the HPA's samples, which come every 15 s. At each commit Delivery reads the round.
+# The backlog (#292): rounds of one Kafka transaction each, 30,000 records at 1,000 a second for 30 s, written by
+# Kafka's producer tool, until the lag has asked. Delivery's consumer reads only committed records (librdkafka's
+# isolation.level is read_committed by default), so it cannot read past an open transaction; KEDA counts every record
+# up to each partition's end, so its lag stays at its cap (6 partitions × lagThreshold 25 = 150, 75 a copy with 2
+# copies) for the whole 30 s, through at least one of the HPA's samples, which come every 15 s. At each commit Delivery
+# reads the round.
 # A backlog Delivery could read lasted only while the tool was sending: Delivery skips the tool's records (they carry no
 # type header) without calling its handler, about 225,000 a second with 2 copies, so the lag fell to 0 in the second or
 # two between rounds while the tool's next JVM started. Three rounds took about the HPA's 15 s, so its samples kept
