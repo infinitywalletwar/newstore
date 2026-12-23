@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PagedResult, VideoSummary } from '../../api/models';
 import { SearchBox } from '../../app/SearchBox';
@@ -46,6 +46,9 @@ const fortyFive = (api: FakeApi) =>
     const ids = Array.from({ length: n < 3 ? 20 : 5 }, (_, i) => video(`p${n}-${i}`));
     return json(request.search.has('sort') ? page([]) : page(ids, { page: n, total: 45 }));
   });
+
+/** Lets a `setTimeout(0)` run, such as the fake observer's first report. */
+const aTick = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 /**
  * jsdom has no IntersectionObserver. This one says an element is in view once `show` put it there, and, as a browser
@@ -372,6 +375,8 @@ describe('home page', () => {
     fortyFive(api);
     renderPage(<HomePage />);
     expect(await screen.findAllByTestId('video-card')).toHaveLength(20);
+    // The observer's first report says the button is out of view: nothing may be asked for then.
+    await aTick();
     expect(gridCalls(api)).toHaveLength(1);
 
     viewport.show(screen.getByTestId('load-more'));
@@ -422,6 +427,28 @@ describe('home page', () => {
     const last = gridCalls(api).at(-1);
     expect(last?.search.get('q')).toBe('');
     expect(last?.search.has('category')).toBe(false);
+  });
+
+  it('A_failed_next_page_is_not_pressed_again_by_scrolling', async () => {
+    const viewport = fakeViewport();
+    const api = fakeApi();
+    fortyFive(api);
+    renderPage(<HomePage />);
+    expect(await screen.findAllByTestId('video-card')).toHaveLength(20);
+    // Page 2 waits until the page shows it on its way, as on a real network, then fails; any later call fails too.
+    const pageTwo = api.hold('GET /api/videos');
+    api.on('GET /api/videos', problem(503));
+
+    viewport.show(screen.getByTestId('load-more'));
+    expect((await pageTwo.request).search.get('page')).toBe('2');
+    await waitFor(() => expect(screen.getByTestId('load-more')).toBeDisabled());
+    pageTwo.respond(problem(503));
+
+    // The button is still in view: a new observer would report it at once and ask again, in a loop.
+    await waitFor(() => expect(screen.getByTestId('load-more')).toHaveTextContent('Try again'));
+    await aTick();
+    await aTick();
+    expect(gridCalls(api).filter((request) => request.search.get('page') === '2')).toHaveLength(1);
   });
 
   it('A_failed_grid_shows_the_pages_error_state_as_before', async () => {
