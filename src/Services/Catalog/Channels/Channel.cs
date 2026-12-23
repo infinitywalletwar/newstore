@@ -5,6 +5,8 @@ public sealed class Channel
 {
     public const int NameMaxLength = 80;
 
+    public const int DescriptionMaxLength = 1000;
+
     public Guid Id { get; init; }
 
     public Guid CreatorId { get; init; }
