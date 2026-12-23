@@ -18,13 +18,14 @@ All three are lazy chunks. The home page changes in one thing: a card's channel 
 flowchart LR
     studio["/studio<br/>my videos, filtered"] -->|"a row's title, or Sell copies"| manage["/studio/videos/:id<br/>the video and its editions"]
     manage -->|"Studio (back link)"| studio
+    studio -->|"Watch (a published row)"| video
     manage -->|"View public page (published only)"| video["/videos/:id"]
     video -->|"the channel's name"| channel["/channels/:slug"]
     home["/"] -->|"a card's channel name"| channel
     channel -->|"a card's title"| video
 ```
 
-A creator opens the studio from the header, finds the video with the filters, and opens its management page by the row's title; a published row also has a "Sell copies" button to the same place. The management page's back link returns to `/studio`. The header's Studio link stays the current one on `/studio/videos/:id`, and Videos on `/channels/:slug` (`NavItem`'s `also`, `src/app/AppShell.tsx`).
+A creator opens the studio from the header, finds the video with the filters, and opens its management page by the row's title; a published row also has a "Sell copies" button to the same place and "Watch", straight to its public page. The management page's back link returns to `/studio`. The header's Studio link stays the current one on `/studio/videos/:id`, and Videos on `/channels/:slug` (`NavItem`'s `also`, `src/app/AppShell.tsx`).
 
 There is no "My channel" link: no API tells the app whether the user has a channel or what its slug is (`backend-gaps.md`).
 
@@ -55,7 +56,7 @@ Catalog's copy follows Inventory "by about a pass interval plus a relay interval
 - After **change** and **end sale**: put Inventory's answer under `queries.creatorEdition(id).queryKey`. The row renders from it, so Catalog's lag does not show.
 - After a **refusal** that says the edition moved on (`edition-locked`, `sale-ended`): invalidate `queries.creatorEdition(id).queryKey`, so the row shows the new state.
 
-The gap this leaves: a creator who creates an edition, leaves the page and returns within about two seconds may not see it until the next load.
+The page also remembers the ids it created (in its own state), so a Refresh inside those two seconds, which does ask Catalog, keeps the new row. The gap this leaves: a creator who creates an edition, leaves the page and returns within about two seconds may not see it until the next load.
 
 `['editions', id]` is not under `['videos']` on purpose: invalidating the catalogue does not refetch Inventory, and the other way round.
 
@@ -87,21 +88,42 @@ The chip says "On sale" for Open and Locked, "Sold out" and "Sale ended" (`EDITI
 
 `problemTitle(error)` is the service's own sentence; the page decides by `isProblem(error, slug)` or the status.
 
-| Call      | Answer                                         | Where from (`EditionEndpoints.cs`) | What the page shows                                                                                                         |
-| --------- | ---------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| create    | 400 `validation`: `format`, `price`, `copies`  | 213-238                            | Each message at its field (`fieldErrors`). The form checks the same rules first, so this is the second line of defence.     |
-| create    | 400 `validation`: `videoId`                    | 73, 216-219                        | `edition-error` with the message: the video is gone.                                                                        |
-| create    | 403 `not-your-video`                           | 79                                 | `edition-error` with the title. The page already refuses a video that is not in `/api/me/videos`, so this is a race only.   |
-| create    | 409 `video-not-published`                      | 85-86                              | `edition-error` with the title. A draft's page has no "New edition" at all (`manage-draft` says why).                       |
-| create    | 503 `dependency-unavailable`                   | 68                                 | `edition-error`: "Could not create the edition. Try again." The form keeps its values.                                      |
-| change    | 400 `validation`: `price`, `copies`, `request` | 192-211                            | At the fields; `request` ("price or copies is required.") cannot happen: Save is disabled until a value changed.            |
-| change    | 409 `edition-locked`                           | 165                                | `edition-error` with the title; the row is read again and turns Locked; the form's fields are disabled, only Close is left. |
-| change    | 409 `sale-ended`                               | 164                                | The same, and the row turns Ended.                                                                                          |
-| end sale  | 200, also the second time                      | 179-189                            | The row turns Ended, a toast says so.                                                                                       |
-| any write | 404 `not-found`, 403 `not-your-edition`        | 41, 48                             | The title, in the dialog that sent it (`edition-error`, `end-sale-error`).                                                  |
-| copies    | 404, 403                                       | 114-117                            | `copies-error` with the title.                                                                                              |
-| any       | 401                                            | the gateway                        | Nothing from the page: the shell's session notice (ARCHITECTURE.md, "Auth and the guard").                                  |
-| any       | 5xx, or no answer                              |                                    | The page's own sentence ("Could not … Try again."), never a raw status.                                                     |
+| Call      | Answer                                         | Where from (`EditionEndpoints.cs`) | What the page shows                                                                                                                                                                                      |
+| --------- | ---------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| create    | 400 `validation`: `format`, `price`, `copies`  | 213-238                            | Each message at its field (`fieldErrors`). The form checks the same rules first, so this is the second line of defence.                                                                                  |
+| create    | 400 `validation`: `videoId`                    | 73, 216-219                        | `edition-error` with the message: the video is gone.                                                                                                                                                     |
+| create    | 403 `not-your-video`                           | 79                                 | `edition-error` with the title. The page already refuses a video that is not in `/api/me/videos`, so this is a race only.                                                                                |
+| create    | 409 `video-not-published`                      | 85-86                              | `edition-error` with the title. A draft's page has no "New edition" at all (`manage-draft` says what the draft waits for).                                                                               |
+| create    | 503 `dependency-unavailable`                   | 68                                 | `edition-error`: "Could not create the edition. Try again." The form keeps its values.                                                                                                                   |
+| change    | 400 `validation`: `price`, `copies`, `request` | 192-211                            | At the fields; `request` ("price or copies is required.") cannot happen: Save is disabled until a value changed.                                                                                         |
+| change    | 409 `edition-locked`                           | 165                                | `edition-error` with the title; the row is read again and turns Locked; the form's fields are disabled, only Close is left.                                                                              |
+| change    | 409 `sale-ended`                               | 164                                | The same, and the row turns Ended.                                                                                                                                                                       |
+| end sale  | 200, also the second time                      | 179-189                            | The row turns Ended, a toast says so.                                                                                                                                                                    |
+| any write | 404 `not-found`, 403 `not-your-edition`        | 41, 48                             | The title, in the dialog that sent it (`edition-error`, `end-sale-error`).                                                                                                                               |
+| copies    | 404, 403                                       | 114-117                            | `copies-error` with the title.                                                                                                                                                                           |
+| any write | 401                                            | the gateway                        | Nothing from the page: the shell's session notice (ARCHITECTURE.md, "Auth and the guard").                                                                                                               |
+| any read  | 401                                            | the gateway                        | One sign-in state for the page ("Sign in to manage your videos."), whichever read met it: my videos, the list of editions or one edition. Never the ordinary error with a retry, which would fail again. |
+| any       | 5xx, or no answer                              |                                    | The page's own sentence ("Could not … Try again."), never a raw status.                                                                                                                                  |
+
+### A draft
+
+A draft's page reads no edition (Catalog answers 404 for a draft's). `manage-draft` says what the draft waits for, from the video's latest upload in `GET /api/me/uploads` (the studio has usually cached it):
+
+| The latest upload                           | What the page says                                 | What it offers                |
+| ------------------------------------------- | -------------------------------------------------- | ----------------------------- |
+| none                                        | "This video has no file yet."                      | a link to the studio          |
+| `Uploading`                                 | "Its upload stopped partway."                      | a link to the studio (resume) |
+| `Processing`                                | "Its file is being converted."                     | Check again                   |
+| `Published`, while Catalog still says Draft | "Its file is ready; the video is being published." | Check again                   |
+| `Failed`                                    | "Its file could not be processed."                 | a link to the studio          |
+| `Expired`                                   | "Its upload ended before it finished."             | a link to the studio          |
+| not loaded                                  | "Publish this video to sell copies of it."         | a link to the studio          |
+
+The fourth row is a real moment, not an error: Media publishes the upload, and Catalog publishes the video when it has consumed `VideoPublished` (ADR 0019). The studio shows "Sell copies" by the upload's status, so a click in that moment lands here; Check again reads my videos again.
+
+### Keyboard and focus in the dialogs
+
+Each dialog starts in its first field (the create form in Format, the change form in Price), the question before End sale on Cancel. Enter in a field sends the form; Escape closes. When a dialog closes, the focus returns to the button that opened it. Three actions remove that button, and then the focus goes where the page says (`Dialog`'s `fallbackFocus`), never to the top of the page: after End sale and after a refused change, to the edition's row; after the first edition, to the header's New edition. `src/pages/manage/DialogFocus.test.tsx` holds each of these, and they were also run in Chrome 159 through its debugging port (`.superpowers/sdd/creator-tools/screens/final/keyboard-in-chrome.json`, outside the worktree).
 
 A locked or sold-out row has no Edit button; `edition-locked-note` says why: "The price and the number of copies are fixed: the first copy was reserved on {date}." That is E-2 told before the creator tries.
 
@@ -144,63 +166,63 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 
 ### A video, managed (`src/pages/manage/`)
 
-| Id                     | Element                                                                    | Notes                                                   |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `manage-status`        | the video's status chip                                                    | Its text is Catalog's status: `Draft` or `Published`.   |
-| `manage-not-found`     | "No such video in your studio."                                            | The id is not in `/api/me/videos`.                      |
-| `manage-draft`         | why a draft cannot be sold                                                 | Instead of the editions; with a link to the studio.     |
-| `view-video-link`      | link to `/videos/{id}`                                                     | Published only.                                         |
-| `new-edition`          | New edition                                                                | Published only. The page's one primary action.          |
-| `refresh-editions`     | Refresh                                                                    | Reads the list and every edition again.                 |
-| `creator-edition`      | each edition's `<li>`, with `data-edition-id`, `data-format`, `data-state` | `data-state` is `Open`, `Locked`, `SoldOut` or `Ended`. |
-| `edition-state`        | the edition's chip                                                         | "On sale", "Sold out", "Sale ended".                    |
-| `edition-price`        | the price                                                                  | `Price`.                                                |
-| `edition-sold`         | the Sold tile                                                              | `copiesSold`.                                           |
-| `edition-left`         | the Left tile                                                              | `copiesLeft`, "of {copiesTotal}".                       |
-| `edition-held`         | the Held tile                                                              | Only while the sale runs and the number is above 0.     |
-| `edition-locked-note`  | why the price and the copies are fixed                                     | Locked and SoldOut rows.                                |
-| `edition-load-error`   | a row whose edition did not load                                           | With "Try again".                                       |
-| `edit-edition`         | Edit                                                                       | Open rows only.                                         |
-| `end-sale`             | End sale                                                                   | Every row but Ended.                                    |
-| `show-copies`          | Sold copies                                                                | Rows with `copiesSold` above 0.                         |
-| `edition-form`         | the create or change `<form>`                                              | In a `Dialog`.                                          |
-| `edition-format`       | the format `<select>`                                                      | Create only.                                            |
-| `edition-price-input`  | the price `<input>`                                                        |                                                         |
-| `edition-copies-input` | the copies `<input>`                                                       |                                                         |
-| `save-edition`         | the form's submit                                                          | "Create edition" or "Save".                             |
-| `cancel-edition`       | Cancel, or Close after a refusal                                           |                                                         |
-| `edition-error`        | the failed write's message                                                 | `role="alert"`.                                         |
-| `confirm-end-sale`     | End sale, in the confirm dialog                                            |                                                         |
-| `cancel-end-sale`      | Cancel, in the confirm dialog                                              | Has the focus when the dialog opens.                    |
-| `end-sale-error`       | the failed end's message                                                   | `role="alert"`.                                         |
-| `edition-copy`         | each sold copy                                                             | "#3" and when it was sold.                              |
-| `copies-error`         | the copies that did not load                                               | `role="alert"`.                                         |
+| Id                     | Element                                                                    | Notes                                                                                                                                 |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `manage-status`        | the video's status chip                                                    | Its text is Catalog's status: `Draft` or `Published`.                                                                                 |
+| `manage-not-found`     | "No such video in your studio."                                            | The id is not in `/api/me/videos`.                                                                                                    |
+| `manage-draft`         | what a draft waits for before it can be sold                               | Instead of the editions; a link to the studio, or Check again.                                                                        |
+| `view-video-link`      | link to `/videos/{id}`                                                     | Published only.                                                                                                                       |
+| `new-edition`          | New edition                                                                | Published only. The page's one primary action.                                                                                        |
+| `refresh-editions`     | Refresh                                                                    | Reads the list and every edition again.                                                                                               |
+| `creator-edition`      | each edition's `<li>`, with `data-edition-id`, `data-format`, `data-state` | `data-state` is `Open`, `Locked`, `SoldOut` or `Ended`. It can take the focus (`tabindex="-1"`): "Keyboard and focus in the dialogs". |
+| `edition-state`        | the edition's chip                                                         | "On sale", "Sold out", "Sale ended".                                                                                                  |
+| `edition-price`        | the price                                                                  | `Price`.                                                                                                                              |
+| `edition-sold`         | the Sold tile                                                              | `copiesSold`.                                                                                                                         |
+| `edition-left`         | the Left tile                                                              | `copiesLeft`, "of {copiesTotal}".                                                                                                     |
+| `edition-held`         | the Held tile                                                              | Only while the sale runs and the number is above 0.                                                                                   |
+| `edition-locked-note`  | why the price and the copies are fixed                                     | Locked and SoldOut rows.                                                                                                              |
+| `edition-load-error`   | a row whose edition did not load                                           | With "Try again".                                                                                                                     |
+| `edit-edition`         | Edit                                                                       | Open rows only.                                                                                                                       |
+| `end-sale`             | End sale                                                                   | Every row but Ended.                                                                                                                  |
+| `show-copies`          | Sold copies                                                                | Rows with `copiesSold` above 0.                                                                                                       |
+| `edition-form`         | the create or change `<form>`                                              | In a `Dialog`.                                                                                                                        |
+| `edition-format`       | the format `<select>`                                                      | Create only.                                                                                                                          |
+| `edition-price-input`  | the price `<input>`                                                        |                                                                                                                                       |
+| `edition-copies-input` | the copies `<input>`                                                       |                                                                                                                                       |
+| `save-edition`         | the form's submit                                                          | "Create edition" or "Save".                                                                                                           |
+| `cancel-edition`       | Cancel, or Close after a refusal                                           |                                                                                                                                       |
+| `edition-error`        | the failed write's message                                                 | `role="alert"`.                                                                                                                       |
+| `confirm-end-sale`     | End sale, in the confirm dialog                                            |                                                                                                                                       |
+| `cancel-end-sale`      | Cancel, in the confirm dialog                                              | Has the focus when the dialog opens.                                                                                                  |
+| `end-sale-error`       | the failed end's message                                                   | `role="alert"`.                                                                                                                       |
+| `edition-copy`         | each sold copy                                                             | "#3" and when it was sold.                                                                                                            |
+| `copies-error`         | the copies that did not load                                               | `role="alert"`.                                                                                                                       |
 
 ### The studio's list (`src/pages/studio/`), added
 
-| Id                | Element                                        | Notes                                                                              |
-| ----------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `studio-search`   | the search `<input>`                           |                                                                                    |
-| `studio-filter`   | the status `SegmentedControl`                  | Radios named "All 7", "Draft 2", …; each pill has `data-value` and `[data-count]`. |
-| `studio-sort`     | the sort `<select>`                            | Values `newest` and `title`.                                                       |
-| `studio-count`    | "3 of 7 videos"                                | Replaces the plain count when a filter is on.                                      |
-| `studio-no-match` | nothing matches the filters                    |                                                                                    |
-| `clear-filters`   | Clear filters                                  | Inside `studio-no-match`.                                                          |
-| `manage-link`     | the row's title, a link to its management page | Every row.                                                                         |
-| `sell-link`       | Sell copies                                    | Published rows: the same address.                                                  |
-| `view-video-link` | Watch                                          | Published rows: `/videos/{id}`.                                                    |
+| Id                | Element                                        | Notes                                                                                                                                    |
+| ----------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `studio-search`   | the search `<input>`                           |                                                                                                                                          |
+| `studio-filter`   | the status `SegmentedControl`                  | Radios named "All 7", "Draft 2", …; each pill has `data-value` and `[data-count]`. One line that scrolls sideways (`overflow="scroll"`). |
+| `studio-sort`     | the sort `<select>`                            | Values `newest` and `title`.                                                                                                             |
+| `studio-count`    | "3 of 7 videos"                                | Replaces the plain count when a filter is on; a Clear filters button stands beside it then.                                              |
+| `studio-no-match` | nothing matches the filters                    |                                                                                                                                          |
+| `clear-filters`   | Clear filters                                  | Inside `studio-no-match`.                                                                                                                |
+| `manage-link`     | the row's title, a link to its management page | Every row.                                                                                                                               |
+| `sell-link`       | Sell copies                                    | Published rows: the same address.                                                                                                        |
+| `view-video-link` | Watch                                          | Published rows: `/videos/{id}`.                                                                                                          |
 
 ### A channel (`src/pages/channel/`) and the links to it
 
-| Id                    | Element                                 | Notes                                              |
-| --------------------- | --------------------------------------- | -------------------------------------------------- |
-| `channel-title`       | the channel's name, the page's `<h1>`   | `channel-name` is taken: it is the studio's input. |
-| `channel-about`       | the channel's description               | Absent when the description is empty.              |
-| `channel-video-count` | "24 videos"                             | `videos.total`.                                    |
-| `channel-not-found`   | "No such channel."                      | A 404.                                             |
-| `channel-first-page`  | link to the first page                  | On a page number past the last one.                |
-| `video-card`          | each video                              | The shared card, with no `channel-link` here.      |
-| `channel-link`        | a channel's name that leads to its page | On a home card (done) and on the video page.       |
+| Id                    | Element                                 | Notes                                                                                                                |
+| --------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `channel-title`       | the channel's name, the page's `<h1>`   | `channel-name` is taken: it is the studio's input.                                                                   |
+| `channel-about`       | the channel's description               | Absent when the description is empty.                                                                                |
+| `channel-video-count` | "24 videos"                             | `videos.total`.                                                                                                      |
+| `channel-not-found`   | "No such channel."                      | A 404.                                                                                                               |
+| `channel-first-page`  | link to the first page                  | On a page number past the last one.                                                                                  |
+| `video-card`          | each video                              | The shared card, with no `channel-link` here.                                                                        |
+| `channel-link`        | a channel's name that leads to its page | On a home card, on the video page, and once per row of My copies (from the read of the video the row already makes). |
 
 ## The mock
 
