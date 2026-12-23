@@ -66,13 +66,13 @@ const GENERAL: Message = {
  * a draft whose file is being converted is not told to upload it, and one whose file is ready, in the moment before
  * Catalog publishes it, is told to look again instead of being sent back to the studio.
  *
- * `onCheckAgain` reads my videos again; this reads the uploads again with it.
+ * `onCheckAgain` reads the video again; this reads the uploads again with it.
  */
 export function DraftNotice({ video, onCheckAgain }: { video: MyVideo; onCheckAgain: () => Promise<unknown> }) {
   const uploads = useQuery(queries.myUploads());
   const upload = uploads.data?.find((u) => u.videoId === video.id);
   const message = uploads.data ? MESSAGES[upload?.status ?? 'None'] : GENERAL;
-  const checking = useIsFetching({ queryKey: queries.myVideos().queryKey }) > 0 || uploads.isFetching;
+  const checking = useIsFetching({ queryKey: queries.myVideo(video.id).queryKey }) > 0 || uploads.isFetching;
 
   const action: ReactNode =
     message.studio === null ? (

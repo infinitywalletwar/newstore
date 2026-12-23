@@ -1,9 +1,8 @@
 import type { ReactNode, Ref } from 'react';
-import type { CreatorEdition } from '../../api/models';
+import type { MyEdition } from '../../api/models';
 import {
   canEdit,
   canEndSale,
-  copiesHeld,
   EDITION_STATE_LABELS,
   editionState,
   type EditionState,
@@ -12,18 +11,17 @@ import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { formatDate, formatLabel, formatPrice } from '../../ui/format';
-import { RefreshIcon } from '../../ui/icons';
-import { Notice } from '../../ui/Notice';
 import { Price } from '../../ui/Price';
 import { Skeleton } from '../../ui/Skeleton';
 import { StatTile } from '../../ui/StatTile';
 import { EDITION_STATE, StatusChip } from '../../ui/StatusChip';
 
 /**
- * The figures: two to a line on a phone (a tile a third as wide would cut "1000 of 1000"), three from `sm` up, in
- * columns of the same width in every row, so Sold, Left and Held line up down the list.
+ * The figures: two to a line on a phone (a tile a third as wide would cut "1000 of 1000"), four from `sm` up, in
+ * columns of the same width in every row, so Sold, Left, Test revenue and Held line up down the list. Held, the one
+ * that can be absent, is last.
  */
-const FIGURES = 'grid grid-cols-2 gap-2 sm:max-w-2xl sm:grid-cols-3 sm:gap-3';
+const FIGURES = 'grid grid-cols-2 gap-2 sm:max-w-3xl sm:grid-cols-4 sm:gap-3';
 /** The footer: why the edition is as it is, then the actions; one above the other on a phone. */
 const FOOTER =
   'flex flex-col gap-3 border-t border-line px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5';
@@ -32,7 +30,7 @@ const ENDED_SURFACE = 'rounded-lg border border-dashed border-line';
 const NOTE = 'text-sm text-ink-muted';
 
 export interface EditionRowProps {
-  edition: CreatorEdition;
+  edition: MyEdition;
   onEdit: () => void;
   onEndSale: () => void;
   onShowCopies: () => void;
@@ -42,12 +40,11 @@ export interface EditionRowProps {
 
 /**
  * One edition, as its creator sees it, from Inventory's answer only. The format and the state lead, the price is the
- * large figure, then what was sold, what is left and what buyers hold, and at the end what the state allows: Edit
- * while nobody reserved a copy, End sale until it ended, Sold copies once one was sold.
+ * large figure, then what was sold, what is left, the test revenue and what buyers hold, and at the end what the state
+ * allows: Edit while nobody reserved a copy, End sale until it ended, Sold copies once one was sold.
  */
 export function EditionRow({ edition, onEdit, onEndSale, onShowCopies, ref }: EditionRowProps) {
   const state = editionState(edition);
-  const held = copiesHeld(edition);
   const label = formatLabel(edition.format);
   const ended = state === 'Ended';
   // After each button's words, which edition it acts on, for a screen reader: two DVD editions differ by their price.
@@ -78,8 +75,10 @@ export function EditionRow({ edition, onEdit, onEndSale, onShowCopies, ref }: Ed
             value={edition.copiesLeft}
             hint={`of ${edition.copiesTotal}`}
           />
-          {held !== null && held > 0 && (
-            <StatTile data-testid="edition-held" label="Held" value={held} hint="in checkout" />
+          <StatTile data-testid="edition-revenue" label="Test revenue" value={formatPrice(edition.revenue)} />
+          {/* Inventory counts them after the sale ended too: a buyer who reserved before the end still pays. */}
+          {edition.copiesHeld > 0 && (
+            <StatTile data-testid="edition-held" label="Held" value={edition.copiesHeld} hint="in checkout" />
           )}
         </dl>
       </div>
@@ -124,7 +123,7 @@ export function EditionRow({ edition, onEdit, onEndSale, onShowCopies, ref }: Ed
 }
 
 /** Why the edition is as it is: what can still change, since when it is fixed, or when the sale ended. */
-function StateNote({ edition, state }: { edition: CreatorEdition; state: EditionState }) {
+function StateNote({ edition, state }: { edition: MyEdition; state: EditionState }) {
   const date = (iso: string): ReactNode => (
     <time dateTime={iso} className="text-ink">
       {formatDate(iso)}
@@ -143,24 +142,6 @@ function StateNote({ edition, state }: { edition: CreatorEdition; state: Edition
   return <p className={NOTE}>The price and the copies can change until the first copy is reserved.</p>;
 }
 
-/** A row whose edition did not load. The other rows stay; this one can be read again by itself. */
-export function EditionRowFailed({ onRetry, retrying }: { onRetry: () => void; retrying: boolean }) {
-  return (
-    <Notice
-      tone="danger"
-      data-testid="edition-load-error"
-      action={
-        <Button loading={retrying} leading={<RefreshIcon className="size-4" />} onClick={onRetry}>
-          Try again
-        </Button>
-      }
-    >
-      <p className="font-semibold">This edition did not load.</p>
-      <p className="mt-0.5 text-ink-muted">Inventory did not answer for it. The other editions are as listed.</p>
-    </Notice>
-  );
-}
-
 /** The shape of an `EditionRow`, so the list does not jump when an edition arrives. */
 export function EditionRowSkeleton() {
   return (
@@ -174,6 +155,7 @@ export function EditionRowSkeleton() {
           <Skeleton className="h-8 w-24" />
         </div>
         <div className={FIGURES}>
+          <Skeleton className="h-16" />
           <Skeleton className="h-16" />
           <Skeleton className="h-16" />
         </div>

@@ -13,9 +13,9 @@ export type FieldMessages = Partial<Record<EditionField, string>>;
 const COPIES_RULE = `Copies must be a whole number from 1 to ${MAX_EDITION_COPIES.toLocaleString('en-US')}.`;
 
 /**
- * A price as Inventory would keep it (design note, "The form mirrors the service"): 0 or more, which the service checks,
- * and at most two decimals and 99,999,999.99, which only the `numeric(10,2)` column decides: it would round 4.999 to
- * 5.00 without a word and fail on 100,000,000.
+ * A price as Inventory accepts it (design note, "The form mirrors the service"): 0 or more, at most two decimals and at
+ * most 99,999,999.99, the most its `numeric(10,2)` column holds. Inventory refuses each with a 400 at `price`
+ * (`ValidatePrice`); the form says it first, in the creator's words.
  */
 export function readPrice(text: string): Reading {
   const value = text.trim();

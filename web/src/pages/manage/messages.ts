@@ -50,5 +50,17 @@ export function copiesErrorMessage(error: unknown): string {
     : 'Could not load the sold copies.';
 }
 
+/**
+ * What `edit-video-error` says after a failed edit of the video, or null when the fields say it all. A validation
+ * message for a field the form does not have (`request`: "title or description is required.") is said here.
+ */
+export function videoErrorMessage(error: unknown): string | null {
+  if (isProblem(error, 'validation')) {
+    const others = Object.entries(fieldErrors(error)).filter(([field]) => field !== 'title' && field !== 'description');
+    return others.length > 0 ? others.map(([, message]) => message).join(' ') : null;
+  }
+  return writeErrorMessage(error, 'Could not save the video. Try again.');
+}
+
 /** "1 copy", "60 copies". */
 export const copiesCount = (count: number): string => (count === 1 ? '1 copy' : `${count} copies`);

@@ -2,10 +2,26 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { json, problem } from '../../test/fake-api';
-import { CREATE, edition, EDITION, fakeStudio, LIST, listed, OPEN, renderManage, rowOf } from './fixtures';
+import {
+  CREATE,
+  edition,
+  fakeStudio,
+  MY_EDITIONS,
+  myEditions,
+  OPEN,
+  renderManage,
+  rowOf,
+  writeAnswer,
+} from './fixtures';
 
-/** What Inventory answers to the form below. */
-const CREATED = edition('e-new', { format: 'Dvd', price: 19.99, copiesTotal: 100, copiesLeft: 100 });
+/** The edition Inventory makes from the form below: the newest, so first in its list. */
+const CREATED = edition('e-new', {
+  format: 'Dvd',
+  price: 19.99,
+  copiesTotal: 100,
+  copiesLeft: 100,
+  createdAt: '2026-12-22T12:00:00Z',
+});
 
 const priceInput = () => screen.getByTestId('edition-price-input');
 const copiesInput = () => screen.getByTestId('edition-copies-input');
@@ -27,10 +43,9 @@ async function retype(user: UserEvent, input: HTMLElement, value: string) {
 }
 
 describe('creating an edition', () => {
-  it('Creating_an_edition_posts_it_and_lists_it_without_asking_catalog_again', async () => {
+  it('Creating_an_edition_posts_it_and_reads_my_editions_again', async () => {
     const api = fakeStudio([OPEN]);
-    api.on(CREATE, json(CREATED, 201));
-    api.on(EDITION(CREATED.id), json(CREATED));
+    api.on(CREATE, json(writeAnswer(CREATED), 201));
     const { user } = renderManage();
 
     await user.click(await screen.findByTestId('new-edition'));
@@ -47,24 +62,26 @@ describe('creating an edition', () => {
     await user.selectOptions(format, 'Dvd');
     await user.type(priceInput(), '19.99');
     await user.type(copiesInput(), '100');
+    // Inventory has the new edition from the moment it answers the POST: its list is read again at once.
+    api.on(MY_EDITIONS, myEditions([CREATED, OPEN]));
     await user.click(screen.getByTestId('save-edition'));
 
     expect(await rowOf(CREATED.id)).toHaveAttribute('data-state', 'Open');
     expect(api.calls(CREATE).map((r) => r.body)).toEqual([{ videoId: 'v1', format: 'Dvd', price: 19.99, copies: 100 }]);
     expect(screen.queryByTestId('edition-form')).toBeNull();
     expect(await screen.findByText('Edition created')).toBeInTheDocument();
-    expect(screen.getAllByTestId('creator-edition').map((r) => r.dataset.editionId)).toEqual([OPEN.id, CREATED.id]);
-    // Catalog's copy follows Inventory by about two seconds: asking it again now would drop the new edition.
-    expect(api.calls(LIST)).toHaveLength(1);
+    // Inventory's order: newest first.
+    expect(screen.getAllByTestId('creator-edition').map((r) => r.dataset.editionId)).toEqual([CREATED.id, OPEN.id]);
+    expect(api.calls(MY_EDITIONS)).toHaveLength(2);
   });
 
   it('The_first_edition_is_created_from_the_empty_state', async () => {
     const api = fakeStudio([]);
-    api.on(CREATE, json(CREATED, 201));
-    api.on(EDITION(CREATED.id), json(CREATED));
+    api.on(CREATE, json(writeAnswer(CREATED), 201));
     const { user } = renderManage();
 
     await fillTheForm(user);
+    api.on(MY_EDITIONS, myEditions([CREATED]));
     await user.click(screen.getByTestId('save-edition'));
 
     expect(await rowOf(CREATED.id)).toHaveAttribute('data-format', 'Dvd');
@@ -73,27 +90,40 @@ describe('creating an edition', () => {
     expect(screen.getAllByTestId('new-edition')).toHaveLength(1);
   });
 
-  it('A_new_edition_stays_listed_until_catalog_has_it', async () => {
+  it('The_dialog_stays_busy_until_the_list_has_the_new_edition', async () => {
     const api = fakeStudio([OPEN]);
-    api.on(CREATE, json(CREATED, 201));
-    api.on(EDITION(CREATED.id), json(CREATED));
+    api.on(CREATE, json(writeAnswer(CREATED), 201));
     const { user } = renderManage();
     await fillTheForm(user);
+
+    const reread = api.hold(MY_EDITIONS);
     await user.click(screen.getByTestId('save-edition'));
+    await reread.request;
+    // Created, and the list is on its way: the dialog waits for it, so the row is there when the dialog closes.
+    expect(screen.getByTestId('save-edition')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('Edition created')).toBeNull();
+
+    reread.respond(myEditions([CREATED, OPEN]));
+    await waitFor(() => expect(screen.queryByTestId('edition-form')).toBeNull());
+    expect(await rowOf(CREATED.id)).toHaveAttribute('data-state', 'Open');
+  });
+
+  it('An_edition_created_a_moment_ago_is_listed_after_a_reload', async () => {
+    const api = fakeStudio([OPEN]);
+    api.on(CREATE, json(writeAnswer(CREATED), 201));
+    const first = renderManage();
+    await fillTheForm(first.user);
+    api.on(MY_EDITIONS, myEditions([CREATED, OPEN]));
+    await first.user.click(screen.getByTestId('save-edition'));
     await rowOf(CREATED.id);
 
-    // A refresh before Catalog caught up: its list has no new edition yet, and the row stays.
-    await user.click(screen.getByTestId('refresh-editions'));
-    await waitFor(() => expect(api.calls(LIST)).toHaveLength(2));
-    await waitFor(() => expect(screen.getByTestId('refresh-editions')).toBeEnabled());
-    expect(await rowOf(CREATED.id)).toHaveAttribute('data-state', 'Open');
+    // A reload: a new page with an empty cache, a moment after the create. Inventory's list has it; nothing the
+    // page remembered is needed.
+    first.unmount();
+    renderManage();
 
-    // Once Catalog lists it, it is one row, not two.
-    api.on(LIST, json([OPEN, CREATED].map(listed)));
-    await user.click(screen.getByTestId('refresh-editions'));
-    await waitFor(() => expect(api.calls(LIST)).toHaveLength(3));
-    await waitFor(() => expect(screen.getByTestId('refresh-editions')).toBeEnabled());
-    expect(screen.getAllByTestId('creator-edition').map((r) => r.dataset.editionId)).toEqual([OPEN.id, CREATED.id]);
+    expect(await rowOf(CREATED.id)).toHaveAttribute('data-state', 'Open');
+    expect(screen.getAllByTestId('creator-edition')).toHaveLength(2);
   });
 
   it('The_form_refuses_a_price_or_copies_the_service_would_refuse', async () => {
@@ -210,7 +240,6 @@ describe('creating an edition', () => {
 
   it('Create_is_busy_while_it_is_sent_and_cannot_be_sent_twice', async () => {
     const api = fakeStudio([OPEN]);
-    api.on(EDITION(CREATED.id), json(CREATED));
     const held = api.hold(CREATE);
     const { user } = renderManage();
     await fillTheForm(user);
@@ -225,7 +254,7 @@ describe('creating an edition', () => {
     fireEvent.submit(screen.getByTestId('edition-form'));
     expect(api.calls(CREATE)).toHaveLength(1);
 
-    held.respond(json(CREATED, 201));
+    held.respond(json(writeAnswer(CREATED), 201));
     await waitFor(() => expect(screen.queryByTestId('edition-form')).toBeNull());
     expect(api.calls(CREATE)).toHaveLength(1);
   });

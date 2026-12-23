@@ -31,6 +31,25 @@ export interface OpenedChannel extends Channel {
   description: string;
 }
 
+/**
+ * `GET /api/me/channel` and the answer of `PATCH /api/me/channel` (Catalog's `MyChannel`): the signed-in user's own
+ * channel, read straight from Catalog's database. A user without one gets 404 `no-channel`.
+ */
+export interface MyChannel extends Channel {
+  description: string;
+  createdAt: string;
+}
+
+/** `PATCH /api/me/channel` (Catalog's `UpdateChannelRequest`): a field left out stays. No slug: an address never changes. */
+export interface ChannelChange {
+  name?: string;
+  description?: string;
+}
+
+/** Catalog's limits for a channel's text, on open and on change (`Channel.NameMaxLength`, `Channel.DescriptionMaxLength`). */
+export const CHANNEL_NAME_MAX = 80;
+export const CHANNEL_DESCRIPTION_MAX = 1000;
+
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;
@@ -78,15 +97,15 @@ export type EditionFormat = (typeof EDITION_FORMATS)[number];
 export const MAX_EDITION_COPIES = 10_000;
 
 /**
- * The largest price the column holds: `numeric(10,2)` (InventoryDbContext). Inventory's own validation only refuses a
- * negative price. PostgreSQL rounds a value with more decimals to the column's scale and raises an error for one with
- * too many digits before the point (its manual, "Arbitrary Precision Numbers"), so the form stops both first.
+ * The largest price Inventory accepts: `EditionEndpoints.MaxPrice`, the most the column `numeric(10,2)` holds. Inventory
+ * refuses a larger price, a negative one and one with more than two decimals with a 400 at `price` (`ValidatePrice`);
+ * the form checks the same rules first.
  */
 export const MAX_EDITION_PRICE = 99_999_999.99;
 
 /**
- * An edition as Inventory holds it (`EditionResponse`): what its creator manages. `GET /api/editions/{id}` and the
- * answer of every write. Catalog's `Edition` above is a copy of part of this that follows about two seconds later.
+ * An edition as Inventory holds it (`EditionResponse`): the answer of every write to an edition. Catalog's `Edition`
+ * above is a copy of part of this that follows about two seconds later.
  */
 export interface CreatorEdition {
   id: string;
@@ -103,6 +122,43 @@ export interface CreatorEdition {
   lockedAt: string | null;
   /** When the creator ended the sale. Final. */
   endedAt: string | null;
+}
+
+/** Where an edition's sale is, as Inventory names it in `GET /api/me/editions` (`MyEditionResponse.State`). */
+export type MyEditionState = 'OnSale' | 'SoldOut' | 'SaleEnded';
+
+/**
+ * One of my editions with the figures only its creator sees (`GET /api/me/editions`, Inventory's `MyEditionResponse`).
+ * Every figure is Inventory's own, read when the list is asked for.
+ */
+export interface MyEdition {
+  id: string;
+  videoId: string;
+  format: string;
+  price: number;
+  copiesTotal: number;
+  /** Copies nobody holds: a buyer can reserve one now. 0 once the sale has ended. */
+  copiesLeft: number;
+  /** Copies reserved and not paid for yet. Still counted after the sale ended: those buyers keep their copy. */
+  copiesHeld: number;
+  /** Copies sold: reservations confirmed after the buyer's payment succeeded, each with its copy number. */
+  copiesSold: number;
+  /** `copiesSold × price`, worked out by Inventory: the README's "test revenue" (ADR 0038). */
+  revenue: number;
+  state: MyEditionState;
+  /** Inventory's PATCH would change the price and the copies: no copy was ever reserved and the sale runs (E-2). */
+  canChange: boolean;
+  createdAt: string;
+  /** When the first copy was reserved. From then on the price and the number of copies are fixed. */
+  lockedAt: string | null;
+  /** When the creator ended the sale. Final. */
+  endedAt: string | null;
+}
+
+/** `GET /api/me/editions?videoId=`: my editions, newest first, and Inventory's sums over them. */
+export interface MyEditions {
+  editions: MyEdition[];
+  totals: { copiesSold: number; revenue: number };
 }
 
 /** `POST /api/editions` (Inventory's `CreateEditionRequest`). The creator is the token's subject. */
@@ -162,6 +218,26 @@ export interface MyVideo {
   publishedAt: string | null;
   thumbnailUrl: string | null;
 }
+
+/**
+ * `GET /api/me/videos/{id}` (Catalog's `MyVideoDetails`): one of my videos in any status, a draft included, read
+ * straight from Catalog's database. Someone else's video is a 404, as an unknown id is.
+ */
+export interface MyVideoDetails extends MyVideo {
+  description: string;
+  durationSeconds: number;
+  playbackUrl: string | null;
+}
+
+/** `PATCH /api/videos/{id}` (Catalog's `UpdateVideoRequest`): a field left out stays as it is. */
+export interface VideoChange {
+  title?: string;
+  description?: string;
+}
+
+/** Catalog's limits for a video's text, on create and on change (`Video.TitleMaxLength`, `Video.DescriptionMaxLength`). */
+export const VIDEO_TITLE_MAX = 120;
+export const VIDEO_DESCRIPTION_MAX = 5000;
 
 export type UploadStatus = 'Uploading' | 'Processing' | 'Published' | 'Failed' | 'Expired';
 
