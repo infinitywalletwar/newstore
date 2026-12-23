@@ -22,6 +22,10 @@
 # runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
 # unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
 #
+# And report_burst_p99 (lib.sh), with which kind-smoke prints the burst's p99 against its bound of 8 s: a warning that
+# names the runner's cloud and CPU when it is at or over, a warning when the summary cannot be read, and never a
+# failure. Checked on summary exports written here, in k6's format.
+#
 # And apply_within_quota (deploy/kind/lib.sh), with which kind-smoke's check pods wait out newstore's quota: a pod that
 # the quota refuses is tried again until a bound, any other error fails at once. Checked against a stand-in for kubectl.
 #
@@ -175,6 +179,41 @@ expect_cloud "$setup/other.json" Elsewhere blocks
 expect_cloud "$setup/none.json" "" blocks
 expect_cloud "$setup/broken.json" "" blocks
 expect_cloud "$setup/missing.json" "" blocks
+
+echo "== report_burst_p99: kind's burst p99 against its bound, a warning when over, never a failure"
+# A summary as k6 --summary-export writes it: each Trend's statistics, in milliseconds, under .metrics[<name>]
+# (grafana/k6:2.4.0, seen in this pull request's first CI run).
+summary_export() { # <file> <the burst's reserve p99 in ms>
+    jq -n --argjson p "$2" '{ root_group: {}, metrics: { "http_req_duration{name:reserve}":
+        { med: 1, "p(95)": 2, "p(99)": $p, max: 9000, thresholds: { "p(99)>=0": false } } } }' > "$1"
+}
+summary_export "$setup/under.json" 2460.37
+summary_export "$setup/over.json" 8520.44
+summary_export "$setup/at.json" 8000
+echo '{"root_group": {}, "metrics": {}}' > "$setup/no-burst.json"
+# <what> <summary file> <a line it must print> <a warning it must print, or none>
+expect_report() {
+    local code=0
+    report_burst_p99 "$2" 8000 Azure "AMD EPYC 7763 64-Core Processor" > "$setup/out.txt" 2>&1 || code=$?
+    if [ "$code" -ne 0 ]; then
+        fail "$1: report_burst_p99 returned $code; it never fails, k6's exit code gates"
+    elif ! grep -qF "$3" "$setup/out.txt"; then
+        fail "$1: no line with '$3'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif [ "$4" = none ] && grep -q '^::warning' "$setup/out.txt"; then
+        fail "$1: it warned: $(grep '^::warning' "$setup/out.txt")"
+    elif [ "$4" != none ] && ! grep '^::warning' "$setup/out.txt" | grep -qF "$4"; then
+        fail "$1: no warning with '$4'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    else
+        echo "ok   $1: $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+expect_report "under the bound" "$setup/under.json" "the burst's reserve p99: 2460.4 ms, under its bound of 8000 ms" none
+expect_report "over the bound" "$setup/over.json" "the burst's reserve p99: 8520.4 ms, at or over its bound of 8000 ms" \
+    "8520.4 ms against BURST_P99_MS=8000 on a runner in Azure (AMD EPYC 7763 64-Core Processor)"
+# k6's rule is p(99)<8000, so 8000 itself is over.
+expect_report "at the bound" "$setup/at.json" "8000 ms, at or over its bound of 8000 ms" "8000 ms against BURST_P99_MS=8000"
+expect_report "no burst in the summary" "$setup/no-burst.json" "could not be read" "could not be read"
+expect_report "no summary at all" "$setup/missing.json" "could not be read" "could not be read"
 
 echo "== apply_within_quota: a pod the quota refuses is tried again, until a bound"
 # A stand-in for kubectl: refuses with the quota's message while the count in $setup/refusals is above 0, then accepts;
