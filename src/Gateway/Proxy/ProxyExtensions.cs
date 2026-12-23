@@ -35,6 +35,7 @@ public static class ProxyExtensions
             Route("editions-copies", "inventory", Policies.SignedIn, "GET", "/api/editions/{id}/copies"),
             Route("editions-update", "inventory", Policies.SignedIn, "PATCH", "/api/editions/{id}"),
             Route("editions-end-sale", "inventory", Policies.SignedIn, "POST", "/api/editions/{id}/end-sale"),
+            Route("my-editions", "inventory", Policies.SignedIn, "GET", "/api/me/editions"),
             Route("orders-create", "orders", Policies.SignedIn, "POST", "/api/orders", RateLimitPolicies.Checkout),
             Route("orders-read", "orders", Policies.SignedIn, "GET", "/api/orders/{id}"),
             Route("orders-pay", "orders", Policies.SignedIn, "POST", "/api/orders/{id}/pay", RateLimitPolicies.Checkout),

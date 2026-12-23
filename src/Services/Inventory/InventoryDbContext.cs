@@ -23,6 +23,9 @@ public class InventoryDbContext(DbContextOptions<InventoryDbContext> options) : 
             edition.Property(e => e.Version).IsRowVersion();
 
             edition.ToTable(t => t.HasCheckConstraint("ck_editions_copies_total", "copies_total BETWEEN 1 AND 10000"));
+
+            // GET /me/editions reads one creator's editions; without it PostgreSQL reads the whole table (MyEditionsPlanTests).
+            edition.HasIndex(e => e.CreatorId);
         });
 
         modelBuilder.Entity<Reservation>(reservation =>
