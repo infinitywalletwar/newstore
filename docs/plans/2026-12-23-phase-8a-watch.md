@@ -99,7 +99,7 @@ Names of classes, files and indexes inside these folders, the SQL of the keyset 
 
 ### Task A1: Community, the service's skeleton
 
-Issue #ISSUE-A1. Branch `phase-8/community-skeleton`. Lane M. Size M. It never touches the owner's Compose stack.
+Issue #274. Branch `phase-8/community-skeleton`. Lane M. Size M. It never touches the owner's Compose stack.
 
 **Files:**
 - Create: `src/Services/Community/` (`NewStore.Community.csproj`, `Program.cs`, `CommunityDbContext.cs`, `Problems.cs`, `Redis/RedisExtensions.cs`, `appsettings.json`, `appsettings.Development.json`, `Properties/launchSettings.json`, `Dockerfile`, `Migrations/`); `tests/Community.Tests/` (`NewStore.Community.Tests.csproj`, `AssemblyFixtures.cs`, `CommunityAppFactory.cs`, `HealthEndpointTests.cs`, `DatabaseCommandTests.cs`, `AuthSettingsTests.cs`, `RedisDownTests.cs`); `docs/adr/0039-community-is-one-service.md`
@@ -155,7 +155,7 @@ The numbers with Community come from CI: `compose-smoke` on this branch starts t
 
 ### Task A2: Community on the cluster
 
-Issue #ISSUE-A2. Branch `phase-8/community-chart`. Lane K. Size M. **Owns the Mac's cluster.** Starts after A1, #259 (autoscaling) and #233 (Phase 5 done) have merged; read the files below on `main` at that time. This plan read them on `origin/phase-5/autoscaling`.
+Issue #275. Branch `phase-8/community-chart`. Lane K. Size M. **Owns the Mac's cluster.** Starts after A1, #259 (autoscaling) and #233 (Phase 5 done) have merged; read the files below on `main` at that time. This plan read them on `origin/phase-5/autoscaling`.
 
 **Files:**
 - Create: `deploy/helm/services/community/` (`Chart.yaml`, `values.yaml`, `templates/all.yaml`: Catalog's three files with Community's values), `deploy/helm/tests/community.assert.jq`
@@ -201,7 +201,7 @@ Walkthrough: a flowchart of the namespace `newstore` with the new pods and each 
 
 ### Task A3: Catalog publishes snapshots of videos and channels
 
-Issue #ISSUE-A3. Branch `phase-8/catalog-snapshots`. Lane C. Size M.
+Issue #276. Branch `phase-8/catalog-snapshots`. Lane C. Size M.
 
 **Files:**
 - Create: `src/Shared/Contracts/Catalog/CatalogEvents.cs`, `VideoSnapshot.cs`, `ChannelSnapshot.cs`; `src/Services/Catalog/Snapshots/CatalogSnapshots.cs`, `SnapshotPass.cs`; `src/Services/Catalog/Videos/VideoVisibility.cs`; a migration `Snapshots`; `tests/Catalog.Tests/SnapshotTests.cs`, `SnapshotPassTests.cs`; `docs/adr/0042-catalog-publishes-snapshots.md`
@@ -261,7 +261,7 @@ Expected: all pass. Commit: `feat(catalog): a pass that publishes the rows whose
 
 ### Task A4: Community keeps videos and channels
 
-Issue #ISSUE-A4. Branch `phase-8/community-videos`. Lane M. Size S.
+Issue #277. Branch `phase-8/community-videos`. Lane M. Size S.
 
 **Files:**
 - Create: `src/Services/Community/Videos/` (the two entities, `VideoSnapshotHandler.cs`, `ChannelSnapshotHandler.cs`), a migration `VideosAndChannels`, `tests/Community.Tests/SnapshotHandlerTests.cs`
@@ -294,7 +294,7 @@ Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(co
 
 ### Task A5: Reactions
 
-Issue #ISSUE-A5. Branch `phase-8/reactions`. Lane M. Size M. Deeper walkthrough: this is the phase's "a counter under a burst".
+Issue #278. Branch `phase-8/reactions`. Lane M. Size M. Deeper walkthrough: this is the phase's "a counter under a burst".
 
 **Files:**
 - Create: `src/Services/Community/Reactions/` (the entity, the endpoints, the metrics), `src/Services/Community/Stats/` (`VideoStatsRow`, `VideoDailyStats`), a migration `Reactions`, `tests/Community.Tests/ReactionBurstTests.cs`, `ReactionTests.cs`, `VideoMeTests.cs`
@@ -347,7 +347,7 @@ Walkthrough, step by step: the transaction of one like, with its SQL; what Postg
 
 ### Task A6: Subscriptions and the feed
 
-Issue #ISSUE-A6. Branch `phase-8/subscriptions`. Lane M. Size M.
+Issue #279. Branch `phase-8/subscriptions`. Lane M. Size M.
 
 **Files:**
 - Create: `src/Services/Community/Subscriptions/` (the entity, the endpoints, the feed query, the cursor), a migration `Subscriptions`, `tests/Community.Tests/SubscriptionTests.cs`, `FeedTests.cs`
@@ -390,7 +390,7 @@ Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(co
 
 ### Task A7: Views
 
-Issue #ISSUE-A7. Branch `phase-8/views`. Lane M. Size M.
+Issue #280. Branch `phase-8/views`. Lane M. Size M.
 
 **Files:**
 - Create: `src/Services/Community/Views/` (the endpoint, the Redis memory and buffer, the flush with its loop, heartbeat and options, the metrics), a migration `ViewFlushes`, `tests/Community.Tests/ViewTests.cs`, `ViewFlushTests.cs`, `docs/adr/0041-views-through-redis-likes-as-rows.md`
@@ -435,7 +435,7 @@ Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(co
 
 ### Task A8: Stats reach Catalog
 
-Issue #ISSUE-A8. Lanes M, then C. **Two pull requests**, each within M: part 1 (`phase-8/stats-publisher`, body `Refs #ISSUE-A8`) after A7; part 2 (`phase-8/catalog-stats`, body `Closes #ISSUE-A8`) after part 1 and A9.
+Issue #281. Lanes M, then C. **Two pull requests**, each within M: part 1 (`phase-8/stats-publisher`, body `Refs #281`) after A7; part 2 (`phase-8/catalog-stats`, body `Closes #281`) after part 1 and A9.
 
 **Files, part 1 (Community):**
 - Create: `src/Shared/Contracts/Community/CommunityEvents.cs`, `VideoStats.cs`, `ChannelStats.cs`; `src/Services/Community/Stats/StatsPublisher.cs` (the pass and its loop); `tests/Community.Tests/StatsPublisherTests.cs`; `docs/adr/0040-counts-reach-catalog-as-a-snapshot.md`
@@ -494,7 +494,7 @@ Walkthrough (in each part, its half): a sequence diagram from a like to the numb
 
 ### Task A9: Categories, tags, filters and the richer card
 
-Issue #ISSUE-A9. Branch `phase-8/catalog-browse`. Lane C. Size M. After A3.
+Issue #282. Branch `phase-8/catalog-browse`. Lane C. Size M. After A3.
 
 **Files:**
 - Create: `src/Services/Catalog/Videos/VideoCategories.cs`, a migration `CategoriesAndTags`, `tests/Catalog.Tests/CategoryTests.cs`, `VideoFilterTests.cs`, `VideoIdsTests.cs`
@@ -529,7 +529,7 @@ Expected: `dotnet test --project tests/Catalog.Tests` passes; the existing `Vide
 
 ### Task A10: Related videos and search suggestions (can wait)
 
-Issue #ISSUE-A10. Branch `phase-8/related-and-suggest`. Lane C. Size S. Runs last in the stage. Dropping it breaks nothing: the web app hides "Up next" and the suggestions when these calls answer 404.
+Issue #283. Branch `phase-8/related-and-suggest`. Lane C. Size S. Runs last in the stage. Dropping it breaks nothing: the web app hides "Up next" and the suggestions when these calls answer 404.
 
 **Files:**
 - Create: `tests/Catalog.Tests/RelatedTests.cs`, `SuggestTests.cs`; a migration if the prefix search needs an index
@@ -551,7 +551,7 @@ Expected: `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(cata
 
 ### Task A11: The gateway's routes, limits and the viewer key
 
-Issue #ISSUE-A11. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to A9.
+Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to A9.
 
 **Files:**
 - Create: `src/Gateway/Proxy/ViewerKeyTransform.cs`, `tests/Gateway.Tests/ViewerKeyTests.cs`, `tests/smoke/views.sh`
@@ -605,7 +605,7 @@ README: the Gateway's row and the Rate limits paragraph name the new policies; t
 
 ### Task WA1: The shell, the search box, the card and the mock API
 
-Issue #ISSUE-WA1. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff passes about 500 lines, open the API layer and the mock as a first pull request (`Refs`) and the shell as the second (`Closes`).
+Issue #285. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff passes about 500 lines, open the API layer and the mock as a first pull request (`Refs`) and the shell as the second (`Closes`).
 
 **Files:**
 - Create: `web/src/app/SearchBox.tsx`, `SideNav.tsx` and their tests; `web/src/pages/feed/SubscriptionsPage.tsx` (a stub with its empty state; WA4 fills it)
@@ -657,7 +657,7 @@ Expected: the four specs pass in the pull request's browser job, unchanged. If a
 
 ### Task WA2: Home
 
-Issue #ISSUE-WA2. Branch `phase-8/web-home`. Lane W. Size M. After WA1.
+Issue #286. Branch `phase-8/web-home`. Lane W. Size M. After WA1.
 
 **Files:**
 - Create: `web/src/pages/home/CategoryChips.tsx`, `Shelf.tsx` and their tests
@@ -681,7 +681,7 @@ Expected: the four commands of WA1's step 2 pass; the four specs pass in CI. Com
 
 ### Task WA3: The Watch page
 
-Issue #ISSUE-WA3. Branch `phase-8/web-watch`. Lane W. Size M. After WA1.
+Issue #287. Branch `phase-8/web-watch`. Lane W. Size M. After WA1.
 
 **Files:**
 - Create: `web/src/pages/video/ChannelRow.tsx`, `Reactions.tsx`, `UpNext.tsx`, `useViewReport.ts` and their tests
@@ -709,7 +709,7 @@ Expected: the four commands pass; `video.spec.ts` passes unchanged in CI. Commit
 
 ### Task WA4: The channel page's tabs and the subscriptions feed
 
-Issue #ISSUE-WA4. Branch `phase-8/web-channel-feed`. Lane W. Size M. After WA1.
+Issue #288. Branch `phase-8/web-channel-feed`. Lane W. Size M. After WA1.
 
 **Files:**
 - Create: `web/src/pages/channel/ChannelTabs.tsx`, `ChannelAbout.tsx`, `web/src/pages/feed/Feed.tsx` and their tests
@@ -732,7 +732,7 @@ Expected: the four commands pass; the four specs pass in CI. Commit: `feat(web):
 
 ### Task EA: The stage's proofs
 
-Issue #ISSUE-EA. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to WA4. It uses neither the owner's Compose stack nor the Mac's cluster: every proof runs in CI on this branch.
+Issue #289. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to WA4. It uses neither the owner's Compose stack nor the Mac's cluster: every proof runs in CI on this branch.
 
 **Files:**
 - Create: `tests/e2e/social.spec.ts`, `tests/load/social.js`, `tests/smoke/community-down.sh`, `deploy/helm/services/community/values-load.yaml`
