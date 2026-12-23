@@ -96,7 +96,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
 - **E-4** As a creator, I can see each edition's sales: copies sold, copies left and test revenue.
   - Copies sold and copies left come from Inventory.
   - Test revenue is the sum of the prices of the edition's completed orders.
-  - The video's page in the studio shows each edition's copies sold, left and held and its test revenue, the video's totals, and each sold copy's number and time, all from Inventory's `GET /me/editions` (below).
+  - The video's page in the studio shows each edition's copies sold, left and held and its test revenue, and the video's totals, all from Inventory's `GET /me/editions` (below), and each sold copy's number and time from Inventory's `GET /editions/{id}/copies`.
   - The figures may lag behind real sales by a few seconds.
   - Until a sales read model exists, Inventory's `GET /me/editions` answers all of a creator's editions in one call. A copy is sold when its reservation is confirmed after the payment, and its test revenue is copies sold × price: the same number as the sum of completed orders, because the price is fixed from the first reservation and a completed order is never refunded (ADR 0038).
 
