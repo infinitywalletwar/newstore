@@ -3,7 +3,9 @@
 # trusting the pod network safe (ADR 0024's Phase 5 note; Review Focus 1).
 
 # The Deployment.
-first(.[] | select(.kind == "Deployment" and .metadata.name == "gateway")) | .spec.replicas == 2 # a Deployment gateway with 2 replicas
+first(.[] | select(.kind == "Deployment" and .metadata.name == "gateway")) | .spec | has("replicas") | not # the Deployment gateway names no replicas: its HorizontalPodAutoscaler owns the number of copies
+first(.[] | select(.kind == "HorizontalPodAutoscaler" and .metadata.name == "gateway")) | .spec == {scaleTargetRef: {apiVersion: "apps/v1", kind: "Deployment", name: "gateway"}, minReplicas: 2, maxReplicas: 3, metrics: [{type: "Resource", resource: {name: "cpu", target: {type: "Utilization", averageUtilization: 70}}}]} # an HPA keeps gateway at 2 to 3 copies, by CPU at 70 % of the request
+[.[] | select(.kind == "ScaledObject")] == [] # no ScaledObject: a workload has an HPA or a ScaledObject, never both
 first(.[] | select(.kind == "Deployment" and .metadata.name == "gateway")) | .spec.template.spec.containers[0].resources | .requests.memory == "256Mi" and .limits.memory == "256Mi" and (.requests | has("cpu")) and (.limits | has("cpu") | not) # 256 / 256 MiB, a CPU request and no CPU limit
 first(.[] | select(.kind == "Deployment" and .metadata.name == "gateway")) | .spec.template.spec.containers[0].image == "localhost:5001/newstore/gateway:check" # the image is gateway from the local registry
 first(.[] | select(.kind == "Deployment" and .metadata.name == "gateway")) | .spec.template.metadata.labels | .["newstore/redis-client"] == "true" and (has("newstore/postgres-client") | not) and (has("newstore/kafka-client") | not) # the pod is a Redis client, and no client of Postgres or Kafka

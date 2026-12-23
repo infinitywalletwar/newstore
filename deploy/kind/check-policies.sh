@@ -15,7 +15,8 @@
 # (paths.txt's header). Each pod also carries newstore/check=policies, which no policy reads, and a readiness probe
 # that always fails: a pod that is never ready receives no traffic from a Service that selects its labels.
 #
-# All the pods start at once, then each is read; the script prints the table and removes its pods, also when it fails.
+# All the pods start at once, once every autoscaler of newstore is at its minimum (they share its quota, below), then
+# each is read; the script prints the table and removes its pods, also when it fails.
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -105,6 +106,13 @@ while read -r caller callee verdict; do
     labels="$(labels_of "${caller%%/*}" "${caller#*/}")"
     echo "check-path-$n ${caller%%/*} $labels $callee $verdict $caller" >> "$work/lines.txt"
 done < "$kind_dir/paths.txt"
+
+# The probes in newstore ask up to 16 MiB each of the quota's headroom, about 944 MiB when all of them run at once, and an
+# autoscaler's extra copy takes 256 or 320 MiB of the same headroom: with orders at 3 the quota refused a probe (run
+# 50868801686). An HPA can add a copy for a service's start alone, with no load, and keeps it for its 300 s window. So the
+# probes start only when every autoscaler is back at its minimum, as k6.sh's Job does (ADR 0035).
+wait_for_autoscalers_at_minimum 420 \
+    || { echo "the probes need room in newstore's quota, which the autoscalers' extra copies still hold" >&2; exit 1; }
 
 while read -r pod ns labels callee verdict caller; do
     [ "$pod" = skip ] && continue

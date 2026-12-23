@@ -9,8 +9,11 @@ import http from 'k6/http';
 import { Counter } from 'k6/metrics';
 
 const ORIGIN = __ENV.ORIGIN || 'https://localhost:8443';
-const RATE = 50;
-const DURATION = '120s';
+// 50 a second for 120 s beside a rollout. deploy/kind/autoscaling-proof.sh asks for more, to make an HPA act.
+const RATE = Number(__ENV.RATE || '50');
+const DURATION = __ENV.DURATION || '120s';
+// Two VUs for each request a second carry the rate up to a mean latency of 2 s.
+const VUS = 2 * RATE;
 
 const serverErrors = new Counter('server_errors');
 
@@ -24,9 +27,8 @@ export const options = {
       timeUnit: '1s',
       duration: DURATION,
       // Every VU exists before the first request: k6 never has to make one in the middle of the run (tests/load/README.md, #102).
-      // 100 VUs carry 50 requests a second up to a mean latency of 2 s.
-      preAllocatedVUs: 100,
-      maxVUs: 100,
+      preAllocatedVUs: VUS,
+      maxVUs: VUS,
     },
   },
   thresholds: {
@@ -36,7 +38,7 @@ export const options = {
     http_req_failed: ['rate==0'],
     // A 5xx is counted on its own as well, so the summary says which kind of failure it was.
     server_errors: ['count==0'],
-    // k6 started every arrival the scenario asked for: 50 × 120 = 6,000 requests.
+    // k6 started every arrival the scenario asked for: 50 × 120 = 6,000 requests by default.
     dropped_iterations: ['count==0'],
   },
 };

@@ -137,34 +137,42 @@ check_the_api_server_memory() {
     fi
 }
 
-# The steady load of tests/load/rollout.js (50 searches a second for 120 s), from k6 in a container on the host's network,
-# through the front door at https://localhost:8443, as a browser comes in. Runs in the background:
-#   start_load <directory>   writes k6's output to <directory>/k6.txt and sets load_pid and load_started ($SECONDS)
+# The steady load of tests/load/rollout.js (50 searches a second for 120 s, unless a rate and a duration are given), from
+# k6 in a container on the host's network, through the front door at https://localhost:8443, as a browser comes in.
+# Runs in the background:
+#   start_load <directory> [<rate> <duration>]   writes k6's output to <directory>/k6.txt and sets load_pid and
+#                                                load_started ($SECONDS); e.g. start_load "$work" 200 330s
 #   finish_load              waits for k6, prints its summary and returns its exit code (99: a threshold failed)
 #   stop_load                stops k6 if it still runs; each script's EXIT trap calls it
 # The container has a name of its own, so a run whose script was killed (and could not stop it) is removed by the next.
 # k6 checks the front door's certificate against the cluster's CA: Go, which k6 is written in, takes its trusted roots
 # from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool).
+# Writes the cluster's CA, which signed the front door's certificate, to <directory>/ca.crt, for k6 in a container to
+# mount: the image's user (k6, uid 12345) reads it, and mktemp -d makes a directory only its owner can open.
+front_door_ca() { # <directory>
+    k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$1/ca.crt"
+    chmod 755 "$1"
+    chmod 644 "$1/ca.crt"
+}
 load_pid=""
 load_started=0
 load_dir=""
 load_container=newstore-rollout-k6
 start_load() {
     load_dir="$1"
-    k get secret newstore-ca -n cert-manager -o jsonpath='{.data.tls\.crt}' | base64 -d > "$load_dir/ca.crt"
-    # The image's user (k6, uid 12345) reads the mounted CA; mktemp -d makes a directory only its owner can open.
-    chmod 755 "$load_dir"
-    chmod 644 "$load_dir/ca.crt"
+    local rate="${2:-50}" duration="${3:-120s}"
+    front_door_ca "$load_dir"
     # Pulled first, so the load starts when load_started says, not after a download.
     docker pull --quiet "$K6_IMAGE" > /dev/null
     docker rm -f "$load_container" > /dev/null 2>&1 || true
     docker run --rm --name "$load_container" --network host \
         -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -e SSL_CERT_FILE=/ca/ca.crt \
-        "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' /scripts/rollout.js \
+        "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' \
+        -e "RATE=$rate" -e "DURATION=$duration" /scripts/rollout.js \
         > "$load_dir/k6.txt" 2>&1 &
     load_pid=$!
     load_started=$SECONDS
-    echo "k6 runs rollout.js ($K6_IMAGE): 50 requests a second for 120 s to https://localhost:8443/api/videos"
+    echo "k6 runs rollout.js ($K6_IMAGE): $rate requests a second for $duration to https://localhost:8443/api/videos"
 }
 finish_load() {
     local code=0
@@ -195,8 +203,150 @@ explain_restarts() { # <file>
             -o custom-columns='TIME:.lastTimestamp,TYPE:.type,REASON:.reason,MESSAGE:.message' 2>&1 || true
     done < "$1"
 }
+# deploy/kind/k6-job.yaml as JSON (the Mac has no yq; Ruby reads YAML, as the chart checks do).
+k6_job_json() {
+    # shellcheck disable=SC2016 # $stdin is Ruby's
+    ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load($stdin.read))' < "$kind_dir/k6-job.yaml"
+}
+# The Job's environment that has a value of its own (not one from a Secret): one NAME=value a line.
+k6_job_env() {
+    k6_job_json | jq -r '.spec.template.spec.containers[0].env[] | select(has("value")) | "\(.name)=\(.value)"'
+}
+# The cloud a GitHub-hosted runner runs in, as the job log's set-up step prints it ("Cloud: AWS"): the runner prints each
+# group of the file .setup_info in its root directory, the parent of the directory that holds Runner.Worker
+# (actions/runner, ADR 0354 and HostContext.cs). Prints nothing when the file is missing, unreadable or has no such line.
+runner_cloud() { # [<.setup_info file>]; without one, the running runner's
+    local file="${1:-}" pid exe
+    if [ -z "$file" ]; then
+        pid="$(pgrep -o -x Runner.Worker 2> /dev/null || true)"
+        exe="$( [ -n "$pid" ] && readlink -f "/proc/$pid/exe" 2> /dev/null || true)"
+        [ -n "$exe" ] || return 0
+        file="$(dirname "$(dirname "$exe")")/.setup_info"
+    fi
+    [ -r "$file" ] || return 0
+    jq -r '.[]? | (.detail // .Detail // empty) | split("\n")[] | select(startswith("Cloud: ")) | ltrimstr("Cloud: ")' \
+        "$file" 2> /dev/null | tr -d '\r ' | head -n 1 || true
+}
+# Whether the Job k6 blocks kind-smoke on a runner in this cloud: everywhere but AWS, where the pod network between the
+# gateway and the Job's pod stalls in the burst (#261; ADR 0036). An empty or unknown cloud blocks: the rule fails closed.
+job_blocks() { # <cloud>
+    [ "${1:-}" != AWS ]
+}
 # How long since the load started, for the log: "+37 s".
 since_load() { echo "+$((SECONDS - load_started)) s"; }
+
+# The autoscalers of newstore that are not at their minimum (ADR 0035): an HPA (KEDA's among them) that wants more
+# copies than its minimum, or whose Deployment has a different number ready. One line each,
+# "<hpa> wants=<n> ready=<n> min=<n>"; nothing when every autoscaler is at its minimum.
+autoscalers_off_minimum() {
+    { k -n newstore get hpa -o json; k -n newstore get deploy -o json; } | jq -rs '
+        (.[1].items | map({(.metadata.name): (.status.readyReplicas // 0)}) | add // {}) as $ready
+        | .[0].items[] | .spec.minReplicas as $min | .spec.scaleTargetRef.name as $target
+        | select(.status.desiredReplicas != $min or ($ready[$target] // 0) != $min)
+        | "\(.metadata.name) wants=\(.status.desiredReplicas) ready=\($ready[$target] // 0) min=\($min)"'
+}
+# Waits up to <seconds> for every autoscaler of newstore to be at its minimum; returns 1, with the ones that are not,
+# when the time runs out. An HPA removes a copy only after its highest wish of the last 300 s has fallen (the default
+# stabilization window, https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior),
+# so a wait after a load takes about 5 minutes.
+wait_for_autoscalers_at_minimum() { # <seconds>
+    local started=$SECONDS off
+    while :; do
+        off="$(autoscalers_off_minimum)" || off="the HPAs of newstore could not be read"
+        [ -z "$off" ] && break
+        if (( SECONDS - started >= $1 )); then
+            echo "not every autoscaler of newstore is at its minimum after $1 s:" >&2
+            echo "$off" >&2
+            return 1
+        fi
+        sleep 10
+    done
+    echo "every autoscaler of newstore is at its minimum ($((SECONDS - started)) s waited)"
+}
+
+# Applies the manifest on stdin, as `k apply -f -` does, and tries again while a namespace's quota refuses it
+# ("exceeded quota"), every quota_retry_interval seconds, for up to <seconds> (360 by default: a little over an HPA's
+# 300 s scale-down window, in which a copy it added for a service's start holds the quota's headroom). Each try it waits
+# for says why on stderr. Any other error fails at once, and so does a refusal after the bound. For the check pods of
+# check-data.sh and kind-smoke's gateway-fence step, which start one pod at a time (ADR 0035).
+quota_retry_interval=10
+apply_within_quota() { # [<seconds>] < manifest
+    local bound="${1:-360}" started=$SECONDS manifest out
+    manifest="$(cat)"
+    while :; do
+        if out="$(k apply -f - <<< "$manifest" 2>&1)"; then
+            echo "$out"
+            return 0
+        fi
+        if ! grep -q "exceeded quota" <<< "$out"; then
+            echo "$out" >&2
+            return 1
+        fi
+        if (( SECONDS - started >= bound )); then
+            echo "$out" >&2
+            echo "the quota still refuses it after $((SECONDS - started)) s; the autoscalers' extra copies hold its headroom" >&2
+            return 1
+        fi
+        echo "the quota refuses it for now, $((SECONDS - started)) s waited: $(grep -o 'exceeded quota.*' <<< "$out" | head -n 1)" >&2
+        sleep "$quota_retry_interval"
+    done
+}
+
+# KEDA's HPA for delivery as JSON on stdin: prints the copies its kafka metric alone asks for, by the HPA's own rule,
+# desiredReplicas = ceil[currentReplicas * (currentMetricValue / desiredMetricValue)]
+# (https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#algorithm-details), capped at its
+# maximum. The values are Kubernetes quantities ("25", "500m"). 0 while KEDA has no lag reading yet. Whatever CPU asks.
+lag_wants() {
+    jq -r '
+        def number: capture("^(?<n>[0-9.]+)(?<u>[mkMG]?)$") | (.n | tonumber) * ({"": 1, m: 0.001, k: 1000, M: 1000000, G: 1000000000}[.u]);
+        ([.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue | number] | first // 0) as $now
+        | ([.spec.metrics[] | select(.type == "External") | .external.target.averageValue | number] | first) as $target
+        | ((.status.currentReplicas // 0) * $now / $target | ceil) as $wants
+        | [$wants, .spec.maxReplicas] | min'
+}
+# Waits up to <seconds> until Delivery's lag alone asks for <copies> (lag_wants, read every lag_poll_interval seconds
+# from keda-hpa-delivery); fails when it never does, even if CPU has already brought the copies. The autoscalers' proof
+# judges the lag trigger with it, so the order in which the two triggers move does not matter (ADR 0035).
+lag_poll_interval=5
+wait_for_lag_to_want() { # <copies> <seconds>
+    local copies="$1" bound="$2" started=$SECONDS hpa wants most=0
+    while :; do
+        hpa="$(k -n newstore get hpa keda-hpa-delivery -o json)"
+        wants="$(lag_wants <<< "$hpa")"
+        (( wants > most )) && most=$wants
+        if (( wants >= copies )); then
+            echo "the lag asks for $copies copies after $((SECONDS - started)) s ($(jq -r '[.status.currentMetrics[]? | select(.type == "External") | .external.current.averageValue] | first' <<< "$hpa") a copy with $(jq -r '.status.currentReplicas' <<< "$hpa") copies)"
+            return 0
+        fi
+        if (( SECONDS - started >= bound )); then
+            echo "the lag never asked for $copies copies within $bound s (at most $most), whatever CPU did" >&2
+            return 1
+        fi
+        sleep "$lag_poll_interval"
+    done
+}
+
+# Tempo's GOMEMLIMIT, as check_the_api_server_memory checks the API server's: the value deploy/helm/addons/tempo.yaml
+# gives, in the running pod's spec and in its Go runtime (go_gc_gomemlimit_bytes on its /metrics, through a
+# port-forward). Fails when any of the three differs.
+check_tempo_memory() {
+    local want got runtime="" pf
+    want="$(awk '/name: GOMEMLIMIT/ { getline; print $2 }' "$repo_root/deploy/helm/addons/tempo.yaml")"
+    got="$(k -n observability get pod tempo-0 -o jsonpath='{.spec.containers[?(@.name=="tempo")].env[?(@.name=="GOMEMLIMIT")].value}')"
+    k -n observability port-forward pod/tempo-0 13200:3200 > /dev/null 2>&1 &
+    pf=$!
+    for _ in $(seq 1 30); do
+        runtime="$(curl -fsS http://127.0.0.1:13200/metrics 2> /dev/null | awk '$1 == "go_gc_gomemlimit_bytes" { printf "%d", $2 }')" \
+            && [ -n "$runtime" ] && break
+        sleep 1
+    done
+    kill "$pf" 2> /dev/null || true
+    echo "tempo: GOMEMLIMIT '$got' in its pod, ${runtime:-no} bytes in its runtime; tempo.yaml says '$want'"
+    if [ -z "$want" ] || [ "$got" != "$want" ] || [ "$runtime" != "$(( ${want%MiB} * 1024 * 1024 ))" ]; then
+        echo "Tempo does not run with the GOMEMLIMIT of $want" >&2
+        return 1
+    fi
+}
 
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that

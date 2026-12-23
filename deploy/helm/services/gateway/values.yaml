@@ -39,7 +39,8 @@ workloads:
       - { env: ConnectionStrings__Redis, secret: redis-connection, key: connection-string }
     clients: { postgres: false, kafka: false, redis: true }
     callers: { workloads: [], envoy: true, k6: false, anyone: false }
-    autoscaling: { mode: none, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    # 2 to 3 copies by CPU, at 70 % of the CPU request (ADR 0035). The Deployment then names no replicas; the HPA does.
+    autoscaling: { mode: hpa, min: 2, max: 3, cpuPercent: 70, kafka: {} }
     # The hub has a route of its own: gateway-api buffers request bodies, and a buffered route refuses upgrades.
     routes:
       - { name: gateway-api, paths: [/api, /auth, /signin-oidc, /signout-callback-oidc] }
