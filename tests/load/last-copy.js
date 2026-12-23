@@ -68,8 +68,8 @@ const STEADY_ARRIVALS = ((STEADY_START_RATE + STEADY_RATE) / 2) * STEADY_RAMP_SE
 // up to what a VU's first turn adds, its sign-in and its new connection, which the reserve's duration does not count.
 // It is k6's estimate "[median_iteration_duration * rate] + constant_for_variance" with the bound as the duration and the p99's
 // 1 % as the constant: 1,105 VUs in compose-smoke (300 a second, 3.5 s), 370 on kind's front door (100, 3.5 s), 355 on the Mac
-// (300, 1 s). k6 gives each arrival to the VU idle longest, so every VU makes its first turn, sign-in included, before any makes
-// a second: the first STEADY_VUS arrivals (until about 10 s into compose-smoke's ramp) carry a sign-in each.
+// (300, 1 s). k6 spread the arrivals evenly over all the VUs in every CI run (steady_vu_turns max 5 or 6 with 1,105), so
+// nearly every VU signs in on its first turn during the ramp, inside the measured window (tests/load/README.md).
 // kind's Job sets STEADY_VUS itself (deploy/kind/k6-job.yaml): it gates no latency, so it keeps the 200 it had.
 const STEADY_VUS = __ENV.STEADY_VUS
   ? Number(__ENV.STEADY_VUS)
