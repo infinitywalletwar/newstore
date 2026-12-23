@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions, type QueryKey } from '@tanstack/react-query';
 import { api } from './endpoints';
 import type { VideoListParams } from './models';
 import { isProblem } from './problem';
@@ -122,4 +122,16 @@ export const queries = {
  */
 export function answeredAt(state: { dataUpdatedAt: number; errorUpdatedAt: number }): number {
   return Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
+}
+
+/**
+ * The search text of a grid's read: `q` of `videos` and of `videosGrid`, undefined for any other query. The search
+ * box (src/app/SearchBox.tsx) closes its suggestions once a grid on screen has its answer for the text typed.
+ */
+export function searchTextOf(queryKey: QueryKey): string | undefined {
+  const [root, kind, params] = queryKey;
+  if (root !== 'videos' || (kind !== 'list' && kind !== 'grid') || typeof params !== 'object' || params === null) {
+    return undefined;
+  }
+  return (params as { q?: string }).q;
 }

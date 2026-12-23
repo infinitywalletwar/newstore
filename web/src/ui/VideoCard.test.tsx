@@ -46,4 +46,62 @@ describe('video card', () => {
     expect(within(card).queryByTestId('channel-link')).toBeNull();
     expect(card).toHaveTextContent('Orbital Kitchen');
   });
+
+  it('A_card_has_exactly_one_link_named_by_the_title', () => {
+    // Everything the card can show at once: a price, the copies left, a count. None of it may be a second title link.
+    const card = renderCard({
+      ...video,
+      views: 1234,
+      cheapestEdition: { format: 'Dvd', price: 19.99, copiesLeft: 3 },
+    });
+
+    // tests/e2e: getByTestId('video-card').getByRole('link', { name: <title> }) must find one element.
+    const byTitle = within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i });
+    expect(byTitle).toHaveLength(1);
+    expect(byTitle[0]).toHaveAccessibleName('Sourdough in Zero Gravity');
+    expect(
+      within(card)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/videos/v1', '/channels/orbital-kitchen']);
+  });
+
+  it('A_card_shows_views_and_the_cheapest_edition', () => {
+    const card = renderCard({
+      ...video,
+      views: 1234,
+      cheapestEdition: { format: 'Dvd', price: 19.99, copiesLeft: 3 },
+    });
+
+    expect(within(card).getByTestId('card-views')).toHaveTextContent('1.2K views');
+    expect(within(card).getByTestId('card-price')).toHaveTextContent('DVD from 19.99');
+    expect(within(card).getByTestId('card-copies-left')).toHaveTextContent('3 left');
+  });
+
+  it('A_card_without_an_edition_shows_no_price', () => {
+    const card = renderCard({ ...video, views: 1, cheapestEdition: null });
+
+    expect(within(card).getByTestId('card-views')).toHaveTextContent('1 view');
+    expect(within(card).queryByTestId('card-price')).toBeNull();
+    expect(within(card).queryByTestId('card-copies-left')).toBeNull();
+  });
+
+  it('A_card_from_a_catalog_before_phase_8a_shows_no_count_and_no_price', () => {
+    // Until Catalog has the new fields, its cards come without them: the card must not break, nor show a made-up zero.
+    const { category: _c, cheapestEdition: _e, views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
+    const card = renderCard(older as VideoSummary);
+
+    expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
+    expect(within(card).queryByTestId('card-views')).toBeNull();
+    expect(within(card).queryByTestId('card-price')).toBeNull();
+  });
 });
+
+function renderCard(card: VideoSummary): HTMLElement {
+  renderPage(
+    <ul>
+      <VideoCard video={card} />
+    </ul>,
+  );
+  return screen.getByTestId('video-card');
+}

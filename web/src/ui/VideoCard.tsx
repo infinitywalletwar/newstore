@@ -1,7 +1,8 @@
 import { Link } from 'react-router';
 import type { VideoSummary } from '../api/models';
 import { Avatar } from './Avatar';
-import { formatDate, formatRelative } from './format';
+import { formatCount, formatDate, formatLabel, formatRelative } from './format';
+import { Price } from './Price';
 import { Skeleton } from './Skeleton';
 import { VideoCover } from './VideoCover';
 
@@ -20,9 +21,14 @@ export interface VideoCardProps {
  * tests/e2e finds a video by that link's name, so no other link of the card may contain the title.
  *
  * The channel's name is a second, smaller link. It sits above the title link's `::after` (`relative z-1`), or the
- * cover-all would take its clicks.
+ * cover-all would take its clicks. Under it: the views and the age, then the shop's line when an edition is on sale,
+ * the lowest price and the copies left of that edition.
  */
 export function VideoCard({ video, channelLink = true }: VideoCardProps) {
+  // Catalog sends the counts and the edition from Phase 8a on. A card from a Catalog before it has neither field, so
+  // both are read as "not known": no count and no price, never a zero that was not sent.
+  const views = video.views as number | undefined;
+  const edition = video.cheapestEdition ?? null;
   return (
     <li data-testid="video-card" className="group relative flex flex-col gap-3">
       <VideoCover
@@ -55,11 +61,35 @@ export function VideoCard({ video, channelLink = true }: VideoCardProps) {
             ) : (
               video.channel.name
             )}
-            <span aria-hidden="true"> · </span>
+          </p>
+          <p className="tabular truncate text-sm text-ink-muted">
+            {views !== undefined && (
+              <>
+                <span data-testid="card-views">
+                  {formatCount(views)} {views === 1 ? 'view' : 'views'}
+                </span>
+                <span aria-hidden="true"> · </span>
+              </>
+            )}
             <time dateTime={video.publishedAt} title={formatDate(video.publishedAt)}>
               {formatRelative(video.publishedAt)}
             </time>
           </p>
+          {edition && (
+            <p className="mt-1.5 truncate text-sm">
+              <span data-testid="card-price" className="text-ink">
+                {formatLabel(edition.format)} from <Price value={edition.price} />
+              </span>
+              <span aria-hidden="true" className="text-ink-faint">
+                {' '}
+                ·{' '}
+              </span>
+              {/* The copies counter: one of the accent's few uses (ARCHITECTURE.md, the tokens). */}
+              <span data-testid="card-copies-left" className="tabular font-semibold text-accent">
+                {edition.copiesLeft} left
+              </span>
+            </p>
+          )}
         </div>
       </div>
     </li>
@@ -76,6 +106,7 @@ export function VideoCardSkeleton() {
         <div className="flex flex-1 flex-col gap-2 pt-1">
           <Skeleton className="h-4 w-4/5" />
           <Skeleton className="h-3 w-2/5" />
+          <Skeleton className="h-3 w-3/5" />
         </div>
       </div>
     </div>

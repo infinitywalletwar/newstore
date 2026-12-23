@@ -56,6 +56,11 @@ export const routes: RouteObject[] = [
         loader: requireSignedIn,
         lazy: async () => ({ Component: (await import('../pages/copies/CopiesPage')).CopiesPage }),
       },
+      {
+        path: 'feed/subscriptions',
+        loader: requireSignedIn,
+        lazy: async () => ({ Component: (await import('../pages/feed/SubscriptionsPage')).SubscriptionsPage }),
+      },
       { path: '*', Component: NotFoundPage },
     ],
   },
