@@ -1,15 +1,17 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import type { MyVideo, UploadSummary } from '../../api/models';
 import { Button, buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { cx } from '../../ui/cx';
 import { formatBytes, formatDate, formatRelative } from '../../ui/format';
-import { RefreshIcon, UploadIcon } from '../../ui/icons';
+import { DiscIcon, RefreshIcon, UploadIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { ProgressBar } from '../../ui/ProgressBar';
 import { Skeleton } from '../../ui/Skeleton';
 import { StatusChip, UPLOAD_STATUS } from '../../ui/StatusChip';
 import { VideoCover } from '../../ui/VideoCover';
+import type { RowStatus } from './filters';
 import { failureReason } from './messages';
 import { VIDEO_ACCEPT } from './uploader';
 import type { RowRun } from './useUploadRuns';
@@ -18,6 +20,8 @@ export interface StudioRowProps {
   video: MyVideo;
   /** The video's latest upload, if it has one. */
   upload: UploadSummary | undefined;
+  /** The row's one status (`rowStatus`): the same one the filter and the counts use. */
+  status: RowStatus;
   /** This page's run for the video, its error and its cancel. */
   run: RowRun | undefined;
   onUpload: (file: File) => void;
@@ -28,12 +32,17 @@ export interface StudioRowProps {
 /**
  * One video of the studio: its cover, its title and status, a line on what is happening, and what the creator can do
  * now. While a run is on its way here, the row offers no file at all: a second upload cannot start.
+ *
+ * The title leads to the video's own page in the studio, `/studio/videos/{id}`, where its editions are sold; a published
+ * row says so with "Sell copies", to the same page. Both are plain links beside the row's controls: a link around the
+ * whole row would hold the file inputs and the buttons.
  */
-export function StudioRow({ video, upload, run, onUpload, onResume, onCancel }: StudioRowProps) {
+export function StudioRow({ video, upload, status, run, onUpload, onResume, onCancel }: StudioRowProps) {
   const progress = run?.progress;
   const busy = progress !== undefined;
-  const status = busy ? 'Uploading' : (upload?.status ?? 'Draft');
   const { tone, live } = UPLOAD_STATUS[status];
+  const manage = `/studio/videos/${video.id}`;
+  const published = status === 'Published';
   const takesFile = !busy && (!upload || upload.status === 'Failed' || upload.status === 'Expired');
   const resumable = !busy && upload?.status === 'Uploading' ? upload : undefined;
   // Also while a run is on its way: cancel stops it first, then ends the upload. A new upload is listed as soon as
@@ -45,7 +54,12 @@ export function StudioRow({ video, upload, run, onUpload, onResume, onCancel }: 
       <Card className={ROW_GRID}>
         <VideoCover src={video.thumbnailUrl} seed={video.id} className="sm:row-span-2" />
         <div className="min-w-0 self-center">
-          <h3 className="line-clamp-2 text-base leading-snug font-semibold text-ink">{video.title}</h3>
+          <h3 className="text-base leading-snug font-semibold text-ink">
+            {/* The padding makes the link 40 px high to the touch; the negative margin keeps the row's layout. */}
+            <Link to={manage} data-testid="manage-link" className="group -my-2.5 block rounded-sm py-2.5">
+              <span className="line-clamp-2 group-hover:underline group-focus-visible:underline">{video.title}</span>
+            </Link>
+          </h3>
           <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
             {/* A run left over from another visit is not moving: its dot does not pulse. */}
             <StatusChip data-testid="upload-status" tone={tone} live={live && (status !== 'Uploading' || busy)}>
@@ -63,7 +77,7 @@ export function StudioRow({ video, upload, run, onUpload, onResume, onCancel }: 
             <StatusLine upload={upload} />
           )}
         </div>
-        {(takesFile || resumable || cancellable) && (
+        {(takesFile || resumable || cancellable || published) && (
           <div className="col-span-2 flex gap-2 *:flex-1 sm:col-span-1 sm:col-start-3 sm:row-span-2 sm:row-start-1 sm:justify-end sm:self-center sm:*:flex-none">
             {takesFile && (
               <FilePicker testId="upload-file" icon={<UploadIcon className="size-4" />} onFile={onUpload}>
@@ -88,6 +102,19 @@ export function StudioRow({ video, upload, run, onUpload, onResume, onCancel }: 
               >
                 Cancel upload
               </Button>
+            )}
+            {published && (
+              // Secondary: the page's one main action is the form's Create video. Named with the title, so a screen
+              // reader's list of links says which video each "Sell copies" sells.
+              <Link
+                to={manage}
+                data-testid="sell-link"
+                aria-label={`Sell copies of ${video.title}`}
+                className={buttonClass()}
+              >
+                <DiscIcon className="size-4" />
+                Sell copies
+              </Link>
             )}
           </div>
         )}
