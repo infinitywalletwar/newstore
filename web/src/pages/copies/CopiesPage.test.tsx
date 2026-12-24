@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
 import type { MyCopy, ShipmentSummary, VideoDetails } from '../../api/models';
+import { CARD_DEFAULTS } from '../../test/card-defaults';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { formatDateTime } from '../../ui/format';
@@ -38,9 +39,11 @@ const video = (over: Partial<VideoDetails> = {}): VideoDetails => ({
   description: 'Bread',
   durationSeconds: 60,
   publishedAt: '2026-01-01T00:00:00Z',
-  channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
+  channel: { id: 'c1', name: 'Bakery', slug: 'bakery', subscribers: 0 },
   thumbnailUrl: null,
   playbackUrl: null,
+  tags: [],
+  ...CARD_DEFAULTS,
   ...over,
 });
 const VIDEO = (id: string) => `GET /api/videos/${id}`;
@@ -103,7 +106,7 @@ describe('my copies', () => {
 
   it('My_copies_name_each_videos_channel_with_a_link_to_it', async () => {
     const api = fakeStore();
-    const north = { id: 'c2', name: 'North Window', slug: 'north-window' };
+    const north = { id: 'c2', name: 'North Window', slug: 'north-window', subscribers: 0 };
     api.on(VIDEO('v2'), json(video({ id: 'v2', title: 'Night Market', channel: north })));
     api.on(VIDEO('v3'), problem(503));
     api.on(COPIES, json([copy(1), copy(2, 'Digital', { videoId: 'v2' }), copy(3, 'Digital', { videoId: 'v3' })]));

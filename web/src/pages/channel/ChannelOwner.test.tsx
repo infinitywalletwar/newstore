@@ -17,6 +17,7 @@ const page = (over: Partial<ChannelAnswer> = {}): ChannelAnswer => ({
   name: 'Bakery',
   slug: 'bakery',
   description: 'Bread that takes all night.',
+  subscribers: 0,
   videos: { items: [], page: 1, pageSize: 20, total: 0 },
   ...over,
 });

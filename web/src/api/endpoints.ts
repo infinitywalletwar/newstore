@@ -8,9 +8,11 @@ import type {
   Edition,
   EditionChange,
   EditionCopy,
+  FeedPage,
   MyCopy,
   MyChannel,
   MyEditions,
+  MySubscriptions,
   MyVideo,
   MyVideoDetails,
   NewChannel,
@@ -18,17 +20,36 @@ import type {
   OpenedChannel,
   Order,
   PagedResult,
+  Reaction,
   ShipmentDetails,
   ShipmentSummary,
   UploadState,
   UploadSummary,
   VideoChange,
   VideoDetails,
+  VideoListParams,
+  VideoMe,
   VideoSummary,
   Warehouse,
 } from './models';
 
 type Signal = AbortSignal | undefined;
+
+/**
+ * `?a=1&b=x,y` from the values that are set; an empty string when none is. A list is sent comma-separated. `undefined`
+ * and `false` are left out, so a filter that is off is not sent: Catalog reads `onSale=true` as the filter and its
+ * absence as none.
+ */
+function queryString(params: Record<string, string | number | boolean | string[] | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined && value !== false) {
+      search.set(name, Array.isArray(value) ? value.join(',') : String(value));
+    }
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
 
 /**
  * Every call the app makes to the gateway, one function each, so a URL is written in one place. Reads take the
@@ -38,26 +59,38 @@ type Signal = AbortSignal | undefined;
  */
 export const api = {
   videos: {
-    /** Catalog's search. `q` may be empty; pages start at 1. */
-    list: ({ q, page }: { q: string; page: number }, signal?: Signal) =>
-      http.get<PagedResult<VideoSummary>>(`/api/videos?${new URLSearchParams({ q, page: String(page) })}`, { signal }),
+    /** Catalog's search and lists. `q` may be empty; pages start at 1, 20 cards each unless `pageSize` says otherwise. */
+    list: (params: VideoListParams, signal?: Signal) =>
+      http.get<PagedResult<VideoSummary>>(`/api/videos${queryString(params)}`, { signal }),
     get: (id: string, signal?: Signal) => http.get<VideoDetails>(`/api/videos/${id}`, { signal }),
+    /** Up to 12 cards to watch next (Catalog). Until Catalog has the endpoint it answers 404: a page shows none. */
+    related: (id: string, signal?: Signal) => http.get<VideoSummary[]>(`/api/videos/${id}/related`, { signal }),
+    /** My reaction to the video and whether I follow its channel (Community). Signed in; 404 `video-not-public`. */
+    me: (id: string, signal?: Signal) => http.get<VideoMe>(`/api/videos/${id}/me`, { signal }),
+    /** Likes or dislikes the video; a second call with the same value changes nothing (Community, 204). */
+    setReaction: (id: string, value: Reaction) => http.put(`/api/videos/${id}/reaction`, { value }),
+    /** Takes my like or dislike back; 204 also when there was none (Community). */
+    removeReaction: (id: string) => http.delete(`/api/videos/${id}/reaction`),
+    /** Counts a view (Community, 202, no body). Signed out too: the gateway names the anonymous viewer. */
+    reportView: (id: string) => http.post<void>(`/api/videos/${id}/views`),
     editions: (videoId: string, signal?: Signal) => http.get<Edition[]>(`/api/videos/${videoId}/editions`, { signal }),
     create: (video: { title: string; description: string }) => http.post<unknown>('/api/videos', video),
     /** Changes my video's title, description or both; answers the video as it is now. 403 `not-your-video`, 404. */
     update: (id: string, change: VideoChange) => http.patch<MyVideoDetails>(`/api/videos/${id}`, change),
   },
   channels: {
-    /** The channel and one page of its published videos, newest first. Pages start at 1; Catalog's page is 20 videos. */
-    get: ({ slug, page }: { slug: string; page: number }, signal?: Signal) =>
-      http.get<ChannelPage>(
-        `/api/channels/${encodeURIComponent(slug)}?${new URLSearchParams({ page: String(page) })}`,
-        {
-          signal,
-        },
-      ),
+    /**
+     * The channel and one page of its published videos, newest first; with `onSale`, only those with an edition on sale.
+     * Pages start at 1; Catalog's page is 20 videos.
+     */
+    get: ({ slug, page, onSale }: { slug: string; page: number; onSale?: boolean }, signal?: Signal) =>
+      http.get<ChannelPage>(`/api/channels/${encodeURIComponent(slug)}${queryString({ page, onSale })}`, { signal }),
     /** Opens the signed-in user's channel. Catalog allows one per user (409 `channel-exists`) and one per slug (409 `slug-taken`). */
     create: (channel: NewChannel) => http.post<OpenedChannel>('/api/channels', channel),
+    /** Follows the channel (Community, 204). 409 `own-channel` for my own, 409 `subscription-limit` at 1,000. */
+    subscribe: (channelId: string) => http.put(`/api/channels/${channelId}/subscription`),
+    /** Stops following it; 204 also when I did not (Community). */
+    unsubscribe: (channelId: string) => http.delete(`/api/channels/${channelId}/subscription`),
   },
   /** Inventory's writes to an edition. Its creator reads them in `me.editions`; a buyer in `videos.editions`, Catalog's copy. */
   editions: {
@@ -91,6 +124,18 @@ export const api = {
     editions: ({ videoId }: { videoId: string }, signal?: Signal) =>
       http.get<MyEditions>(`/api/me/editions?${new URLSearchParams({ videoId })}`, { signal }),
     uploads: (signal?: Signal) => http.get<UploadSummary[]>('/api/me/uploads', { signal }),
+    /** Every channel I follow, by name (Community). */
+    subscriptions: (signal?: Signal) => http.get<MySubscriptions>('/api/me/subscriptions', { signal }),
+    /**
+     * One page of my channels' new videos, as ids, newest first (Community). Start without a cursor and pass each
+     * page's `nextCursor` until it is null. `limit` is 1 to 50; Community's default is 20.
+     */
+    feed: ({ cursor, limit }: { cursor: string | null; limit?: number }, signal?: Signal) =>
+      http.get<FeedPage>(`/api/me/feed${queryString({ cursor: cursor ?? undefined, limit })}`, { signal }),
+  },
+  search: {
+    /** Up to 8 titles that start with `q` (Catalog). Until Catalog has the endpoint it answers 404: the box shows none. */
+    suggest: (q: string, signal?: Signal) => http.get<string[]>(`/api/search/suggest${queryString({ q })}`, { signal }),
   },
   downloads: {
     create: (videoId: string) => http.post<DownloadLink>('/api/downloads', { videoId }),

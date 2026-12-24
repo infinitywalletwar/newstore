@@ -1,6 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PagedResult, VideoSummary } from '../../api/models';
+import { SearchBox } from '../../app/SearchBox';
+import { CARD_DEFAULTS } from '../../test/card-defaults';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { HomePage } from './HomePage';
@@ -12,8 +14,18 @@ const video = (id: string, over: Partial<VideoSummary> = {}): VideoSummary => ({
   publishedAt: '2026-01-01T00:00:00Z',
   channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
   thumbnailUrl: null,
+  ...CARD_DEFAULTS,
   ...over,
 });
+/** The page under the shell's search box, where the app shows it: the box moved to the top bar in Phase 8a. */
+const withSearchBox = (route = '/') =>
+  renderPage(
+    <>
+      <SearchBox />
+      <HomePage />
+    </>,
+    { route },
+  );
 const page = (items: VideoSummary[], over: Partial<PagedResult<VideoSummary>> = {}): PagedResult<VideoSummary> => ({
   items,
   page: 1,
@@ -85,7 +97,7 @@ describe('home page', () => {
         page(request.search.get('q') === 'sour' ? [video('v2', { title: 'Sourdough' })] : [video('v1'), video('v2')]),
       ),
     );
-    const { user, router } = renderPage(<HomePage />, { route: '/?page=2' });
+    const { user, router } = withSearchBox('/?page=2');
     await screen.findAllByTestId('video-card');
 
     await user.type(screen.getByTestId('search'), 'sour');
@@ -102,7 +114,7 @@ describe('home page', () => {
   it('Search_and_page_start_from_the_address', async () => {
     const api = fakeApi();
     api.on('GET /api/videos', json(page([video('v1')], { page: 2, total: 21 })));
-    renderPage(<HomePage />, { route: '/?q=bread&page=2' });
+    withSearchBox('/?q=bread&page=2');
 
     await screen.findByTestId('video-card');
     expect(screen.getByTestId('search')).toHaveValue('bread');
@@ -113,7 +125,7 @@ describe('home page', () => {
 
   it('Clearing_the_search_from_outside_empties_the_box', async () => {
     fakeApi().on('GET /api/videos', json(page([video('v1')])));
-    const { router } = renderPage(<HomePage />, { route: '/?q=bread' });
+    const { router } = withSearchBox('/?q=bread');
     await screen.findByTestId('video-card');
 
     // The brand link in the header goes to "/" while this page stays mounted.
@@ -156,7 +168,7 @@ describe('home page', () => {
   it('Says_when_no_video_matches_and_offers_all_videos', async () => {
     const api = fakeApi();
     api.on('GET /api/videos', (request) => json(page(request.search.get('q') ? [] : [video('v1')])));
-    const { user } = renderPage(<HomePage />, { route: '/?q=zzz' });
+    const { user } = withSearchBox('/?q=zzz');
 
     expect(await screen.findByText('No videos found.')).toBeInTheDocument();
 
