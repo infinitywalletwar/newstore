@@ -139,7 +139,8 @@ export function VideoPage() {
         : me.isPending
           ? { state: 'waiting' }
           : { state: 'on', me: me.data };
-  const next = related.data?.[0];
+  // No next video while a purchase is on its way: the page never leaves the delivery form or an order being placed.
+  const next = deliveryFor === null && !order.isPending ? related.data?.[0] : undefined;
 
   return (
     <>

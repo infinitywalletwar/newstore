@@ -619,6 +619,27 @@ describe('watch page', () => {
     expect(router.state.location.pathname).toBe('/videos/v2');
   });
 
+  it('The_countdown_does_not_open_the_next_video_while_the_delivery_form_is_open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
+    const { user, router } = await open({
+      editions: [edition(), dvd()],
+      details: video({ playbackUrl: 'http://x/master.m3u8' }),
+      related: json([card('v2', 'Rye')]),
+    });
+    await screen.findByTestId('up-next');
+    await user.click(within(await editionOf('Dvd')).getByTestId('buy'));
+    await screen.findByTestId('delivery-form');
+
+    // The video ends behind the form: the buyer stays where the address is being typed.
+    fireEvent.ended(screen.getByTestId('player'));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+
+    expect(screen.queryByTestId('next-countdown')).toBeNull();
+    expect(router.state.location.pathname).toBe('/videos/v1');
+    expect(screen.getByTestId('delivery-form')).toBeInTheDocument();
+  });
+
   it('A_long_description_folds_and_unfolds', async () => {
     const { user } = await open({ details: video({ description: 'Flour, water, salt. '.repeat(20) }) });
 
