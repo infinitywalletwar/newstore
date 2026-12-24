@@ -173,7 +173,13 @@ export function VideoPage() {
         </div>
         {video.data && (
           // A new video (Up next) starts its own row and description: their messages and folds were the last one's.
-          <About key={video.data.id} video={video.data} own={mine.data?.id === video.data.channel.id} social={social} />
+          <About
+            key={video.data.id}
+            video={video.data}
+            // Not known while a signed-in viewer's channel is on its way: Subscribe waits, disabled.
+            own={!isSignedIn ? false : mine.isPending ? undefined : mine.data?.id === video.data.channel.id}
+            social={social}
+          />
         )}
         <div
           className={cx(
@@ -222,7 +228,7 @@ export function VideoPage() {
 }
 
 /** What the video is: its title, its channel and likes, and its description. */
-function About({ video, own, social }: { video: VideoDetails; own: boolean; social: Social }) {
+function About({ video, own, social }: { video: VideoDetails; own: boolean | undefined; social: Social }) {
   return (
     <article className="min-w-0 animate-fade-in lg:col-start-1 lg:row-start-2">
       <h1 className="mt-6 text-2xl font-bold tracking-tight text-ink sm:text-3xl">{video.title}</h1>
@@ -276,7 +282,7 @@ function Description({ video }: { video: VideoDetails }) {
           aria-expanded={open}
           aria-controls={textId}
           onClick={() => setOpen(!open)}
-          className="mt-2 rounded-sm text-sm font-semibold text-ink hover:underline"
+          className="mt-1 inline-flex min-h-10 items-center rounded-sm text-sm font-semibold text-ink hover:underline"
         >
           {open ? 'Show less' : 'Show more'}
         </button>

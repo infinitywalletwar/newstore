@@ -439,6 +439,11 @@ describe('watch page', () => {
     await waitFor(() => expect(api.calls(REACTION)).toHaveLength(2));
     expect(api.calls(REACTION).map((r) => r.body)).toEqual([{ value: 'like' }, { value: 'dislike' }]);
     expect(api.calls('DELETE /api/videos/v1/reaction')).toHaveLength(0);
+    // The writes went into the cache: none of the video's reads was asked again.
+    await waitFor(() => expect(screen.getByTestId('dislike')).toBeEnabled());
+    for (const read of ['GET /api/videos/v1', 'GET /api/videos/v1/editions', RELATED, ME]) {
+      expect(api.calls(read)).toHaveLength(1);
+    }
   });
 
   it('A_failed_dislike_goes_back_to_the_like_the_server_has', async () => {
@@ -509,6 +514,23 @@ describe('watch page', () => {
     expect(screen.queryByTestId('subscribe')).toBeNull();
   });
 
+  it('Subscribe_waits_for_the_viewers_own_channel', async () => {
+    const api = fakeApi();
+    await signIn(api, true);
+    api.on('GET /api/videos/v1', json(video()));
+    api.on('GET /api/videos/v1/editions', json([edition()]));
+    api.on(ME, json({ reaction: null, subscribed: false }));
+    api.on(RELATED, json([]));
+    const mine = api.hold('GET /api/me/channel');
+    renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
+
+    await enabled('like');
+    // Community has answered; Catalog has not said yet whether this is the viewer's own channel.
+    expect(screen.getByTestId('subscribe')).toBeDisabled();
+    mine.respond(noChannel());
+    await waitFor(() => expect(screen.getByTestId('subscribe')).toBeEnabled());
+  });
+
   it('Subscribing_lists_the_channel_in_the_left_menu', async () => {
     const api = fakeApi();
     api.on('GET /auth/user', json(ann));
@@ -551,6 +573,16 @@ describe('watch page', () => {
     play(10);
     await waitFor(() => expect(api.calls(VIEWS)).toHaveLength(1));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('The_gateways_404_for_me_turns_the_controls_off_too', async () => {
+    // Until the gateway routes Community, `/me` gets its catch-all 404, not a 503.
+    await open({ me: problem(404, { type: 'urn:newstore:problem:not-found', title: 'No such resource.' }) });
+
+    expect(await screen.findByTestId('social-off')).toBeInTheDocument();
+    for (const control of ['like', 'dislike', 'subscribe']) {
+      expect(screen.getByTestId(control)).toBeDisabled();
+    }
   });
 
   it('A_signed_out_click_on_like_starts_the_sign_in', async () => {
@@ -644,11 +676,18 @@ describe('watch page', () => {
     const { user } = await open({ details: video({ description: 'Flour, water, salt. '.repeat(20) }) });
 
     const toggle = await screen.findByTestId('description-toggle');
+    const text = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(text).toHaveTextContent('Flour, water, salt.');
     expect(toggle).toHaveTextContent('Show more');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(text).toHaveClass('line-clamp-3');
+    // A touch target of 40 px (ARCHITECTURE.md, "Responsive"); jsdom has no layout, so the class is what can be read.
+    expect(toggle).toHaveClass('min-h-10');
+
     await user.click(toggle);
     expect(toggle).toHaveTextContent('Show less');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(text).not.toHaveClass('line-clamp-3');
   });
 
   it('Buying_still_works_with_Community_down', async () => {

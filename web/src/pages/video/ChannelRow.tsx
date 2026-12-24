@@ -15,8 +15,11 @@ import type { Social } from './social';
 export interface ChannelRowProps {
   videoId: string;
   channel: Channel & { subscribers?: number };
-  /** The viewer's own channel: no Subscribe, which Community would refuse (409 `own-channel`). */
-  own: boolean;
+  /**
+   * The viewer's own channel: no Subscribe, which Community would refuse (409 `own-channel`). Undefined while the page
+   * does not know yet: Subscribe is there, disabled.
+   */
+  own: boolean | undefined;
   social: Social;
 }
 
@@ -66,12 +69,12 @@ export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
             </p>
           )}
         </div>
-        {!own && (
+        {own !== true && (
           <Button
             data-testid="subscribe"
             variant={subscribed ? 'ghost' : 'secondary'}
             leading={subscribed ? <CheckIcon className="size-4" /> : undefined}
-            disabled={social.state === 'waiting' || social.state === 'off'}
+            disabled={social.state === 'waiting' || social.state === 'off' || own === undefined}
             onClick={press}
             className="ml-2"
           >
