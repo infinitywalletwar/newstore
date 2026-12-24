@@ -45,8 +45,9 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     public async Task Tokens_come_back()
     {
         // One token, which comes back one period after the first request takes it. The limiters read the real clock and take no
-        // TimeProvider, so the period must be long enough that the first two requests cannot straddle a refill on a slow runner.
-        // They took over 1 s once in CI, when the period was 1 s (#220); 5 s leaves five times that room.
+        // TimeProvider, so the period must be longer than the first two requests take on any runner we have seen. In CI they once
+        // took longer than a period of 1 s, by an amount nobody measured (#220). With 5 s, five times that period, a correct
+        // limiter fails this test only when the two requests reach it 5 s or more apart.
         var period = TimeSpan.FromSeconds(5);
         await using var gateway = await GatewayHarness.StartAsync(keycloak, app =>
         {
@@ -58,7 +59,11 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
 
         var sinceFirst = Stopwatch.StartNew();
         Assert.Equal(HttpStatusCode.OK, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
+        var second = (await gateway.Browser.GetAsync("/api/videos")).StatusCode;
+        // The stopwatch tells a broken limiter from a stalled runner: under one period, an OK means the limiter let it through.
+        Assert.True(second == HttpStatusCode.TooManyRequests,
+            $"The second request was {second}, {sinceFirst.Elapsed} after the first started. Under {period} the limiter failed to "
+            + $"refuse it; from {period} on, the token may simply have come back.");
 
         // A poll with a generous deadline, not one fixed sleep: a slow runner may see the token late, never early.
         var status = HttpStatusCode.TooManyRequests;
@@ -69,8 +74,9 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
         }
 
         Assert.Equal(HttpStatusCode.OK, status);
-        // Only a lower bound, which a slow runner cannot break: the first request makes the bucket after this stopwatch started,
-        // so its token cannot be back sooner than one period on it.
+        // Only a lower bound, which a slow runner cannot break, on one premise: nothing sends a request through the limiter before
+        // the stopwatch starts. Then the first request makes the bucket after it, so its token cannot be back sooner than one period
+        // on it. A bucket that sat full before its token was taken can get the token back at the next 100 ms tick.
         Assert.True(sinceFirst.Elapsed >= period, $"The token came back {sinceFirst.Elapsed} after the first request, inside the period.");
     }
 
