@@ -621,13 +621,36 @@ describe('watch page', () => {
   it('Up_next_is_absent_when_related_fails', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
     // Today's Catalog has no such endpoint: the gateway's 404.
-    await open({ details: video({ playbackUrl: 'http://x/master.m3u8' }), related: problem(404) });
+    const { queryClient } = await open({
+      details: video({ playbackUrl: 'http://x/master.m3u8' }),
+      related: problem(404),
+    });
 
     await screen.findByTestId('player');
-    await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading up next' })).toBeNull());
+    await waitFor(() => expect(queryClient.getQueryState(queries.related('v1').queryKey)?.status).toBe('error'));
     expect(screen.queryByTestId('up-next')).toBeNull();
     fireEvent.ended(screen.getByTestId('player'));
     expect(screen.queryByTestId('next-countdown')).toBeNull();
+  });
+
+  it('Up_next_shows_nothing_while_it_loads', async () => {
+    const api = fakeApi();
+    await signIn(api, true);
+    api.on('GET /api/videos/v1', json(video()));
+    api.on('GET /api/videos/v1/editions', json([edition()]));
+    api.on(ME, json({ reaction: null, subscribed: false }));
+    api.on('GET /api/me/channel', noChannel());
+    const related = api.hold(RELATED);
+    renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
+
+    // A section that may turn out absent (ARCHITECTURE.md, "Optional"): no placeholder that would only collapse.
+    await screen.findByTestId('edition');
+    await related.request;
+    expect(screen.queryByTestId('up-next')).toBeNull();
+    expect(screen.queryByRole('status', { name: 'Loading up next' })).toBeNull();
+
+    related.respond(json([card('v2', 'Rye')]));
+    expect(await screen.findByTestId('up-next')).toHaveTextContent('Rye');
   });
 
   it('Up_next_lists_the_related_videos_and_the_first_plays_next', async () => {

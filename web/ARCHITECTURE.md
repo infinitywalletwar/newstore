@@ -198,7 +198,7 @@ The home page (`src/pages/home/`) is the reference for how a page is put togethe
 | State      | What the page shows                                                                                                                                   |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Loading    | Skeletons in the shape of the content, inside one `role="status"` element with an `aria-label` ("Loading videos"). No spinner for a page.             |
-| Optional   | A section that may turn out absent (a home shelf) shows nothing while it loads, since a placeholder would only collapse.                              |
+| Optional   | A section that may turn out absent (a home shelf, "Up next") shows nothing while it loads: a placeholder would only collapse.                         |
 | Empty      | `EmptyState`: what is missing and what to do next.                                                                                                    |
 | Error      | A read that failed: `ErrorState` with "Try again". An action that failed: a `Notice tone="danger"` next to the action, with the spec's `data-testid`. |
 | Not found  | A 404 is not an error: say what does not exist ("No such video.") with a way back.                                                                    |
@@ -310,7 +310,7 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 | `like-count`         | the likes, inside `like`                                         | `likes` of `GET /api/videos/{id}`; absent when Catalog does not send it.                                                       |
 | `social-off`         | "Likes and subscriptions are not available right now."           | When `GET /api/videos/{id}/me` failed: `like`, `dislike` and `subscribe` are disabled.                                         |
 | `description-toggle` | Show more / Show less under the description                      | `aria-expanded`. Only for a description over 240 characters or 3 lines.                                                        |
-| `up-next`            | the "Up next" section                                            | Catalog's related videos as `video-card`s, `layout="side"`: the same `<li>` and ids. Absent when the call fails or finds none. |
+| `up-next`            | the "Up next" section                                            | Catalog's related videos as `video-card`s, `layout="side"`: the same `<li>` and ids. Absent while loading, if failed or empty. |
 
 ### Delivery form (`src/delivery/`)
 

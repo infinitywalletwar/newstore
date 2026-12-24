@@ -1,21 +1,14 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { VideoSummary } from '../../api/models';
-import { VideoCard, VideoCardSkeleton } from '../../ui/VideoCard';
+import { VideoCard } from '../../ui/VideoCard';
 
 /**
- * "Up next": Catalog's related videos, the first of which the player opens when this one ends. Any failure means none
- * (a 404 until Catalog has the endpoint), and so does an empty answer: the section is simply not there.
+ * "Up next": Catalog's related videos, the first of which the player opens when this one ends. A section that may turn
+ * out absent (ARCHITECTURE.md, "Optional"): nothing while it loads, since a placeholder would only collapse, and
+ * nothing after a failure (a 404 until Catalog has the endpoint) or an empty answer. It appears once it has videos.
  */
 export function UpNext({ query }: { query: UseQueryResult<VideoSummary[]> }) {
-  if (query.isPending) {
-    return (
-      <div role="status" aria-label="Loading up next" className="flex flex-col gap-9 lg:gap-3">
-        <VideoCardSkeleton layout="side" />
-        <VideoCardSkeleton layout="side" />
-      </div>
-    );
-  }
-  if (query.isError || query.data.length === 0) {
+  if (!query.isSuccess || query.data.length === 0) {
     return null;
   }
   return (
