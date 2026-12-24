@@ -5,7 +5,9 @@ using NewStore.Catalog.Caching;
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
 using NewStore.Catalog.Seed;
+using NewStore.Catalog.Snapshots;
 using NewStore.Catalog.Videos;
+using NewStore.Contracts.Catalog;
 using NewStore.Contracts.Inventory;
 using NewStore.Contracts.Media;
 using NewStore.Messaging;
@@ -26,14 +28,20 @@ builder.Services.AddOptions<CatalogOptions>()
     .PostConfigure(o => o.MediaBaseUrl = o.MediaBaseUrl.TrimEnd('/'))
     .Validate(o => Uri.TryCreate(o.MediaBaseUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https",
         "Catalog:MediaBaseUrl must be an absolute http or https URL: every playback and thumbnail URL starts with it.")
+    // PeriodicTimer takes a period of 1 ms or more.
+    .Validate(o => o.SnapshotPassInterval >= TimeSpan.FromMilliseconds(1),
+        "Catalog:SnapshotPassInterval must be at least 1 ms: it is how often the snapshot pass runs.")
     .ValidateOnStart();
 builder.AddPostgresDatabase<CatalogDbContext>("Catalog");
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.AddMessaging<CatalogDbContext>(m => m
+    .AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)
     .AddTopic(EditionSnapshot.Topic, EditionSnapshot.Partitions)
     .AddHandler<EditionSnapshot, EditionSnapshotHandler>(EditionSnapshot.Topic)
     .AddTopic(VideoPublished.Topic, VideoPublished.Partitions)
     .AddHandler<VideoPublished, VideoPublishedHandler>(VideoPublished.Topic));
+// Sends the rows whose snapshot is behind: those from before the snapshots, the seed's, a replay (ADR 0042).
+builder.Services.AddHostedService<SnapshotPass>();
 builder.AddCatalogCache();
 builder.Services.AddScoped<IDatabaseSeeder<CatalogDbContext>, CatalogSeeder>();
 

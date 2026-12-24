@@ -30,12 +30,21 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
             channel.HasIndex(c => c.CreatorId).IsUnique().HasDatabaseName(ChannelCreatorIndex);
             // Slugs are lower-case [a-z0-9-]; the database refuses anything else.
             channel.ToTable(t => t.HasCheckConstraint("ck_channels_slug_format", "slug ~ '^[a-z0-9-]+$'"));
+            // Each default fills the rows that exist when the migration adds its column (ADR 0042). ValueGeneratedNever: EF always
+            // sends the entity's own value, which starts at the same default, instead of leaving out a value it takes for "not set".
+            channel.Property(c => c.Version).HasDefaultValue(1L).ValueGeneratedNever();
+            channel.Property(c => c.SnapshotVersion).HasDefaultValue(0L).ValueGeneratedNever();
         });
 
         modelBuilder.Entity<Video>(video =>
         {
             video.Property(v => v.Title).HasMaxLength(Video.TitleMaxLength);
             video.Property(v => v.Status).HasConversion<string>();
+            // The defaults work as the channel's do above.
+            video.Property(v => v.Visibility).HasConversion<string>().HasDefaultValue(VideoVisibility.Public).ValueGeneratedNever();
+            video.Property(v => v.CommentsEnabled).HasDefaultValue(true).ValueGeneratedNever();
+            video.Property(v => v.Version).HasDefaultValue(1L).ValueGeneratedNever();
+            video.Property(v => v.SnapshotVersion).HasDefaultValue(0L).ValueGeneratedNever();
             video.HasOne<Channel>().WithMany().HasForeignKey(v => v.ChannelId).OnDelete(DeleteBehavior.Cascade);
             // Channel pages and the newest-first browse both order by published_at.
             video.HasIndex(v => new { v.ChannelId, v.PublishedAt });
