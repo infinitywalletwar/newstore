@@ -9,9 +9,9 @@ import { VideoCard, VideoCardSkeleton } from '../../ui/VideoCard';
 export function UpNext({ query }: { query: UseQueryResult<VideoSummary[]> }) {
   if (query.isPending) {
     return (
-      <div role="status" aria-label="Loading up next" className="flex flex-col gap-9">
-        <VideoCardSkeleton />
-        <VideoCardSkeleton />
+      <div role="status" aria-label="Loading up next" className="flex flex-col gap-9 lg:gap-3">
+        <VideoCardSkeleton layout="side" />
+        <VideoCardSkeleton layout="side" />
       </div>
     );
   }
@@ -23,10 +23,10 @@ export function UpNext({ query }: { query: UseQueryResult<VideoSummary[]> }) {
       <h2 id="up-next-heading" className="text-xl font-semibold text-ink">
         Up next
       </h2>
-      {/* One column beside the player; two side by side on a tablet, where the page is one column. */}
-      <ul className="mt-5 grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:grid-cols-1">
+      {/* Rows beside the player from `lg`; below it, where the page is one column, cards in one or two columns. */}
+      <ul className="mt-5 grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:grid-cols-1 lg:gap-y-3">
         {query.data.map((video) => (
-          <VideoCard key={video.id} video={video} />
+          <VideoCard key={video.id} video={video} layout="side" />
         ))}
       </ul>
     </section>

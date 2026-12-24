@@ -644,6 +644,8 @@ describe('watch page', () => {
         .getAllByTestId('video-card')
         .map((c) => c.textContent),
     ).toEqual([expect.stringContaining('Rye'), expect.stringContaining('Spelt')]);
+    // Rows beside the player from `lg` up (`VideoCard`'s side layout), not the grid's cards.
+    expect(within(upNext).getAllByTestId('video-card')[0]).toHaveClass('lg:flex-row');
 
     fireEvent.ended(screen.getByTestId('player'));
     expect(screen.getByTestId('next-countdown')).toHaveTextContent('Up next in 5');
