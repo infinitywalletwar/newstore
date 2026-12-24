@@ -7,7 +7,9 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Options;
 
 using NewStore.Catalog.Caching;
+using NewStore.Catalog.Snapshots;
 using NewStore.Catalog.Videos;
+using NewStore.Messaging;
 using NewStore.ServiceDefaults.Security;
 
 using Npgsql;
@@ -65,7 +67,7 @@ public static partial class ChannelEndpoints
     }
 
     private static async Task<IResult> CreateAsync(
-        CreateChannelRequest request, ClaimsPrincipal user, CatalogDbContext db, TimeProvider time, CancellationToken ct)
+        CreateChannelRequest request, ClaimsPrincipal user, CatalogDbContext db, IOutbox outbox, TimeProvider time, CancellationToken ct)
     {
         if (Validate(request) is { Count: > 0 } errors)
         {
@@ -81,6 +83,9 @@ public static partial class ChannelEndpoints
             Description = request.Description ?? "",
             CreatedAt = time.GetUtcNow(),
         };
+
+        // The row and its snapshot commit together, or neither does (ADR 0042). The snapshot is read from the inserted row.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         db.Channels.Add(channel);
         try
         {
@@ -94,12 +99,17 @@ public static partial class ChannelEndpoints
                 : Problems.Conflict("slug-taken", "This slug is taken.");
         }
 
+        await CatalogSnapshots.EnqueueChannelAsync(db, outbox, channel.Id, time.GetUtcNowToMicrosecond(), ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
         return Results.Created(
             $"/channels/{channel.Slug}", new ChannelResponse(channel.Id, channel.Name, channel.Slug, channel.Description));
     }
 
     private static async Task<IResult> UpdateAsync(
-        UpdateChannelRequest request, ClaimsPrincipal user, CatalogDbContext db, HybridCache cache, CancellationToken ct)
+        UpdateChannelRequest request, ClaimsPrincipal user, CatalogDbContext db, IOutbox outbox, HybridCache cache, TimeProvider time,
+        CancellationToken ct)
     {
         if (Validate(request) is { Count: > 0 } errors)
         {
@@ -108,12 +118,15 @@ public static partial class ChannelEndpoints
 
         // One UPDATE that sets only the fields the request names, so two edits at once keep each other's field; on the same
         // field the last one wins. The slug is not settable: it is the channel's public address and its cache key (ADR 0009).
+        // The same statement adds 1 to the version, and the transaction commits it with the snapshot (ADR 0042).
         var creatorId = user.UserId();
         var name = request.Name?.Trim();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var changed = await db.Channels
             .Where(c => c.CreatorId == creatorId)
             .ExecuteUpdateAsync(set =>
             {
+                set.SetProperty(c => c.Version, c => c.Version + 1);
                 if (name is not null)
                 {
                     set.SetProperty(c => c.Name, name);
@@ -128,6 +141,10 @@ public static partial class ChannelEndpoints
         {
             return Problems.NoChannel();
         }
+
+        await CatalogSnapshots.EnqueueChannelAsync(db, outbox, channel.Id, time.GetUtcNowToMicrosecond(), ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         // After the UPDATE has committed, not before: a read between a drop and the commit would cache the old text again.
         // The channel's pages show its name and description, and each video page shows its channel's name (ADR 0009).
