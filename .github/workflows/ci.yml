@@ -71,9 +71,13 @@ jobs:
       - run: deploy/helm/tests/check-charts.sh
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
-      - name: last-copy.js gates on correctness alone in kind's Job, and on its bounds too everywhere else
-        # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment; and the Job
-        # blocks kind-smoke on every runner whose cloud is not AWS, an unknown one included (set-up files written there).
+      - name: last-copy.js gates on correctness alone in kind's Job, on the steady bound too on kind's front door, and on every bound elsewhere
+        # k6 inspect (the pinned image) prints the thresholds the script sets with each place's environment (on kind's
+        # front door the burst's p99 is measured, not gated) and the steady load's VUs; the Job blocks kind-smoke on every
+        # runner whose cloud is not AWS, an unknown one included (set-up files written there); compose-smoke and kind's
+        # front door report their latency on a CPU model of slow_cpu_models and gate it everywhere else, an unknown model
+        # included; report_latency and report_signins warn and never fail (lscpu outputs and summaries written there);
+        # and unexpected.js only prints: a failed check still fails k6, also when the printing throws.
         run: tests/load/check-thresholds.sh
 
   compose-smoke:
@@ -116,11 +120,38 @@ jobs:
           tests/smoke/service-token.sh http://localhost:8180 orders "$secret"
       - name: Show the runner's CPU
         # Reserve latency in this job ranged 2.3 to 5.6 s on the same code (#102); the CPU model and count show whether the slow
-        # runs come from slower runners.
-        run: lscpu | grep -E '^(Model name|CPU\(s\)):'
+        # runs come from slower runners. The model is read once here, for the job: the load test's step decides with it.
+        run: |
+          lscpu > "$RUNNER_TEMP/lscpu.txt"
+          grep -E '^(Model name|CPU\(s\)):' "$RUNNER_TEMP/lscpu.txt"
+          . tests/load/lib.sh
+          echo "RUNNER_CPU_MODEL=$(runner_cpu_model "$RUNNER_TEMP/lscpu.txt")" >> "$GITHUB_ENV"
       - name: Run the last-copy load test
         # The runner is slower than the Mac, so the latency threshold is looser (tests/load/README.md).
-        run: docker compose -f compose.yaml -f compose.load.yaml run --rm k6
+        # On a CPU model of slow_cpu_models (tests/load/lib.sh: the AMD EPYC 7763) the latency only warns (the owner,
+        # 2026-12-23; ADR 0036): LATENCY_BOUNDS=report leaves the steady and the burst's p99 and the drops out of k6's gate,
+        # and report_latency prints each against its bound, with a warning naming the CPU when one is over. Correctness
+        # gates on every model, and an unknown model gates everything. On every model report_signins prints how many steady
+        # VUs signed in inside the measured window instead of the warm-up (steady_late_signins), and warns when any did;
+        # printing only. The step ends with k6's own exit code.
+        run: |
+          . tests/load/lib.sh
+          bounds="$(latency_bounds "$RUNNER_CPU_MODEL" on)"
+          echo "the runner's CPU model: ${RUNNER_CPU_MODEL:-unknown}; LATENCY_BOUNDS=$bounds"
+          out="$RUNNER_TEMP/k6"
+          mkdir -p "$out"
+          chmod 777 "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.load.yaml run --rm -v "$out:/out" -e K6_SUMMARY_EXPORT=/out/summary.json \
+            -e LATENCY_BOUNDS="$bounds" k6 || code=$?
+          runner="$(runner_named "$(runner_cloud)" "$RUNNER_CPU_MODEL")"
+          if [ "$bounds" = report ]; then
+            report_latency "$out/summary.json" "$runner" \
+              "On this CPU model compose-smoke's latency does not fail the job; correctness does." \
+              steady="$P99_MS" burst="$BURST_P99_MS" dropped=0
+          fi
+          report_signins "$out/summary.json" "$runner"
+          exit "$code"
         env:
           # The runner is slower and noisier than the Mac (same-code runs vary 1.6 to 2.8 s), so this guards against gross
           # regressions only; the rule on the Mac is 1 s (tests/load/README.md). The burst's bound is soft by design and its p99
@@ -423,18 +454,47 @@ jobs:
         run: deploy/kind/check-rollback.sh
       - name: The last copy within CI's bounds, through the front door
         # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (250 buyers
-        # for the 10 copies since 2026-12-23, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's bounds (P99_MS=3500,
-        # BURST_P99_MS=8000, no dropped arrival), from k6 in a container on the runner through https://localhost:8443, so the
+        # for the 10 copies since 2026-12-23, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's steady bound
+        # (P99_MS=3500, no dropped arrival), from k6 in a container on the runner through https://localhost:8443, so the
         # requests pass Envoy, the gateway and two copies of Orders and Inventory. Every correctness threshold gates here
         # too. Not from the Job: on GitHub's AWS-hosted runners the pod network between the gateway and the Job's pod
         # stalls for about a minute in the burst (#261). First, so a run on such a runner still shows this gate's
         # result. The CPU model shows whether a slow run had a slower runner (#102); the job's set-up log names the cloud.
+        # The burst's p99 is printed against its bound of 8 s and does not fail the run (the owner, 2026-12-23; ADR
+        # 0036): LATENCY_BOUNDS=steady leaves it out of k6's gate, and report_latency warns, naming the runner's cloud
+        # and CPU, when it is over. compose-smoke still gates it, except on a CPU model of slow_cpu_models. On such a
+        # model (tests/load/lib.sh, the same list as compose-smoke's) the steady bound and the drops only warn too (the
+        # owner, 2026-12-24): latency_bounds gives LATENCY_BOUNDS=report there, steady on any other model, an unknown one
+        # included.
+        # Correctness gates on every model. report_signins prints the steady VUs' late sign-ins, as in compose-smoke.
+        # The step ends with k6's own exit code.
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
-          deploy/kind/k6-front-door.sh last-copy.js -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000
+          . deploy/kind/lib.sh
+          model="$(runner_cpu_model)"
+          bounds="$(latency_bounds "$model" steady)"
+          echo "the runner's CPU model: ${model:-unknown}; LATENCY_BOUNDS=$bounds"
+          code=0
+          deploy/kind/k6-front-door.sh --summary "$RUNNER_TEMP/last-copy.json" last-copy.js \
+            -e LATENCY_BOUNDS="$bounds" -e P99_MS="$P99_MS" || code=$?
+          runner="$(runner_named "$(runner_cloud)" "$model")"
+          if [ "$bounds" = report ]; then
+            report_latency "$RUNNER_TEMP/last-copy.json" "$runner" \
+              "On this CPU model kind's front door does not fail on latency; correctness does." \
+              steady="$P99_MS" burst="$BURST_P99_MS" dropped=0
+          else
+            report_latency "$RUNNER_TEMP/last-copy.json" "$runner" \
+              "On kind the burst's latency does not fail the run; compose-smoke still gates it, except on a CPU model of slow_cpu_models." \
+              burst="$BURST_P99_MS"
+          fi
+          report_signins "$RUNNER_TEMP/last-copy.json" "$runner"
+          exit "$code"
+        env:
+          P99_MS: "3500"
+          BURST_P99_MS: "8000"
       - name: The last copy sells once with two copies of Orders and Inventory, from a pod
-        # The same script and load as the Job k6 (deploy/kind/k6-job.yaml), inside the cluster: the Job's quota share and
-        # the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
+        # The same script, buyers and rate as the step above, with the Job's own 200 steady VUs (deploy/kind/k6-job.yaml),
+        # inside the cluster: the Job's quota share and the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
         # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the step above.
         # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
         # headroom as the autoscalers' extra copies (ADR 0035).
