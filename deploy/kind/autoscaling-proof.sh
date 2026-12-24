@@ -3,7 +3,8 @@
 #   1. every autoscaler reads its metrics: five HPAs in newstore (gateway, catalog, inventory and orders are ours; KEDA
 #      makes keda-hpa-delivery from Delivery's ScaledObject), each with a current CPU reading, not <unknown>; and each
 #      Deployment is at its minimum of 2 (lib.sh, wait_for_autoscalers_at_minimum), so a third copy left by the load
-#      test before it is not taken for this one's;
+#      test before it is not taken for this one's; that wait starts 45 s after the load test's Job ended, once the
+#      HPAs have read its end (#292);
 #   2. the Kafka half: a backlog on delivery.positions that Delivery cannot read yet (below); then, from the HPA's own
 #      status, Delivery's lag alone must ask for 3 copies (lib.sh, wait_for_lag_to_want), whichever of its two triggers
 #      moved first, and its third pod must be ready; it fails when the lag never asks for 3, even if CPU brought the
@@ -18,13 +19,13 @@
 # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior), and in 4 both halves
 # wait out that window at the same time.
 #
-# The Kafka half comes first because the halves' third copies share newstore's quota of requests: the HTTP services'
-# third copies stay for their 300 s window after the HTTP half, and in run 51381932588 gateway's, inventory's and
-# orders' (896 MiB; with the tools pod, 5,024 of 5,120) left no room for Delivery's 256: its HPA wanted 3 from
-# 17:02:41 and every reading until 17:07:12, 271 s later, found 2 ready. From the minimum (4,000 MiB) Delivery's third
-# copy and the tools pod fit; after them, the HTTP half needs one third copy, 320 MiB at most, of the 864 left. The
-# cost: the Kafka half no longer runs inside the HTTP services' scale-down window, so the step is longer by about its
-# 40 s.
+# The Kafka half comes first because the halves' third copies share newstore's quota of requests, and an HTTP
+# service's stays for its 300 s window. Run first, from the minimum (4,000 MiB), Delivery's third copy and the tools pod
+# need 384 of the 1,120 MiB free, and still fit if Inventory and Orders rise meanwhile (5,024); the HTTP half then needs
+# one third copy, 320 MiB at most. Run second, it met gateway's, inventory's and orders' third copies in run
+# 51381932588 (with the tools pod, 5,024 of 5,120 in use), and Delivery's HPA wanted 3 with 2 ready for at least 271 s.
+# The cost: the Kafka half no longer runs inside the HTTP services' scale-down window, so the step is longer by about
+# its 40 s.
 #
 # The backlog (#292): rounds of one Kafka transaction each, 30,000 records at 1,000 a second for 30 s, written by
 # Kafka's producer tool, until the lag has asked. Delivery's consumer reads only committed records (librdkafka's
@@ -103,6 +104,18 @@ k -n newstore get hpa
 grep -q '^keda-hpa-delivery delivery ' "$work/hpa.txt" || fail "KEDA made no HPA for delivery"
 grep '^keda-hpa-delivery ' "$work/hpa.txt" | grep -q 'lag/copy=-' && fail "KEDA's HPA for delivery has no lag reading"
 cat "$work/hpa.txt"
+# The HPAs read a load some seconds after it: when the load test's Job k6 ends just before this proof, they can still
+# want their minimum here and ask for third copies 5 to 15 s later (all four HTTP services in run 51465662190 attempt
+# 2), which hold newstore's quota for their 300 s window and leave no room for Delivery's. So the wait for the minimum
+# starts settle_seconds (three HPA periods) after the Job's end; when the Job ended earlier, or there is none, at once.
+settle_seconds=45
+job_end_age="$(k -n newstore get job k6 -o json 2> /dev/null | jq -r '
+    [.status.completionTime, (.status.conditions[]? | select(.type == "Complete" or .type == "Failed") | .lastTransitionTime)]
+    | map(select(. != null) | fromdateiso8601) | max // empty | now - . | floor')" || job_end_age=""
+if [[ -n "$job_end_age" ]] && (( job_end_age < settle_seconds )); then
+    echo "the load test's Job k6 ended ${job_end_age} s ago: $((settle_seconds - job_end_age)) s more, until the HPAs have read its end"
+    sleep "$((settle_seconds - job_end_age))"
+fi
 wait_for_autoscalers_at_minimum "$back_limit" || fail "not every autoscaled Deployment is at its minimum of 2 before the proof"
 
 # KEDA's HPA, its kafka metric: the lag a copy carries now, and its target (lagThreshold), as numbers ("585", "1100m").
