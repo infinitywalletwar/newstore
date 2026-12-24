@@ -669,7 +669,7 @@ Issue #286. Branch `phase-8/web-home`. Lane W. Size M. After WA1.
 - **Shelves** (`shelf`, with `data-shelf`), 12 cards each, only while there is no search text and no category: `scarce` "Almost sold out" (`onSale=true&sort=scarce`), `new-editions` "New editions" (`onSale=true&sort=new`), `popular` "Popular this week" (`sort=popular`). A shelf that is empty or whose call fails is absent.
 - **The grid:** today's order (no `sort`), 20 a page, growing by `load-more`, a button that is also pressed for the viewer when it scrolls into view. `?page=` leaves the address.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `Chips_filter_the_grid_and_keep_the_search`; `Shelves_show_only_without_a_search_and_a_category`; `An_empty_or_a_failed_shelf_is_absent`; `Load_more_appends_the_next_page_and_stops_at_the_total`; `Typing_hides_the_shelves_and_filters_the_grid`; `The_logo_clears_the_search_and_the_category`; `A_failed_grid_shows_the_pages_error_state_as_before`. The existing tests that still describe the page keep their names.
 
