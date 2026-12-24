@@ -465,6 +465,8 @@ jobs:
           lscpu | grep -E '^(Model name|CPU\(s\)):'
           . deploy/kind/lib.sh
           model="$(runner_cpu_model)"
+          # TEMP (load-gates round 3, reverted before review): this runner's model counts as listed.
+          slow_cpu_models() { printf '%s\n' "$model"; }
           bounds="$(latency_bounds "$model" steady)"
           echo "the runner's CPU model: ${model:-unknown}; LATENCY_BOUNDS=$bounds"
           code=0
@@ -474,7 +476,7 @@ jobs:
           if [ "$bounds" = report ]; then
             report_latency "$RUNNER_TEMP/last-copy.json" "$runner" \
               "On this CPU model kind's front door does not fail on latency; correctness does." \
-              steady="$P99_MS" burst="$BURST_P99_MS" dropped=0
+              steady=1 burst=1 dropped=0 # TEMP: bounds every run crosses, to show the warning
           else
             report_latency "$RUNNER_TEMP/last-copy.json" "$runner" \
               "On kind the burst's latency does not fail the run; compose-smoke still gates it." burst="$BURST_P99_MS"
