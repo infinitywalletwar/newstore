@@ -490,6 +490,20 @@ describe('home page', () => {
     expect(api.calls('GET /api/videos')).toHaveLength(1);
   });
 
+  it('An_unknown_category_in_the_address_is_all_videos_with_the_shelves', async () => {
+    // An old link or a typo. Catalog would refuse `category=Knitting` with a 400 at `category`, so the page asks for
+    // everything and reads the address as All (`categoryOf`, CategoryChips.tsx).
+    const api = fakeApi();
+    api.on('GET /api/videos', json(page([video('v1')])));
+    renderPage(<HomePage />, { route: '/?category=Knitting' });
+
+    await allThreeShelves();
+    expect(gridCalls(api)).toHaveLength(1);
+    expect(gridCalls(api)[0]?.search.has('category')).toBe(false);
+    expect(screen.getByRole('heading', { level: 2, name: 'All videos' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { current: true })).toHaveTextContent('All');
+  });
+
   it('A_failed_grid_shows_the_pages_error_state_as_before', async () => {
     const api = fakeApi();
     api.on('GET /api/videos', (request) => (request.search.has('sort') ? json(page([video('v1')])) : problem(503)));

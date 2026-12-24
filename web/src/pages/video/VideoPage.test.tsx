@@ -647,6 +647,14 @@ describe('watch page', () => {
     expect(document.body).not.toHaveTextContent('#');
   });
 
+  it('A_video_whose_category_comes_back_null_shows_none', async () => {
+    // The same window as the tags' (VideoPage.tsx, Description): a details answer can carry `"category": null`.
+    await open({ details: { ...video({ description: 'Flour and time' }), category: null } as unknown as VideoDetails });
+
+    expect(await screen.findByText('Flour and time')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('null');
+  });
+
   it('Up_next_is_absent_when_related_fails', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
     // Today's Catalog has no such endpoint: the gateway's 404.

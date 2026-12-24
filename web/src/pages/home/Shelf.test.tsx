@@ -25,9 +25,10 @@ describe('shelf', () => {
     // with cards is a shelf, whatever the cards carry: Catalog has already filtered and sorted them.
     const api = fakeApi();
     const answer = api.hold('GET /api/videos');
-    renderPage(<Shelf shelf={SHELVES[0]} />);
+    const { container } = renderPage(<Shelf shelf={SHELVES[0]} />);
     await answer.request;
-    expect(screen.queryByTestId('shelf')).toBeNull();
+    // Not a heading, a skeleton or a status line: nothing at all.
+    expect(container).toBeEmptyDOMElement();
 
     answer.respond(json(page([card()])));
 
