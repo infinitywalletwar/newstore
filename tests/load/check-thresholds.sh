@@ -5,9 +5,10 @@
 #   - Compose and the Mac (the script's defaults): the full load (1,000 buyers, 300 buys a second), the correctness
 #     thresholds and the latency bounds. compose-smoke's bounds (P99_MS=3500, BURST_P99_MS=8000) keep all three, the
 #     burst's p99 among them.
-#   - compose-smoke on a CPU model of slow_cpu_models (tests/load/lib.sh), with LATENCY_BOUNDS=report: the same load and
-#     correctness thresholds; the three latency thresholds cannot fail, so k6 still measures what CI prints against the
-#     bounds, with a warning (the owner, 2026-12-23; ADR 0036). Which models get report, and that an unknown one does not.
+#   - compose-smoke and kind's front door on a CPU model of slow_cpu_models (tests/load/lib.sh), with
+#     LATENCY_BOUNDS=report: the same load and correctness thresholds; the three latency thresholds cannot fail, so k6
+#     still measures what CI prints against the bounds, with a warning (the owner, 2026-12-23 and 2026-12-24; ADR 0036).
+#     Which models get report, and that an unknown one gets the step's own bounds.
 #   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: kind's load (250 buyers, 100 buys a second, its own
 #     200 steady VUs) and the correctness thresholds only. kind's latency gate runs from k6 on the runner through the front door instead
 #     (deploy/kind/k6-front-door.sh, ADR 0036).
@@ -166,17 +167,19 @@ else
 fi
 
 echo "== compose-smoke on a slow CPU model: LATENCY_BOUNDS=report"
-# The step's choice: report on a model of slow_cpu_models, on everywhere else and when the model is unknown.
-expect_bounds() { # <CPU model> <wanted LATENCY_BOUNDS>
+# A step's choice (latency_bounds): report on a model of slow_cpu_models, and on every other model, an unknown one
+# included, the bounds that step gates with: on in compose-smoke, steady on kind's front door.
+expect_bounds() { # <CPU model> <the step's bounds elsewhere> <wanted LATENCY_BOUNDS>
     local got
-    got="$(compose_latency_bounds "$1")"
-    if [ "$got" = "$2" ]; then echo "ok   CPU '$1': LATENCY_BOUNDS=$got"; else fail "CPU '$1': LATENCY_BOUNDS=$got, wanted $2"; fi
+    got="$(latency_bounds "$1" "$2")"
+    if [ "$got" = "$3" ]; then echo "ok   CPU '$1', $2 elsewhere: LATENCY_BOUNDS=$got"
+    else fail "CPU '$1', $2 elsewhere: LATENCY_BOUNDS=$got, wanted $3"; fi
 }
-expect_bounds "AMD EPYC 7763 64-Core Processor" report
-expect_bounds "AMD EPYC 9V45 96-Core Processor" on
-expect_bounds "Intel(R) Xeon(R) 6975P-C" on
-expect_bounds "AMD EPYC 7763" on
-expect_bounds "" on
+expect_bounds "AMD EPYC 7763 64-Core Processor" on report
+expect_bounds "AMD EPYC 9V45 96-Core Processor" on on
+expect_bounds "Intel(R) Xeon(R) 6975P-C" on on
+expect_bounds "AMD EPYC 7763" on on
+expect_bounds "" on on
 slow_options=(-e P99_MS=3500 -e BURST_P99_MS=8000 -e LATENCY_BOUNDS=report)
 # The same load as on every other runner: only what gates changes.
 expect_load "a slow runner" "$(load "${slow_options[@]}")" "1000 buyers, 300 a second"
@@ -194,6 +197,30 @@ if [ "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$slow")" = "
     echo "ok   a slow runner: every correctness threshold is the defaults' own"
 else
     fail "a slow runner: a correctness threshold differs from the defaults'"
+fi
+
+echo "== kind's front door on a slow CPU model: LATENCY_BOUNDS=report (the owner, 2026-12-24)"
+# The same list and the same choice as compose-smoke's; elsewhere kind's front door keeps steady.
+expect_bounds "AMD EPYC 7763 64-Core Processor" steady report
+expect_bounds "AMD EPYC 9V45 96-Core Processor" steady steady
+expect_bounds "Intel(R) Xeon(R) 6975P-C" steady steady
+expect_bounds "" steady steady
+slow_door_options=("${door_env[@]}" -e LATENCY_BOUNDS=report -e P99_MS=3500)
+# The same load as kind's front door on every other runner: only what gates changes.
+expect_load "kind, a slow runner" "$(load "${slow_door_options[@]}")" "250 buyers, 100 a second"
+expect_vus "kind, a slow runner" "$(vus "${slow_door_options[@]}")" "370 preallocated, at most 370"
+expect_shape "kind, a slow runner" "$(shape "${slow_door_options[@]}")" "at 1m8s from 25: 25/20s 10/1s 100/15s 100/10s"
+slow_door="$(thresholds "${slow_door_options[@]}")"
+expect_names "kind, a slow runner" "$slow_door" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
+expect_value "kind, a slow runner" "$slow_door" "http_req_duration{name:reserve}" "p(99)>=0"
+expect_value "kind, a slow runner" "$slow_door" "http_req_duration{name:reserve-steady}" "p(99)>=0"
+expect_value "kind, a slow runner" "$slow_door" dropped_iterations "count>=0"
+# Correctness gates there as everywhere.
+expect_value "kind, a slow runner" "$slow_door" sold_out "count==240"
+if [ "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$slow_door")" = "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$door")" ]; then
+    echo "ok   kind, a slow runner: every correctness threshold is the front door's own"
+else
+    fail "kind, a slow runner: a correctness threshold differs from the front door's"
 fi
 
 echo "== a value of LATENCY_BOUNDS that is not on, steady, report or off, and a STEADY_VUS that is no count"
@@ -264,8 +291,9 @@ expect_model "$setup/hybrid.txt" "AMD EPYC 9V45 96-Core Processor"
 expect_model "$setup/nomodel.txt" ""
 expect_model "$setup/missing.txt" ""
 # Unreadable is unknown, and an unknown model gates: the rule fails closed.
-expect_bounds "$(runner_cpu_model "$setup/missing.txt")" on
-expect_bounds "$(runner_cpu_model "$setup/sockets.txt")" report
+expect_bounds "$(runner_cpu_model "$setup/missing.txt")" on on
+expect_bounds "$(runner_cpu_model "$setup/missing.txt")" steady steady
+expect_bounds "$(runner_cpu_model "$setup/sockets.txt")" steady report
 if [ "$(runner_named Azure "AMD EPYC 7763 64-Core Processor")" = "a runner in Azure (AMD EPYC 7763 64-Core Processor)" ] \
     && [ "$(runner_named "" "")" = "a runner in an unknown cloud (an unknown CPU model)" ]; then
     echo "ok   runner_named: the cloud and the model, or 'unknown'"
