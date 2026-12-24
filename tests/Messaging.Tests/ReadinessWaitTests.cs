@@ -72,6 +72,19 @@ public sealed class ReadinessWaitTests
     }
 
     [Fact]
+    public async Task Readiness_wait_reports_a_cancellation_that_is_not_its_limit_as_what_it_is()
+    {
+        await using var app = await StartAsync(new ScriptedCheck(ScriptedCheck.Hangs));
+        using var client = ClientFor(app);
+        client.Timeout = TimeSpan.FromSeconds(1);   // the client gives up long before the wait's limit
+
+        var error = await Assert.ThrowsAsync<TaskCanceledException>(
+            () => client.WaitForReadinessAsync(HealthStatus.Healthy, TimeSpan.FromSeconds(10)));
+
+        Assert.Contains("HttpClient.Timeout", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Readiness_wait_refuses_to_wait_for_unhealthy()
     {
         await using var app = await StartAsync(new ScriptedCheck(HealthStatus.Unhealthy));

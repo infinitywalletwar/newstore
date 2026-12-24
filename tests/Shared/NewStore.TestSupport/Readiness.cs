@@ -104,8 +104,10 @@ public static class Readiness
                 last = await ask(question.Token).WaitAsync(question.Token);
                 answered = true;
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (question.IsCancellationRequested && !ct.IsCancellationRequested)
             {
+                // Only the wait's own limit ends up here. Any other cancellation (the test's, HttpClient's own timeout) propagates
+                // as what it is.
                 Assert.Fail(answered
                     ? $"{within}; the question still open at the limit got no answer, and the last answer was {describe(last)}."
                     : $"{within}; no question got an answer in that time.");
