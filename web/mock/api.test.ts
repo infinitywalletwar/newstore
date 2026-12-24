@@ -586,10 +586,17 @@ describe('mock api', () => {
 
     // EditionEndpoints.ValidatePrice: an edition is never free, because Payments refuses an amount of 0.
     expect(call('POST /api/editions', { body: { ...dvd, price: 0 } })).toMatchObject(refused);
+    // A create without a price: `CreateEditionRequest.Price` is a `decimal`, so Inventory reads it as 0 and refuses it.
+    expect(call('POST /api/editions', { body: dvd })).toMatchObject(refused);
     expect(call('PATCH /api/editions/s-published-digital', { body: { price: 0 } })).toMatchObject(refused);
     expect(call('PATCH /api/editions/s-published-digital', { body: { price: 0.01 } })).toMatchObject({
       status: 200,
       body: { price: 0.01 },
+    });
+    // A change without a price keeps the price (`UpdateEditionRequest.Price` is a `decimal?`, `request.Price ?? e.Price`).
+    expect(call('PATCH /api/editions/s-published-digital', { body: { copies: 10 } })).toMatchObject({
+      status: 200,
+      body: { price: 0.01, copiesTotal: 10 },
     });
   });
 

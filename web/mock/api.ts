@@ -494,7 +494,9 @@ const ROUTES: [string, Handler][] = [
       if (!format) {
         errors['format'] = [`format must be one of: ${FORMATS.join(', ')}.`];
       }
-      Object.assign(errors, priceAndCopiesErrors({ price: body.price, copies: body.copies ?? 0 }));
+      // `CreateEditionRequest` has a `decimal` price and an `int` copies: Inventory reads a missing one as 0 and refuses
+      // it. A null price is refused too (Inventory refuses it while reading the body, with a 400 that names no field).
+      Object.assign(errors, priceAndCopiesErrors({ price: body.price ?? 0, copies: body.copies ?? 0 }));
       if (Object.keys(errors).length > 0) {
         return validation(errors);
       }
