@@ -55,6 +55,7 @@ public sealed class CatalogSeeder(TimeProvider time) : IDatabaseSeeder<CatalogDb
                 PublishedAt = v.PublishedAt,
                 PlaylistPath = Video.SamplePlaylistPath,
                 ThumbnailPath = Video.SampleThumbnailPath,
+                Category = v.Category,
             }));
         }
 
@@ -66,5 +67,6 @@ public sealed class CatalogSeeder(TimeProvider time) : IDatabaseSeeder<CatalogDb
     private sealed record SampleChannel(
         Guid CreatorId, string Name, string Slug, string Description, List<SampleVideo> Videos);
 
-    private sealed record SampleVideo(Guid Id, string Title, string Description, int DurationSeconds, DateTimeOffset PublishedAt);
+    private sealed record SampleVideo(
+        Guid Id, string Title, string Category, string Description, int DurationSeconds, DateTimeOffset PublishedAt);
 }

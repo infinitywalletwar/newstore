@@ -1,7 +1,12 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
 using NewStore.Catalog.Caching;
+using NewStore.Catalog.Channels;
+using NewStore.Catalog.Editions;
 using NewStore.Catalog.Videos;
 
 namespace NewStore.Catalog.Tests;
@@ -63,7 +68,60 @@ public class CachingTests(PostgresServer postgres, KafkaServer kafka, RedisCatal
         Assert.True(secondTime < TimeSpan.FromMilliseconds(500), $"The second read took {secondTime.TotalMilliseconds} ms.");
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         Assert.Equal("Degraded", await ready.Content.ReadAsStringAsync(ct));
+
+        // The channel page and its "On sale" tab, whose cards read their editions after the cache.
+        var slug = ids[0].Channel.Slug;
+        await EditionSales.StoreAsync(own, ids[0].Id, "Dvd", 19.99m, copiesLeft: 4);
+        var channel = await client.GetFromJsonAsync<ChannelPage>($"/channels/{slug}", ct);
+        var onSale = await client.GetFromJsonAsync<ChannelPage>($"/channels/{slug}?onSale=true", ct);
+        Assert.Equal(new EditionOnSale("Dvd", 19.99m, 4), channel!.Videos.Items.Single(v => v.Id == ids[0].Id).CheapestEdition);
+        Assert.Equal([ids[0].Id], onSale!.Videos.Items.Select(v => v.Id));
     }
+
+    [Fact]
+    public async Task A_sale_reaches_a_cached_channel_page_as_soon_as_the_editions_list()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = factory.CreateClient();
+        var videoId = (await client.GetFromJsonAsync<ChannelPage>("/channels/trail-notes", ct))!.Videos.Items[0].Id;
+        var edition = await EditionSales.StoreAsync(factory, videoId, "Dvd", 19.99m, copiesLeft: 10);
+        Assert.Equal(10, (await ChannelCardAsync(client, "trail-notes", videoId)).ScarcestEdition?.CopiesLeft);
+
+        // Renamed behind the cache's back: a page that still shows the old name was served from the cache.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.ExecuteSqlAsync(
+                $"UPDATE channels SET name = 'Renamed behind the cache' WHERE slug = 'trail-notes'", ct);
+        }
+
+        await EditionSales.StoreAsync(factory, videoId, "Dvd", 19.99m, copiesLeft: 9, editionId: edition, version: 2);
+        var editions = (await client.GetFromJsonAsync<EditionView[]>($"/videos/{videoId}/editions", ct))!;
+        var page = (await client.GetFromJsonAsync<ChannelPage>("/channels/trail-notes", ct))!;
+
+        Assert.Equal("Trail Notes", page.Name);
+        Assert.Equal(9, Assert.Single(editions).CopiesLeft);
+        Assert.Equal(new EditionOnSale("Dvd", 19.99m, 9), page.Videos.Items.Single(v => v.Id == videoId).ScarcestEdition);
+    }
+
+    [Fact]
+    public async Task The_on_sale_tab_loses_a_video_that_sold_out_at_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = factory.CreateClient();
+        var videoId = (await client.GetFromJsonAsync<ChannelPage>("/channels/night-garden", ct))!.Videos.Items[0].Id;
+        var edition = await EditionSales.StoreAsync(factory, videoId, "Dvd", 19.99m, copiesLeft: 1);
+        var before = (await client.GetFromJsonAsync<ChannelPage>("/channels/night-garden?onSale=true", ct))!;
+
+        await EditionSales.StoreAsync(factory, videoId, "Dvd", 19.99m, copiesLeft: 0, editionId: edition, version: 2);
+        var after = (await client.GetFromJsonAsync<ChannelPage>("/channels/night-garden?onSale=true", ct))!;
+
+        Assert.Contains(videoId, before.Videos.Items.Select(v => v.Id));
+        Assert.DoesNotContain(videoId, after.Videos.Items.Select(v => v.Id));
+    }
+
+    private static async Task<VideoSummary> ChannelCardAsync(HttpClient client, string slug, Guid videoId) =>
+        (await client.GetFromJsonAsync<ChannelPage>($"/channels/{slug}", TestContext.Current.CancellationToken))!
+            .Videos.Items.Single(v => v.Id == videoId);
 
     [Fact]
     public async Task Ready_is_healthy_with_redis_up()
@@ -151,7 +209,7 @@ public class CachingTests(PostgresServer postgres, KafkaServer kafka, RedisCatal
     {
         var ct = TestContext.Current.CancellationToken;
         var video = (await client.GetFromJsonAsync<VideoDetails>($"/videos/{videoId}", ct))!;
-        var channel = (await client.GetFromJsonAsync<NewStore.Catalog.Channels.ChannelPage>($"/channels/{slug}", ct))!;
+        var channel = (await client.GetFromJsonAsync<ChannelPage>($"/channels/{slug}", ct))!;
         return (video.Title, video.Channel.Name, channel.Name, channel.Videos.Items[0].Title);
     }
 

@@ -2,14 +2,24 @@ namespace NewStore.Catalog.Videos;
 
 public sealed record ChannelRef(Guid Id, string Name, string Slug);
 
+/// <summary>An edition on sale as a card shows it, from Catalog's copy of Inventory's editions (ADR 0011).</summary>
+public sealed record EditionOnSale(string Format, decimal Price, int CopiesLeft);
+
+/// <summary>
+/// A video's card. Of the video's editions on sale (not ended, copies left), <paramref name="CheapestEdition"/> has the lowest
+/// price and <paramref name="ScarcestEdition"/> the fewest copies left, the cheaper first among equals. Both are null when
+/// nothing is on sale.
+/// </summary>
 public sealed record VideoSummary(
-    Guid Id, string Title, int DurationSeconds, DateTimeOffset PublishedAt, ChannelRef Channel, string? ThumbnailUrl);
+    Guid Id, string Title, int DurationSeconds, DateTimeOffset PublishedAt, ChannelRef Channel, string? ThumbnailUrl,
+    string Category, EditionOnSale? CheapestEdition, EditionOnSale? ScarcestEdition);
 
 public sealed record VideoDetails(
     Guid Id, string Title, string Description, int DurationSeconds, DateTimeOffset PublishedAt, ChannelRef Channel,
-    string? ThumbnailUrl, string? PlaybackUrl);
+    string? ThumbnailUrl, string? PlaybackUrl, string Category, IReadOnlyList<string> Tags);
 
-public sealed record CreateVideoRequest(string Title, string? Description);
+/// <summary>A new draft. Without a category it is <see cref="VideoCategories.Other"/>; without tags it has none.</summary>
+public sealed record CreateVideoRequest(string Title, string? Description, string? Category = null, IReadOnlyList<string>? Tags = null);
 
 /// <summary>A video as its creator sees it in <c>/me/videos</c>: every status.</summary>
 public sealed record MyVideo(
@@ -20,8 +30,9 @@ public sealed record MyVideoDetails(
     Guid Id, string Title, string Description, string Status, DateTimeOffset CreatedAt, DateTimeOffset? PublishedAt,
     int DurationSeconds, string? ThumbnailUrl, string? PlaybackUrl);
 
-/// <summary>A change to a video's text (<c>PATCH /videos/{id}</c>). A null field stays as it is.</summary>
-public sealed record UpdateVideoRequest(string? Title, string? Description);
+/// <summary>A change to a video (<c>PATCH /videos/{id}</c>). A null field stays as it is; an empty tag list removes the tags.</summary>
+public sealed record UpdateVideoRequest(
+    string? Title, string? Description, string? Category = null, IReadOnlyList<string>? Tags = null);
 
 /// <summary>
 /// Who owns a video: the creator of its channel, and the video's status. Inventory asks before it lets a creator sell
