@@ -115,7 +115,7 @@ Rules:
 | `app/query-client.ts`     | The cache's defaults: no retry, no refetch on focus. A page that wants either says so on its own query.                                                                                                      |
 
 - **Reads** are `useQuery({ ...queries.x(), /* the page's own options */ })`. Polling is `refetchInterval` on the page's query, with the page's own stop rule; a limit in time is measured from `answeredAt(query.state)` (`api/queries.ts`), the latest answer good or bad, so a failed poll keeps the cadence.
-- **Writes** are `useMutation({ mutationFn: () => api.x.y(...) })`. After a write, invalidate what it changed by the same key: `queryClient.invalidateQueries({ queryKey: queries.myUploads().queryKey })`.
+- **Writes** are `useMutation({ mutationFn: () => api.x.y(...) })`. After a write, invalidate what it changed by the same key: `queryClient.invalidateQueries({ queryKey: queries.myUploads().queryKey })`. A write shown before the server has it (a like, a subscription) writes its cache entries with `setQueryData` instead, and puts them back when it fails: `useOptimisticWrite` in `pages/video/social.ts`.
 - **Lists that grow** (the home grid, the subscriptions feed) are `useInfiniteQuery({ ...queries.videosGrid(filters) })` and `queries.feed()`: pages by number until Catalog's `total`, or by cursor until `nextCursor` is null.
 - **A social read** (Community: `videoMe`, `mySubscriptions`, `feed`) can fail while Catalog answers. Its control turns off with a short note, and the page stays (the menu's followed channels, which have no control, are simply absent); it never replaces the page with an error. `related` and `suggestions` answer 404 until Catalog has them: a failure is "none".
 - **Errors** are `application/problem+json` (ADR 0006). Show `problemTitle(error)` for an action that failed; decide by `isStatus(error, 404)` or `isProblem(error, '<slug>')` (the type `urn:newstore:problem:<slug>`), never by the title's text. A validation problem (400, `errors` by field) is shown at its fields: `fieldErrors(error)` into each `Field`'s `error`. A 401 needs no message from the page: see below.
@@ -280,16 +280,27 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 ### Video (`src/pages/video/`)
 
-| Id               | Element                                                          | Notes                                                                                   |
-| ---------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `edition`        | each edition, with `data-format`                                 | **e2e**: `getByTestId('edition').and(locator('[data-format=Dvd]'))`; text has "N left". |
-| `buy`            | the edition's Buy button, inside `edition`                       | **e2e** clicks it. Disabled while buying or when not on sale. Signed in only.           |
-| `sign-in-to-buy` | the edition's sign-in button                                     | Signed out only.                                                                        |
-| `buy-error`      | the failed order's message                                       | `role="alert"`, the problem's title.                                                    |
-| `player`         | the `<video>` element itself                                     | **e2e** calls `play()` on it and reads `currentTime`.                                   |
-| `player-error`   | "This browser cannot play this video."                           | `role="alert"`.                                                                         |
-| `quality`        | the quality `<select>`                                           | Option values `-1` (Auto) and the level's index.                                        |
-| `channel-link`   | the channel's name under the title: a link to `/channels/{slug}` |                                                                                         |
+| Id                   | Element                                                          | Notes                                                                                    |
+| -------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `edition`            | each edition, with `data-format`                                 | **e2e**: `getByTestId('edition').and(locator('[data-format=Dvd]'))`; text has "N left".  |
+| `buy`                | the edition's Buy button, inside `edition`                       | **e2e** clicks it. Disabled while buying or when not on sale. Signed in only.            |
+| `sign-in-to-buy`     | the edition's sign-in button                                     | Signed out only.                                                                         |
+| `buy-error`          | the failed order's message                                       | `role="alert"`, the problem's title.                                                     |
+| `player`             | the `<video>` element itself                                     | **e2e** calls `play()` on it and reads `currentTime`.                                    |
+| `player-error`       | "This browser cannot play this video."                           | `role="alert"`.                                                                          |
+| `quality`            | the quality `<select>`                                           | Option values `-1` (Auto) and the level's index.                                         |
+| `speed`              | the speed `<select>`, in the player's bar                        | Values 0.5, 0.75, 1, 1.25, 1.5, 2: the `<video>`'s `playbackRate`. There from the start. |
+| `wide-toggle`        | the wide mode button, in the player's bar                        | `aria-pressed`. From `lg` up: the player over both columns.                              |
+| `next-countdown`     | "Up next in 5", over the player when it ends                     | Only when "Up next" has a card: opens the first one after 5 s. `role="status"`.          |
+| `next-cancel`        | Cancel, under the countdown                                      | Playing the video again cancels it too.                                                  |
+| `channel-link`       | the channel's name under the title: a link to `/channels/{slug}` |                                                                                          |
+| `subscriber-count`   | "1.2K subscribers" under the channel's name                      | `channel.subscribers` of `GET /api/videos/{id}`; absent when Catalog does not send it.   |
+| `subscribe`          | Subscribe / Subscribed                                           | Optimistic. Absent on the viewer's own channel (`GET /api/me/channel`).                  |
+| `like`, `dislike`    | the two halves of the reaction pill                              | `aria-pressed`. Optimistic; pressing the pressed one takes it back.                      |
+| `like-count`         | the likes, inside `like`                                         | `likes` of `GET /api/videos/{id}`; absent when Catalog does not send it.                 |
+| `social-off`         | "Likes and subscriptions are not available right now."           | When `GET /api/videos/{id}/me` failed: `like`, `dislike` and `subscribe` are disabled.   |
+| `description-toggle` | Show more / Show less under the description                      | `aria-expanded`. Only for a description over 240 characters or 3 lines.                  |
+| `up-next`            | the "Up next" section                                            | Catalog's related videos as `video-card`s. Absent when the call fails or finds none.     |
 
 ### Delivery form (`src/delivery/`)
 
