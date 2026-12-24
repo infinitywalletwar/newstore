@@ -257,14 +257,16 @@ public static partial class EditionEndpoints
     }
 
     /// <summary>
-    /// The price must fit the column <c>numeric(10,2)</c>. PostgreSQL would round a third decimal away without a word and refuse
-    /// a ninth digit before the point with an error, which reached the caller as a 500. Both are the caller's mistake: a 400.
+    /// The price is above 0: Payments refuses an amount that is not positive, so an edition at 0 could never be paid for
+    /// (no free editions, the owner's decision of 2026-12-24). It must also fit the column <c>numeric(10,2)</c>. PostgreSQL
+    /// would round a third decimal away without a word and refuse a ninth digit before the point with an error, which
+    /// reached the caller as a 500. All are the caller's mistake: a 400.
     /// </summary>
     private static void ValidatePrice(decimal? price, Dictionary<string, string[]> errors)
     {
-        if (price < 0)
+        if (price <= 0)
         {
-            errors["price"] = ["price must not be negative."];
+            errors["price"] = ["price must be greater than 0."];
         }
         else if (price > MaxPrice)
         {

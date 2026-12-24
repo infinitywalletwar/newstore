@@ -13,9 +13,10 @@ export type FieldMessages = Partial<Record<EditionField, string>>;
 const COPIES_RULE = `Copies must be a whole number from 1 to ${MAX_EDITION_COPIES.toLocaleString('en-US')}.`;
 
 /**
- * A price as Inventory accepts it (design note, "The form mirrors the service"): 0 or more, at most two decimals and at
- * most 99,999,999.99, the most its `numeric(10,2)` column holds. Inventory refuses each with a 400 at `price`
- * (`ValidatePrice`); the form says it first, in the creator's words.
+ * A price as Inventory accepts it (design note, "The form mirrors the service"): more than 0, at most two decimals and
+ * at most 99,999,999.99, the most its `numeric(10,2)` column holds. An edition is never free, because Payments refuses
+ * an amount of 0. Inventory refuses each with a 400 at `price` (`ValidatePrice`); the form says it first, in the
+ * creator's words.
  */
 export function readPrice(text: string): Reading {
   const value = text.trim();
@@ -26,8 +27,8 @@ export function readPrice(text: string): Reading {
     return { ok: false, error: 'Enter a price such as 4.99.' };
   }
   const price = Number(value);
-  if (price < 0) {
-    return { ok: false, error: 'The price cannot be negative.' };
+  if (price <= 0) {
+    return { ok: false, error: 'The price must be more than 0.' };
   }
   if ((value.split('.')[1] ?? '').length > 2) {
     return { ok: false, error: 'A price has at most two decimals.' };

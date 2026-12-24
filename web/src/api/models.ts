@@ -193,7 +193,7 @@ export const MAX_EDITION_COPIES = 10_000;
 
 /**
  * The largest price Inventory accepts: `EditionEndpoints.MaxPrice`, the most the column `numeric(10,2)` holds. Inventory
- * refuses a larger price, a negative one and one with more than two decimals with a 400 at `price` (`ValidatePrice`);
+ * refuses a larger price, one of 0 or less and one with more than two decimals with a 400 at `price` (`ValidatePrice`);
  * the form checks the same rules first.
  */
 export const MAX_EDITION_PRICE = 99_999_999.99;

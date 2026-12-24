@@ -21,6 +21,22 @@ internal static class StubReplies
         return response;
     }
 
+    /// <summary>A 400 validation problem with one message at <paramref name="field"/>, as a service's <c>Problems.Validation</c> answers.</summary>
+    public static HttpResponseMessage Validation(string field, string message) =>
+        new(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new
+                {
+                    type = "urn:newstore:problem:validation",
+                    title = "One or more validation errors occurred.",
+                    status = 400,
+                    errors = new Dictionary<string, string[]> { [field] = [message] },
+                }),
+                System.Text.Encoding.UTF8,
+                "application/problem+json"),
+        };
+
     public static HttpResponseMessage Unavailable() => new(HttpStatusCode.ServiceUnavailable);
 
     /// <summary>The body of a request, as the stub saw it.</summary>
@@ -147,7 +163,11 @@ internal sealed class InventoryStub
         [.. Handler.Requests.Where(r => r.RequestUri!.AbsolutePath == $"/editions/{editionId}/reservations")];
 }
 
-/// <summary>Stands in for Payments: 201 for the first create of an order, 200 for every repeat, with the same payment.</summary>
+/// <summary>
+/// Stands in for Payments: 201 for the first create of an order, 200 for every repeat, with the same payment. An amount that
+/// is not positive gets Payments' 400 whatever a test set <see cref="Create"/> to (<c>PaymentEndpoints.CreateAsync</c>), so
+/// no Orders test passes with a payment the real Payments would refuse.
+/// </summary>
 internal sealed class PaymentsStub
 {
     private readonly ConcurrentDictionary<Guid, Guid> _payments = new();
@@ -156,8 +176,11 @@ internal sealed class PaymentsStub
     {
         Handler = new StubHttpHandler().On(HttpMethod.Post, "/payments", r =>
         {
-            log.Add($"create {StubReplies.Body(r).GetProperty("orderId").GetGuid()}");
-            return Create(r);
+            var body = StubReplies.Body(r);
+            log.Add($"create {body.GetProperty("orderId").GetGuid()}");
+            return body.GetProperty("amount").GetDecimal() <= 0
+                ? StubReplies.Validation("amount", "amount must be positive.")
+                : Create(r);
         });
         Reset();
     }

@@ -510,7 +510,7 @@ describe('mock api', () => {
         errors: {
           videoId: ['videoId is required.'],
           format: ['format must be one of: Digital, Dvd.'],
-          price: ['price must not be negative.'],
+          price: ['price must be greater than 0.'],
           copies: ['copies must be between 1 and 10000.'],
         },
       },
@@ -534,15 +534,15 @@ describe('mock api', () => {
     });
     expect(create(dvd, ['signed-out']).status).toBe(401);
 
-    // A free edition is allowed (the price only must not be negative), and the format is read whatever its case.
-    const created = create({ ...dvd, format: 'dvd', price: 0, copies: 1 });
+    // The smallest price is accepted, and the format is read whatever its case.
+    const created = create({ ...dvd, format: 'dvd', price: 0.01, copies: 1 });
     expect(created.status).toBe(201);
     const edition = created.body as CreatorEdition;
     expect(edition).toMatchObject({
       videoId: 's-unsold',
       creatorId: 'mock-user',
       format: 'Dvd',
-      price: 0,
+      price: 0.01,
       copiesTotal: 1,
       copiesLeft: 1,
       copiesSold: 0,
@@ -579,6 +579,27 @@ describe('mock api', () => {
     expect(call('PATCH /api/editions/s-published-digital', { body: { price: 19.99 } }).status).toBe(200);
   });
 
+  it('A_price_of_0_is_refused_as_inventory_refuses_it', () => {
+    const { call } = setup();
+    const dvd = { videoId: 's-unsold', format: 'Dvd', copies: 50 };
+    const refused = { status: 400, body: { errors: { price: ['price must be greater than 0.'] } } };
+
+    // EditionEndpoints.ValidatePrice: an edition is never free, because Payments refuses an amount of 0.
+    expect(call('POST /api/editions', { body: { ...dvd, price: 0 } })).toMatchObject(refused);
+    // A create without a price: `CreateEditionRequest.Price` is a `decimal`, so Inventory reads it as 0 and refuses it.
+    expect(call('POST /api/editions', { body: dvd })).toMatchObject(refused);
+    expect(call('PATCH /api/editions/s-published-digital', { body: { price: 0 } })).toMatchObject(refused);
+    expect(call('PATCH /api/editions/s-published-digital', { body: { price: 0.01 } })).toMatchObject({
+      status: 200,
+      body: { price: 0.01 },
+    });
+    // A change without a price keeps the price (`UpdateEditionRequest.Price` is a `decimal?`, `request.Price ?? e.Price`).
+    expect(call('PATCH /api/editions/s-published-digital', { body: { copies: 10 } })).toMatchObject({
+      status: 200,
+      body: { price: 0.01, copiesTotal: 10 },
+    });
+  });
+
   it('An_open_edition_changes_and_a_locked_or_ended_one_does_not', () => {
     const { call } = setup();
     const patch = (id: string, body: unknown, flags: Flag[] = []) => call(`PATCH /api/editions/${id}`, { flags, body });
@@ -596,7 +617,7 @@ describe('mock api', () => {
     });
     expect(patch('s-published-digital', { price: -1, copies: 0 })).toMatchObject({
       status: 400,
-      body: { errors: { price: ['price must not be negative.'], copies: ['copies must be between 1 and 10000.'] } },
+      body: { errors: { price: ['price must be greater than 0.'], copies: ['copies must be between 1 and 10000.'] } },
     });
 
     expect(patch('s-published-dvd', { price: 1 })).toMatchObject({

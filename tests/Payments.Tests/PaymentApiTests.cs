@@ -128,6 +128,34 @@ public class PaymentApiTests(PaymentsFixture fixture)
         Assert.Equal(99_999_999.99m, payment.Amount);
     }
 
+    /// <summary>
+    /// Orders' stub of Payments gives the same answer (<c>tests/Orders.Tests/PaymentsStubTests.cs</c>), so a change to this rule
+    /// fails one of the two tests until both sides agree again. Inventory refuses an edition's price of 0 for the same reason.
+    /// </summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-0.01")]
+    public async Task An_amount_that_is_not_positive_is_400_at_amount(string amount)
+    {
+        var orderId = Guid.NewGuid();
+        using var client = fixture.CreateOrdersClient();
+
+        var response = await client.PostAsJsonAsync(
+            "/payments",
+            new { orderId, amount = decimal.Parse(amount, CultureInfo.InvariantCulture), returnUrl = "http://shop.test/orders" },
+            Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
+        Assert.Equal("urn:newstore:problem:validation", problem.GetProperty("type").GetString());
+        var errors = problem.GetProperty("errors");
+        // The order id and the return URL are valid: the amount is the only thing refused.
+        Assert.Equal(["amount"], errors.EnumerateObject().Select(e => e.Name));
+        Assert.Equal(["amount must be positive."], errors.GetProperty("amount").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(0, await fixture.QueryAsync(db => db.PaymentAttempts.CountAsync(a => a.OrderId == orderId, Ct)));
+    }
+
     [Fact]
     public async Task Only_the_orders_client_may_create_a_payment()
     {

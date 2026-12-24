@@ -97,6 +97,35 @@ describe('changing an edition', () => {
     expect(save).toBeDisabled();
   });
 
+  it('A_price_of_0_is_refused_before_sending_and_inventorys_refusal_shows_at_the_price', async () => {
+    const api = fakeStudio();
+    const { user } = renderManage();
+    await clickIn(user, OPEN, 'edit-edition');
+
+    // An edition is never free: Payments refuses an amount of 0, so nobody could pay for it.
+    await retype(user, await screen.findByTestId('edition-price-input'), '0');
+    await user.click(screen.getByTestId('save-edition'));
+    expect(priceInput()).toHaveAccessibleDescription('The price must be more than 0.');
+    expect(priceInput()).toBeInvalid();
+    expect(api.calls(CHANGE(OPEN.id))).toHaveLength(0);
+
+    // When Inventory refuses a price anyway, its words show at the same field, and nowhere else.
+    api.on(
+      CHANGE(OPEN.id),
+      problem(400, {
+        type: 'urn:newstore:problem:validation',
+        title: 'One or more validation errors occurred.',
+        errors: { price: ['price must be greater than 0.'] },
+      }),
+    );
+    await retype(user, priceInput(), '0.01');
+    await user.click(screen.getByTestId('save-edition'));
+
+    await waitFor(() => expect(priceInput()).toHaveAccessibleDescription('price must be greater than 0.'));
+    expect(api.calls(CHANGE(OPEN.id)).map((r) => r.body)).toEqual([{ price: 0.01 }]);
+    expect(screen.queryByTestId('edition-error')).toBeNull();
+  });
+
   it('An_edit_refused_because_a_copy_was_reserved_says_so_and_the_row_turns_locked', async () => {
     const api = fakeStudio();
     const { user } = renderManage();

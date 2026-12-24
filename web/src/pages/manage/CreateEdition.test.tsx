@@ -133,7 +133,9 @@ describe('creating an edition', () => {
 
     const cases: [HTMLElement, string, string][] = [
       [priceInput(), '', 'Enter a price.'],
-      [priceInput(), '-1', 'The price cannot be negative.'],
+      [priceInput(), '0', 'The price must be more than 0.'],
+      [priceInput(), '0.00', 'The price must be more than 0.'],
+      [priceInput(), '-1', 'The price must be more than 0.'],
       [priceInput(), '4.999', 'A price has at most two decimals.'],
       [priceInput(), '100000000', 'The price can be at most 99,999,999.99.'],
       [priceInput(), 'abc', 'Enter a price such as 4.99.'],
@@ -151,8 +153,8 @@ describe('creating an edition', () => {
       expect(input, `${value} gives "${message}"`).toHaveAccessibleDescription(message);
       expect(input).toBeInvalid();
     }
-    // Free is allowed, and the largest price the column holds.
-    await retype(user, priceInput(), '0');
+    // The smallest price, and the largest the column holds. An edition is never free: Payments refuses an amount of 0.
+    await retype(user, priceInput(), '0.01');
     expect(priceInput()).toBeValid();
     await retype(user, priceInput(), '99999999.99');
     expect(priceInput()).toBeValid();
@@ -168,7 +170,7 @@ describe('creating an edition', () => {
         title: 'One or more validation errors occurred.',
         errors: {
           format: ['format must be one of: Digital, Dvd.'],
-          price: ['price must not be negative.'],
+          price: ['price must be greater than 0.'],
           copies: ['copies must be between 1 and 10000.'],
         },
       }),
@@ -177,14 +179,14 @@ describe('creating an edition', () => {
     await fillTheForm(user);
     await user.click(screen.getByTestId('save-edition'));
 
-    await waitFor(() => expect(priceInput()).toHaveAccessibleDescription('price must not be negative.'));
+    await waitFor(() => expect(priceInput()).toHaveAccessibleDescription('price must be greater than 0.'));
     expect(copiesInput()).toHaveAccessibleDescription('copies must be between 1 and 10000.');
     expect(screen.getByTestId('edition-format')).toHaveAccessibleDescription('format must be one of: Digital, Dvd.');
     expect(screen.queryByTestId('edition-error')).toBeNull();
 
     // A field's message goes when that field changes.
     await retype(user, priceInput(), '20');
-    expect(priceInput()).not.toHaveAccessibleDescription('price must not be negative.');
+    expect(priceInput()).not.toHaveAccessibleDescription('price must be greater than 0.');
     expect(copiesInput()).toHaveAccessibleDescription('copies must be between 1 and 10000.');
   });
 
