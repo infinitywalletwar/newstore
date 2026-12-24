@@ -105,6 +105,8 @@ public static class VideoEndpoints
             Description = request.Description ?? "",
             Status = VideoStatus.Draft,
             CreatedAt = now,
+            Category = request.Category ?? VideoCategories.Other,
+            Tags = Trimmed(request.Tags) ?? [],
         };
 
         // The row and its snapshot commit together, or neither does (ADR 0042). The snapshot is read from the inserted row.
@@ -139,11 +141,12 @@ public static class VideoEndpoints
         var channel = await db.Channels.Where(c => c.CreatorId == creatorId).Select(c => new { c.Id, c.Slug }).FirstOrDefaultAsync(ct);
 
         // One UPDATE with the owner in its WHERE that sets only the fields the request names: two edits at once keep each other's
-        // field, and on the same field the last one wins. The search column is generated from the title and the description,
-        // so PostgreSQL rewrites it in the same statement and search finds the new words at once. The same statement adds 1 to
-        // the version, and the transaction commits it with the snapshot (ADR 0042). The UPDATE's row lock lasts until the commit,
-        // so a second edit of this video waits, then adds 1 to the version this one wrote.
+        // field, and on the same field the last one wins. The search column is generated from the title, the description and
+        // the tags, so PostgreSQL rewrites it in the same statement and search finds the new words at once. The same statement
+        // adds 1 to the version, and the transaction commits it with the snapshot (ADR 0042). The UPDATE's row lock lasts until
+        // the commit, so a second edit of this video waits, then adds 1 to the version this one wrote.
         var title = request.Title?.Trim();
+        var tags = Trimmed(request.Tags);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var changed = channel is null ? 0 : await db.Videos
             .Where(v => v.Id == videoId && v.ChannelId == channel.Id)
@@ -158,6 +161,16 @@ public static class VideoEndpoints
                 if (request.Description is not null)
                 {
                     set.SetProperty(v => v.Description, request.Description);
+                }
+
+                if (request.Category is not null)
+                {
+                    set.SetProperty(v => v.Category, request.Category);
+                }
+
+                if (tags is not null)
+                {
+                    set.SetProperty(v => v.Tags, tags);
                 }
             }, ct);
         if (channel is null || changed == 0)
@@ -174,7 +187,7 @@ public static class VideoEndpoints
         await transaction.CommitAsync(ct);
 
         // After the UPDATE has committed, not before (see ChannelEndpoints): the video page and its channel's pages show the
-        // title. Search and the list are not cached (ADR 0009).
+        // title, the category and the tags. Search and the list are not cached (ADR 0009).
         await cache.RemoveByTagAsync([$"video:{videoId}", $"channel:{channel.Slug}"], ct);
         return await VideoQueries.FindMineAsync(db, options.Value.MediaBaseUrl, creatorId, videoId, ct) is { } video
             ? Results.Ok(video)
@@ -186,6 +199,8 @@ public static class VideoEndpoints
         var errors = new Dictionary<string, string[]>();
         CheckTitle(request.Title, errors);
         CheckDescription(request.Description, errors);
+        VideoCategories.Check(request.Category, errors);
+        CheckTags(request.Tags, errors);
         return errors;
     }
 
@@ -193,9 +208,9 @@ public static class VideoEndpoints
     private static Dictionary<string, string[]> Validate(UpdateVideoRequest request)
     {
         var errors = new Dictionary<string, string[]>();
-        if (request.Title is null && request.Description is null)
+        if (request is { Title: null, Description: null, Category: null, Tags: null })
         {
-            errors["request"] = ["title or description is required."];
+            errors["request"] = ["title, description, category or tags is required."];
         }
 
         if (request.Title is not null)
@@ -204,6 +219,8 @@ public static class VideoEndpoints
         }
 
         CheckDescription(request.Description, errors);
+        VideoCategories.Check(request.Category, errors);
+        CheckTags(request.Tags, errors);
         return errors;
     }
 
@@ -222,4 +239,15 @@ public static class VideoEndpoints
             errors["description"] = [$"description must be at most {Video.DescriptionMaxLength} characters."];
         }
     }
+
+    private static void CheckTags(IReadOnlyList<string>? tags, Dictionary<string, string[]> errors)
+    {
+        if (tags is not null
+            && (tags.Count > Video.MaxTags || tags.Any(t => string.IsNullOrWhiteSpace(t) || t.Trim().Length > Video.TagMaxLength)))
+        {
+            errors["tags"] = [$"tags takes at most {Video.MaxTags} tags of 1 to {Video.TagMaxLength} characters."];
+        }
+    }
+
+    private static List<string>? Trimmed(IReadOnlyList<string>? tags) => tags?.Select(t => t.Trim()).ToList();
 }

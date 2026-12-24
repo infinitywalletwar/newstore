@@ -61,7 +61,8 @@ public static class VideoQueries
                select new VideoDetails(v.Id, v.Title, v.Description, v.DurationSeconds, v.PublishedAt!.Value,
                    new ChannelRef(c.Id, c.Name, c.Slug),
                    v.ThumbnailPath == null ? null : mediaBaseUrl + "/" + v.ThumbnailPath,
-                   v.PlaylistPath == null ? null : mediaBaseUrl + "/" + v.PlaylistPath))
+                   v.PlaylistPath == null ? null : mediaBaseUrl + "/" + v.PlaylistPath,
+                   v.Category, v.Tags))
             .FirstOrDefaultAsync(ct);
 
     /// <summary>The videos of the channel <paramref name="creatorId"/> owns, of every status, newest created first.</summary>
