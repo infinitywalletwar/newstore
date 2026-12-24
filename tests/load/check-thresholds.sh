@@ -30,6 +30,9 @@
 # runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
 # unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
 #
+# And unexpected.js, with which last-copy.js prints a response it did not expect (#300): once a VU, and the failed check
+# still fails the run. Checked with a k6 run of made-up responses.
+#
 # And runner_cpu_model (tests/load/lib.sh): the first model lscpu names, or nothing. And report_latency (the same file), with which CI
 # prints a latency that does not gate against its bound (kind's burst everywhere; every latency bound and the drops of
 # compose-smoke on a slow CPU model): a warning that names the runner and the values when one is at or over, a warning
@@ -359,6 +362,40 @@ expect_report "slow runner, all within" "$setup/slow-within.json" "arrivals drop
 expect_report "no burst in the summary" "$setup/no-burst.json" "could not be read" "the burst's reserve p99" \
     steady=3500 burst=8000 dropped=0
 expect_report "no summary at all" "$setup/missing.json" "could not be read" "could not be read" burst=8000
+
+echo "== unexpected.js: an unexpected response is printed once a VU, and its check still fails the run (#300)"
+# A k6 run of the pinned image with made-up responses: one the step expects, then two it does not. Only the first
+# unexpected one is printed (one line a VU), with its scenario, request, status, X-Trace-Id and 300 characters of body;
+# the failed check still crosses checks: rate==1, so k6 exits 99, as it does without the line.
+mkdir -m 755 "$setup/k6"
+cat > "$setup/k6/unexpected-test.js" <<'SCRIPT'
+import { check } from 'k6';
+import { expectStatus, logUnexpected } from '/scripts/unexpected.js';
+
+export const options = { thresholds: { checks: ['rate==1'] } };
+const response = (status, body) => ({ status, body, headers: { 'X-Trace-Id': '4bf92f3577b34da6a3ce929d0e0e4736' }, error: '' });
+
+export default function () {
+  expectStatus(response(201, '{}'), 'reserve', 201, 409);
+  const failed = response(502, 'x'.repeat(500));
+  expectStatus(failed, 'reserve', 201, 409);
+  logUnexpected(response(500, 'the second one'), 'reserve-steady');
+  check(failed, { 'order is 201 or 409 sold-out': (r) => r.status === 201 || r.status === 409 });
+}
+SCRIPT
+chmod 644 "$setup/k6/unexpected-test.js"
+code=0
+docker run --rm -v "$repo_root/tests/load:/scripts:ro" -v "$setup/k6:/t:ro" "$K6_IMAGE" run --quiet --no-color --iterations 1 \
+    /t/unexpected-test.js > "$setup/unexpected.txt" 2>&1 || code=$?
+lines="$(grep -c 'unexpected response:' "$setup/unexpected.txt" || true)"
+want='unexpected response: scenario=default request=reserve status=502 X-Trace-Id=4bf92f3577b34da6a3ce929d0e0e4736'
+body="$(grep -o 'body=\\"x*\\"' "$setup/unexpected.txt" | head -n 1)"
+if [ "$code" = 99 ] && [ "$lines" = 1 ] && grep -qF "$want" "$setup/unexpected.txt" && [ "${#body}" = $((300 + 9)) ] \
+    && ! grep -q 'the second one' "$setup/unexpected.txt"; then
+    echo "ok   one line for the first unexpected response, 300 characters of body, and k6 still exits 99 on the failed check"
+else
+    fail "unexpected.js: exit $code (wanted 99), $lines line(s) (wanted 1), body '${body:0:40}…' (${#body} characters, wanted 309); its output: $(tr '\n' ' ' < "$setup/unexpected.txt" | cut -c1-600)"
+fi
 
 echo "== apply_within_quota: a pod the quota refuses is tried again, until a bound"
 # A stand-in for kubectl: refuses with the quota's message while the count in $setup/refusals is above 0, then accepts;
