@@ -6,6 +6,8 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Options;
 
 using NewStore.Catalog.Caching;
+using NewStore.Catalog.Snapshots;
+using NewStore.Messaging;
 using NewStore.ServiceDefaults.Security;
 
 namespace NewStore.Catalog.Videos;
@@ -78,7 +80,7 @@ public static class VideoEndpoints
     }
 
     private static async Task<IResult> CreateAsync(
-        CreateVideoRequest request, ClaimsPrincipal user, CatalogDbContext db, TimeProvider time,
+        CreateVideoRequest request, ClaimsPrincipal user, CatalogDbContext db, IOutbox outbox, TimeProvider time,
         IOptions<CatalogOptions> options, CancellationToken ct)
     {
         if (Validate(request) is { Count: > 0 } errors)
@@ -94,6 +96,7 @@ public static class VideoEndpoints
             return Problems.Conflict("no-channel", "Open a channel before you add a video.");
         }
 
+        var now = time.GetUtcNowToMicrosecond();
         var video = new Video
         {
             Id = Guid.CreateVersion7(),
@@ -101,18 +104,24 @@ public static class VideoEndpoints
             Title = request.Title.Trim(),
             Description = request.Description ?? "",
             Status = VideoStatus.Draft,
-            CreatedAt = time.GetUtcNowToMicrosecond(),
+            CreatedAt = now,
         };
+
+        // The row and its snapshot commit together, or neither does (ADR 0042). The snapshot is read from the inserted row.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         db.Videos.Add(video);
         await db.SaveChangesAsync(ct);
+        await CatalogSnapshots.EnqueueVideoAsync(db, outbox, video.Id, now, ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return Results.Created(
             $"/videos/{video.Id}", new MyVideo(video.Id, video.Title, video.Status.ToString(), video.CreatedAt, null, null));
     }
 
     private static async Task<IResult> UpdateAsync(
-        string id, UpdateVideoRequest request, ClaimsPrincipal user, CatalogDbContext db, HybridCache cache,
-        IOptions<CatalogOptions> options, CancellationToken ct)
+        string id, UpdateVideoRequest request, ClaimsPrincipal user, CatalogDbContext db, IOutbox outbox, HybridCache cache,
+        TimeProvider time, IOptions<CatalogOptions> options, CancellationToken ct)
     {
         if (!Guid.TryParse(id, out var videoId))
         {
@@ -131,12 +140,16 @@ public static class VideoEndpoints
 
         // One UPDATE with the owner in its WHERE that sets only the fields the request names: two edits at once keep each other's
         // field, and on the same field the last one wins. The search column is generated from the title and the description,
-        // so PostgreSQL rewrites it in the same statement and search finds the new words at once.
+        // so PostgreSQL rewrites it in the same statement and search finds the new words at once. The same statement adds 1 to
+        // the version, and the transaction commits it with the snapshot (ADR 0042). The UPDATE's row lock lasts until the commit,
+        // so a second edit of this video waits, then adds 1 to the version this one wrote.
         var title = request.Title?.Trim();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var changed = channel is null ? 0 : await db.Videos
             .Where(v => v.Id == videoId && v.ChannelId == channel.Id)
             .ExecuteUpdateAsync(set =>
             {
+                set.SetProperty(v => v.Version, v => v.Version + 1);
                 if (title is not null)
                 {
                     set.SetProperty(v => v.Title, title);
@@ -155,6 +168,10 @@ public static class VideoEndpoints
                 ? Problems.Forbidden("not-your-video", "This video belongs to another creator.")
                 : Problems.NotFound("Video");
         }
+
+        await CatalogSnapshots.EnqueueVideoAsync(db, outbox, videoId, time.GetUtcNowToMicrosecond(), ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         // After the UPDATE has committed, not before (see ChannelEndpoints): the video page and its channel's pages show the
         // title. Search and the list are not cached (ADR 0009).
