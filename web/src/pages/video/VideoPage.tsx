@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useId, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../../api/endpoints';
 import { isStatus } from '../../api/http';
@@ -7,17 +7,22 @@ import type { DeliveryDetails, Edition, VideoDetails } from '../../api/models';
 import { problemTitle } from '../../api/problem';
 import { queries } from '../../api/queries';
 import { useSession } from '../../auth/session';
-import { Avatar } from '../../ui/Avatar';
 import { buttonClass } from '../../ui/Button';
 import { Card } from '../../ui/Card';
+import { cx } from '../../ui/cx';
 import { Dialog } from '../../ui/Dialog';
-import { formatDate, formatDuration, formatPrice } from '../../ui/format';
-import { FilmIcon } from '../../ui/icons';
+import { formatCount, formatDate, formatPrice } from '../../ui/format';
+import { FilmIcon, InfoIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { BackLink } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../ui/States';
+import { ChannelRow } from './ChannelRow';
 import { Editions } from './Editions';
+import { Reactions } from './Reactions';
+import type { Social } from './social';
+import { UpNext } from './UpNext';
+import { useViewReport } from './useViewReport';
 import { VideoPlayer } from './VideoPlayer';
 
 // The form brings Leaflet, which this page's own chunk must not contain: it is fetched when a DVD is first bought.
@@ -30,18 +35,29 @@ interface OrderRequest {
 }
 
 /**
- * A video: the player, what it is, and its editions with Buy. A DVD asks where to send it first, in a dialog; any
- * other format is ordered at once. Either way a new order opens its own page, where it is paid.
+ * A video: the player, what it is with its channel, likes and description, its editions with Buy, and "Up next". A DVD
+ * asks where to send it first, in a dialog; any other format is ordered at once. Either way a new order opens its own
+ * page, where it is paid.
+ *
+ * Community's part (the viewer's like and subscription, the view) can fail while Catalog answers: its controls turn
+ * off with a note, and the player, the editions and buying go on as before.
  */
 export function VideoPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { ready, isSignedIn } = useSession();
-  // Side by side: neither read waits for the other.
+  // Side by side: no read waits for another.
   const video = useQuery(queries.video(id));
   const editions = useQuery(queries.editions(id));
+  const related = useQuery(queries.related(id));
+  // Only for a signed-in viewer: a 401 here would sign out the page.
+  const me = useQuery({ ...queries.videoMe(id), enabled: isSignedIn });
+  const mine = useQuery({ ...queries.myChannel(), enabled: isSignedIn });
+  const viewReport = useViewReport(id);
   /** The DVD edition whose delivery form is open. */
   const [deliveryFor, setDeliveryFor] = useState<Edition | null>(null);
+  /** The player over both columns, the editions and "Up next" under it. */
+  const [wide, setWide] = useState(false);
 
   const order = useMutation({
     mutationFn: ({ edition, delivery }: OrderRequest) => api.orders.create(edition.id, delivery),
@@ -114,23 +130,76 @@ export function VideoPage() {
     );
   }
 
+  const social: Social = !ready
+    ? { state: 'waiting' }
+    : !isSignedIn
+      ? { state: 'signed-out' }
+      : me.isError
+        ? { state: 'off' }
+        : me.isPending
+          ? { state: 'waiting' }
+          : { state: 'on', me: me.data };
+  // No next video while a purchase is on its way: the page never leaves the delivery form or an order being placed.
+  const next = deliveryFor === null && !order.isPending ? related.data?.[0] : undefined;
+
   return (
     <>
       <title>{video.data ? `${video.data.title} · newstore` : 'newstore'}</title>
       <BackLink to="/" label="All videos" className="mb-5" />
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-10">
-        {video.data ? <About video={video.data} /> : <AboutSkeleton />}
-        <Editions
-          query={editions}
-          buy={{
-            ready,
-            signedIn: isSignedIn,
-            buying: order.isPending ? order.variables.edition.id : null,
-            // While the form is open, the error is shown there, where the buyer is looking.
-            error: deliveryFor ? null : failure,
-            onBuy: buy,
-          }}
-        />
+      {/* From `lg` the player and what it is fill the first column; the editions and "Up next" the second, beside both.
+          Wide mode moves only the classes: the player keeps its place in the tree, so the video plays on. */}
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr] lg:gap-x-8 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-x-10">
+        <div className={cx('min-w-0 lg:row-start-1', wide ? 'lg:col-[1/-1]' : 'lg:col-start-1')}>
+          {!video.data ? (
+            <AboutSkeleton />
+          ) : video.data.playbackUrl ? (
+            <VideoPlayer
+              src={video.data.playbackUrl}
+              title={video.data.title}
+              poster={video.data.thumbnailUrl}
+              wide={wide}
+              onWideChange={setWide}
+              next={next ? { title: next.title, open: () => void navigate(`/videos/${next.id}`) } : null}
+              {...viewReport}
+            />
+          ) : (
+            <EmptyState
+              icon={<FilmIcon className="size-6" />}
+              title="Still being processed."
+              description="The video plays here as soon as it is ready."
+              className="aspect-video animate-fade-in justify-center"
+            />
+          )}
+        </div>
+        {video.data && (
+          // A new video (Up next) starts its own row and description: their messages and folds were the last one's.
+          <About
+            key={video.data.id}
+            video={video.data}
+            // Not known while a signed-in viewer's channel is on its way: Subscribe waits, disabled.
+            own={!isSignedIn ? false : mine.isPending ? undefined : mine.data?.id === video.data.channel.id}
+            social={social}
+          />
+        )}
+        <div
+          className={cx(
+            'mt-10 flex min-w-0 flex-col gap-10 lg:col-start-2',
+            wide ? 'lg:row-start-2 lg:mt-6' : 'lg:row-[1/span_2] lg:mt-0',
+          )}
+        >
+          <Editions
+            query={editions}
+            buy={{
+              ready,
+              signedIn: isSignedIn,
+              buying: order.isPending ? order.variables.edition.id : null,
+              // While the form is open, the error is shown there, where the buyer is looking.
+              error: deliveryFor ? null : failure,
+              onBuy: buy,
+            }}
+          />
+          <UpNext query={related} />
+        </div>
       </div>
 
       <Dialog
@@ -158,46 +227,67 @@ export function VideoPage() {
   );
 }
 
-/** The player, or why there is none yet, and what the video is. */
-function About({ video }: { video: VideoDetails }) {
+/** What the video is: its title, its channel and likes, and its description. */
+function About({ video, own, social }: { video: VideoDetails; own: boolean | undefined; social: Social }) {
   return (
-    <article className="min-w-0 animate-fade-in">
-      {video.playbackUrl ? (
-        <VideoPlayer src={video.playbackUrl} title={video.title} poster={video.thumbnailUrl} />
-      ) : (
-        <EmptyState
-          icon={<FilmIcon className="size-6" />}
-          title="Still being processed."
-          description="The video plays here as soon as it is ready."
-          className="aspect-video justify-center"
-        />
-      )}
+    <article className="min-w-0 animate-fade-in lg:col-start-1 lg:row-start-2">
       <h1 className="mt-6 text-2xl font-bold tracking-tight text-ink sm:text-3xl">{video.title}</h1>
-      <div className="mt-4 flex items-center gap-3">
-        <Avatar name={video.channel.name} />
-        <div className="min-w-0">
-          <p className="truncate text-base font-semibold text-ink">
-            <Link
-              to={`/channels/${video.channel.slug}`}
-              data-testid="channel-link"
-              className="rounded-sm underline-offset-2 hover:underline"
-            >
-              {video.channel.name}
-            </Link>
-          </p>
-          <p className="tabular text-sm text-ink-muted">
-            <time dateTime={video.publishedAt}>{formatDate(video.publishedAt)}</time>
-            <span aria-hidden="true"> · </span>
-            {formatDuration(video.durationSeconds)}
-          </p>
-        </div>
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <ChannelRow videoId={video.id} channel={video.channel} own={own} social={social} />
+        <Reactions videoId={video.id} likes={video.likes} social={social} />
       </div>
-      {video.description && (
-        <Card className="mt-6">
-          <p className="max-w-3xl whitespace-pre-line text-ink-muted">{video.description}</p>
-        </Card>
+      {social.state === 'off' && (
+        <p data-testid="social-off" role="status" className="mt-3 flex items-center gap-2 text-sm text-ink-muted">
+          <InfoIcon className="size-4 shrink-0" />
+          Likes and subscriptions are not available right now.
+        </p>
       )}
+      <Description video={video} />
     </article>
+  );
+}
+
+/**
+ * A description longer than this many characters or lines folds to three lines, with a toggle. A shorter one is shown
+ * whole, so no text is ever cut off without a way to open it.
+ */
+const FOLD_AFTER = { characters: 240, lines: 3 };
+
+/** The views, the date, the category and the tags (each when Catalog sends it), then the description. */
+function Description({ video }: { video: VideoDetails }) {
+  const [open, setOpen] = useState(false);
+  const textId = useId();
+  const { views, category, tags = [], description } = video;
+  const long = description.length > FOLD_AFTER.characters || description.split('\n').length > FOLD_AFTER.lines;
+  return (
+    <Card className="mt-6">
+      <p className="tabular text-sm font-semibold text-ink">
+        {views !== undefined && `${formatCount(views)} ${views === 1 ? 'view' : 'views'} · `}
+        <time dateTime={video.publishedAt}>{formatDate(video.publishedAt)}</time>
+        {category && ` · ${category}`}
+      </p>
+      {tags.length > 0 && <p className="mt-1 text-sm text-ink-muted">{tags.map((tag) => `#${tag}`).join(' ')}</p>}
+      {description && (
+        <p
+          id={textId}
+          className={cx('mt-3 max-w-3xl whitespace-pre-line text-ink-muted', long && !open && 'line-clamp-3')}
+        >
+          {description}
+        </p>
+      )}
+      {long && (
+        <button
+          type="button"
+          data-testid="description-toggle"
+          aria-expanded={open}
+          aria-controls={textId}
+          onClick={() => setOpen(!open)}
+          className="mt-1 inline-flex min-h-10 items-center rounded-sm text-sm font-semibold text-ink hover:underline"
+        >
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </Card>
   );
 }
 
