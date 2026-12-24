@@ -35,7 +35,7 @@ On the Intel Xeon 6975P-C runners the Job's burst collapsed in 6 of 6 runs (5003
 
 ## Decision
 
-**kind runs a lighter load; the bounds stay CI's.** `deploy/kind/k6-job.yaml` sets `BUYERS=500` (the burst: 500 buyers for 10 copies) and `STEADY_RATE=100` (100 buys a second, 200 VUs), with `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival. `last-copy.js` reads both (defaults 1,000 and 300), so Compose and the Mac run the full load unchanged, and the full load stays their gate. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (990 by default, 490 on kind). (Since 2026-12-23 `BUYERS=250`, so 240 on kind: "kind's burst is 250 buyers" below.)
+**kind runs a lighter load; the bounds stay CI's.** `deploy/kind/k6-job.yaml` sets `BUYERS=500` (the burst: 500 buyers for 10 copies) and `STEADY_RATE=100` (100 buys a second, 200 VUs; since 2026-12-23 the front door's run has the 370 its bound needs and the Job keeps 200), with `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival. `last-copy.js` reads both (defaults 1,000 and 300), so Compose and the Mac run the full load unchanged, and the full load stays their gate. Every correctness threshold is the same; `sold_out` expects every buyer but the 10 winners (990 by default, 490 on kind). (Since 2026-12-23 `BUYERS=250`, so 240 on kind: "kind's burst is 250 buyers" below.)
 
 - **The steady rate is a third.** The steady load misses its bound because of its rate: 300 buys a second on a saturated 4-CPU runner. A third leaves CPU headroom and keeps the latency rule meaningful.
 - **The burst is half.** The burst's size is its arrival rate: every buyer presses Buy at the same moment. 500 buyers for 10 copies keep the race real: 490 must lose cleanly, and the copy numbers must still be 1 to 10. Fewer buyers also means fewer sign-ins before it (Keycloak used up to 1.2 cores for them). (Halved again on 2026-12-23, to 250: below.)
@@ -62,7 +62,7 @@ On the AMD runner the lighter load meets CI's bounds with room: the burst's p99 
 ## Consequences
 
 - The full load (1,000 buyers, 300 buys a second, 1 s on the Mac, 3.5 s and 8 s in CI) is still proved on Compose; kind proves the last copy with two copies of each service, the Kubernetes path and the autoscalers under a lighter load.
-- A change that makes the stack much slower still fails kind's gate, by the same bounds as Compose's CI.
+- A change that makes the stack much slower still fails kind's gate, by the same bounds as Compose's CI. (Since 2026-12-23 kind's burst only warns, and since 2026-12-24 so do its steady bound and drops on a CPU model of `slow_cpu_models`: the sections below.)
 - If a later runner is slower again, the lever is the load (`BUYERS`, `STEADY_RATE`), not the bounds.
 
 ## The split (the owner, 2026-12-21)
@@ -73,9 +73,9 @@ A diagnosis with 1 s samplers in every layer (run 50828375846) found where the b
 
 ### Decision
 
-- **kind's latency gate runs from k6 on the runner, through the front door.** `deploy/kind/k6-front-door.sh last-copy.js` runs the script with the Job's environment (`deploy/kind/k6-job.yaml`, so the same lighter load) from k6 in a container on the runner's network, through `https://localhost:8443`: Envoy, the gateway, two copies of Orders and Inventory. CI's `kind-smoke` passes `LATENCY_BOUNDS=on` and CI's bounds (`P99_MS=3500`, `BURST_P99_MS=8000`, no dropped arrival). Every correctness threshold gates there too.
+- **kind's latency gate runs from k6 on the runner, through the front door.** `deploy/kind/k6-front-door.sh last-copy.js` runs the script with the Job's environment (`deploy/kind/k6-job.yaml`, so the same lighter load) from k6 in a container on the runner's network, through `https://localhost:8443`: Envoy, the gateway, two copies of Orders and Inventory. CI's `kind-smoke` passes `LATENCY_BOUNDS=on` and CI's bounds (`P99_MS=3500`, `BURST_P99_MS=8000`, no dropped arrival). Every correctness threshold gates there too. (Since 2026-12-23 it passes `steady`, and `report` on a CPU model of `slow_cpu_models` since 2026-12-24: the sections below.)
 - **The in-cluster Job stays, and gates correctness only.** `k6-job.yaml` sets `LATENCY_BOUNDS=off`: `last-copy.js` then leaves out the burst's and the steady load's p99 bounds and `dropped_iterations`, and keeps every correctness threshold (10 copies confirmed, every other buyer sold out, no failed request, no 5xx, every check, the steady VUs' guard). The Job still proves the in-cluster path: its quota share, the policy that admits it, the gateway's Service.
-- **Compose and the Mac do not change.** `LATENCY_BOUNDS` is on by default, so `compose.load.yaml` and CI's `compose-smoke` run the full load with every bound.
+- **Compose and the Mac do not change.** `LATENCY_BOUNDS` is on by default, so `compose.load.yaml` and CI's `compose-smoke` run the full load with every bound. (Since 2026-12-23 `compose-smoke` runs `report` on a CPU model of `slow_cpu_models`: "The slowest runner warns", below.)
 - `tests/load/check-thresholds.sh` proves what each place gates on from the options k6 reads (`k6 inspect` in the pinned image), and CI's `charts` job runs it: the defaults carry every threshold; the Job's environment carries the correctness thresholds alone, each with the defaults' expression except `sold_out`; `LATENCY_BOUNDS=on` with CI's bounds brings the three latency thresholds back with those numbers; any other value of `LATENCY_BOUNDS` stops the script.
 
 **Why.** The latency bound is a property of the system, and a pod network that stalls on one cloud's runners is not our system: on those runners the bound measured the runner, and the gate failed whatever the code did. From the runner the requests take the way a buyer's do (the front door), which is the latency that matters; the Job keeps proving what only a pod can.
@@ -104,7 +104,7 @@ The split moved the latency gate off the stalled path, but the stall breaks the 
 
 - **On an AWS-hosted runner the Job does not block `kind-smoke`.** Its step still runs it, then prints a warning that names #261 and the Job's own result ("passed" or "failed (exit n)") and ends green. GitHub's `::warning` command "Creates a warning message and prints the message to the log" ([workflow commands, warning](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-a-warning-message)), so the run's summary shows it too.
 - **Everywhere else it blocks,** and the rule fails closed: an Azure runner, another cloud, no `Cloud:` line, or a file that cannot be read all block.
-- **"AWS" is decided as the job log decides it.** The runner prints the groups of `.setup_info`, a file in its root directory, in the set-up step; the root is the parent of the directory that holds `Runner.Worker` ([actions/runner ADR 0354](https://github.com/actions/runner/blob/main/docs/adrs/0354-runner-machine-info.md): "The runner will look for a file `.setup_info` under the runner's root directory"). `runner_cloud` in `deploy/kind/lib.sh` finds the running `Runner.Worker`, reads that file's `Cloud:` line, and `job_blocks` says whether the Job blocks. `tests/load/check-thresholds.sh` checks the rule on set-up files for AWS, Azure, another cloud, no `Cloud:` line, a broken and a missing file.
+- **"AWS" is decided as the job log decides it.** The runner prints the groups of `.setup_info`, a file in its root directory, in the set-up step; the root is the parent of the directory that holds `Runner.Worker` ([actions/runner ADR 0354](https://github.com/actions/runner/blob/main/docs/adrs/0354-runner-machine-info.md): "The runner will look for a file `.setup_info` under the runner's root directory"). `runner_cloud` (in `deploy/kind/lib.sh` then, in `tests/load/lib.sh` since 2026-12-24) finds the running `Runner.Worker`, reads that file's `Cloud:` line, and `job_blocks` says whether the Job blocks. `tests/load/check-thresholds.sh` checks the rule on set-up files for AWS, Azure, another cloud, no `Cloud:` line, a broken and a missing file.
 
 **Why.** On an AWS runner the front door's run, which comes first, has already proved the last copy correct and fast on the same cluster. A red Job there says only that #261 is open; a gate that is red on about 40 % of the runs (the share that landed on AWS so far) for a known, tracked reason teaches everyone to ignore it.
 
@@ -136,7 +136,7 @@ Run 51142346253 attempt 1 (head f9810d9, a commit that changed only documents; A
 ### Decision
 
 - **kind's burst is 250 buyers.** `deploy/kind/k6-job.yaml` sets `BUYERS=250`, and `k6-front-door.sh` takes the Job's environment, so the front door's run and the Job carry the same burst. `sold_out` follows by itself: every buyer but the 10 winners, 240.
-- **Nothing else changes.** The bounds stay `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival; `STEADY_RATE` stays 100; every correctness threshold stays. The script needs no other change: `sold_out` is `BUYERS - COPIES`, and the steady load's VUs follow `STEADY_RATE` alone (2 × 100).
+- **Nothing else changes.** The bounds stay `P99_MS=3500`, `BURST_P99_MS=8000` and no dropped arrival; `STEADY_RATE` stays 100; every correctness threshold stays. The script needs no other change: `sold_out` is `BUYERS - COPIES`, and the steady load's VUs follow `STEADY_RATE` alone (2 × 100). (Later the same day they followed the bound too: `tests/load/README.md`, "Enough VUs to reach the bound".)
 - **Compose and the Mac keep the full load,** 1,000 buyers and 300 buys a second, the script's defaults.
 - `tests/load/check-thresholds.sh` pins it: with the Job's environment, and with the front door's options, k6 reads 250 buyers, 100 buys a second and `sold_out` `count==240`; with the defaults, 1,000 buyers and 300 a second.
 
@@ -171,7 +171,7 @@ Run 51368605127 attempt 2 (Azure, AMD EPYC 7763) failed at 8.52 s: "thresholds o
 
 - **On kind the burst's p99 is printed and does not fail the run.** CI's front-door run passes `LATENCY_BOUNDS=steady`: `last-copy.js` then gates on the steady load's p99 (`P99_MS=3500`), on `dropped_iterations` and on every correctness threshold, and gives the burst's reserves a threshold that cannot fail, `p(99)>=0`, so that k6 keeps them as a metric of their own and prints their p99. `k6-front-door.sh --summary` keeps k6's summary export, and `report_latency` (`tests/load/lib.sh`; `report_burst_p99` in `deploy/kind/lib.sh` until the next section) prints the p99 next to its bound of 8 s; when it is at or over, it adds a GitHub Actions warning that names the runner's cloud and CPU, as the Job's result on AWS is reported. The step ends with k6's own exit code, and the report never fails.
 - **kind keeps gating correctness and the steady bound:** exactly 10 sold, every copy number once, no server error, nothing dropped, steady p99 under 3.5 s.
-- **Compose keeps gating the burst's latency** at `BURST_P99_MS=8000` under the full load (1,000 buyers): `compose-smoke` does not set `LATENCY_BOUNDS`, so it is `on`.
+- **Compose keeps gating the burst's latency** at `BURST_P99_MS=8000` under the full load (1,000 buyers): `compose-smoke` did not set `LATENCY_BOUNDS` then, so it was `on`. (Since the next section it passes `LATENCY_BOUNDS` from `latency_bounds`: `on`, or `report` on a CPU model of `slow_cpu_models`, where the burst only warns too.)
 - **The bound stays 8,000 ms everywhere**; nothing is raised. The in-cluster Job is unchanged: it never gated latency (`LATENCY_BOUNDS=off`), so `job_blocks` and #261 are untouched, and it keeps its 200 steady VUs (`STEADY_VUS` in `k6-job.yaml`), while the front door's follow its bound (370; `tests/load/README.md`, "Enough VUs to reach the bound").
 - `tests/load/check-thresholds.sh` proves it from the options k6 reads: with the front door's options the steady bound, `dropped_iterations` and every correctness threshold are there and the burst's is `p(99)>=0`; with `compose-smoke`'s bounds the burst's is `p(99)<8000`. It also checks the report (`report_latency`) on summary exports written in k6's format: under the bound no warning, at or over a warning with the cloud and the CPU, no summary a warning that it could not be read, and a zero exit every time.
 
@@ -185,7 +185,7 @@ Run 51368605127 attempt 2 (Azure, AMD EPYC 7763) failed at 8.52 s: "thresholds o
 ### Consequences
 
 - **What is lost:** on kind a real regression of the burst's latency is now caught only on Compose. A change that slows the burst on kind alone (Envoy, the Gateway, two copies of each service) shows as a warning, not a red run.
-- `compose-smoke` still fails a burst p99 at or over 8 s under the full 1,000-buyer load.
+- `compose-smoke` still fails a burst p99 at or over 8 s under the full 1,000-buyer load, on every CPU model but one of `slow_cpu_models` (the next section).
 - The interview question this answers: "Which performance checks belong on a shared CI runner?"
 
 ## The slowest runner warns (the owner, 2026-12-23)

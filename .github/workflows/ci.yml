@@ -76,7 +76,8 @@ jobs:
         # front door the burst's p99 is measured, not gated) and the steady load's VUs; the Job blocks kind-smoke on every
         # runner whose cloud is not AWS, an unknown one included (set-up files written there); compose-smoke and kind's
         # front door report their latency on a CPU model of slow_cpu_models and gate it everywhere else, an unknown model
-        # included; and report_latency warns and never fails (lscpu outputs and summaries written there).
+        # included; report_latency and report_signins warn and never fail (lscpu outputs and summaries written there);
+        # and unexpected.js only prints: a failed check still fails k6, also when the printing throws.
         run: tests/load/check-thresholds.sh
 
   compose-smoke:
