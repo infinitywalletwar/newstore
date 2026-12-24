@@ -35,4 +35,5 @@ Story E-3: a viewer sees each edition's price and how many copies are left, and 
 - Losing a snapshot is not fatal: the next change sends the full state. The relay also never drops a row.
 - To rebuild Catalog's copy, delete Inventory's `edition_snapshots` rows. The next pass republishes every edition, and versions restart from 1, so first truncate Catalog's `editions` table, or its version guard drops the new rows.
 - Each pass compares every edition with its snapshot. That is cheap for thousands of editions. Revisit it, for example with a "changed since" index, when editions number in the hundreds of thousands.
+- **The cards carry editions too (Phase 8a, A9).** A card of `GET /videos` and `GET /channels/{slug}` names its cheapest and its scarcest edition on sale. They are read from the copy after any cache, in one query for the page's cards, so they lag as `GET /videos/{id}/editions` does. The channel page's `onSale=true` is not cached at all, because its list changes with a sale.
 - Editions are never deleted, so no snapshot means "gone". When V-5 (remove a video) stops sales, it ends the sale, and the snapshot says so.
