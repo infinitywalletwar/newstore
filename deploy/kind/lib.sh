@@ -4,6 +4,9 @@
 
 kind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$kind_dir/../.." && pwd)"
+# What CI's load-test steps share on Compose and on kind (the runner's cloud and CPU model, the slow models, the report).
+# shellcheck source=../../tests/load/lib.sh
+. "$repo_root/tests/load/lib.sh"
 cluster_name=newstore
 registry_name=kind-registry
 registry_port=5001
@@ -212,20 +215,10 @@ k6_job_json() {
 k6_job_env() {
     k6_job_json | jq -r '.spec.template.spec.containers[0].env[] | select(has("value")) | "\(.name)=\(.value)"'
 }
-# The cloud a GitHub-hosted runner runs in, as the job log's set-up step prints it ("Cloud: AWS"): the runner prints each
-# group of the file .setup_info in its root directory, the parent of the directory that holds Runner.Worker
-# (actions/runner, ADR 0354 and HostContext.cs). Prints nothing when the file is missing, unreadable or has no such line.
-runner_cloud() { # [<.setup_info file>]; without one, the running runner's
-    local file="${1:-}" pid exe
-    if [ -z "$file" ]; then
-        pid="$(pgrep -o -x Runner.Worker 2> /dev/null || true)"
-        exe="$( [ -n "$pid" ] && readlink -f "/proc/$pid/exe" 2> /dev/null || true)"
-        [ -n "$exe" ] || return 0
-        file="$(dirname "$(dirname "$exe")")/.setup_info"
-    fi
-    [ -r "$file" ] || return 0
-    jq -r '.[]? | (.detail // .Detail // empty) | split("\n")[] | select(startswith("Cloud: ")) | ltrimstr("Cloud: ")' \
-        "$file" 2> /dev/null | tr -d '\r ' | head -n 1 || true
+# The environment k6-front-door.sh gives the same script: the Job's, without the Job's own STEADY_VUS, so the front door's
+# steady load gets the VUs its bound needs (last-copy.js) and the Job keeps its 200 (the owner, 2026-12-23).
+k6_front_door_env() {
+    k6_job_env | grep -v '^STEADY_VUS='
 }
 # Whether the Job k6 blocks kind-smoke on a runner in this cloud: everywhere but AWS, where the pod network between the
 # gateway and the Job's pod stalls in the burst (#261; ADR 0036). An empty or unknown cloud blocks: the rule fails closed.

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 namespace NewStore.Inventory.Tests;
 
 public class HealthTests(ConditionalUpdateFixture fixture) : IClassFixture<ConditionalUpdateFixture>
@@ -5,11 +7,9 @@ public class HealthTests(ConditionalUpdateFixture fixture) : IClassFixture<Condi
     [Fact]
     public async Task Ready_is_healthy_with_the_database()
     {
-        var ct = TestContext.Current.CancellationToken;
         using var client = fixture.CreateClient();
 
-        var response = await client.GetAsync("/health/ready", ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // Waits, because the topics check is Unhealthy until the topic creator has made the topics in the background (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
     }
 }

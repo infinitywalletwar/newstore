@@ -4,6 +4,8 @@
 import http from 'k6/http';
 import { check } from 'k6';
 
+import { expectStatus } from './unexpected.js';
+
 // The Mac's published port; Compose passes the container URL (compose.load.yaml).
 const KEYCLOAK_URL = __ENV.KEYCLOAK_URL || 'http://localhost:8180';
 // Local-only credentials (AGENTS.md). Compose passes them; there is no default.
@@ -42,6 +44,7 @@ export function adminToken() {
     username: ADMIN_USER,
     password: ADMIN_PASSWORD,
   }, { tags: { name: 'keycloak-admin-token' } });
+  expectStatus(res, 'keycloak-admin-token', 200);
   check(res, { 'admin token issued': (r) => r.status === 200 });
   return res.json('access_token');
 }
@@ -51,6 +54,7 @@ export function ensureK6Client() {
   const headers = { Authorization: `Bearer ${adminToken()}`, 'Content-Type': 'application/json' };
   const clients = `${KEYCLOAK_URL}/admin/realms/${REALM}/clients`;
   const found = http.get(`${clients}?clientId=${CLIENT_ID}`, { headers, tags: { name: 'keycloak-find-client' } });
+  expectStatus(found, 'keycloak-find-client', 200);
   check(found, { 'client lookup succeeded': (r) => r.status === 200 });
   if (found.json().length > 0) {
     return;
@@ -68,6 +72,7 @@ export function ensureK6Client() {
     attributes: { 'access.token.lifespan': ACCESS_TOKEN_LIFESPAN_SECONDS },
     protocolMappers: [audienceMapper('orders'), audienceMapper('inventory')],
   }), { headers, tags: { name: 'keycloak-create-client' } });
+  expectStatus(created, 'keycloak-create-client', 201);
   check(created, { 'client k6 created': (r) => r.status === 201 });
 }
 
@@ -81,6 +86,7 @@ function adminHeaders() {
 // The realm's password policy ('' when it has none). Read before setup() weakens it, so teardown() can put it back.
 export function getPasswordPolicy() {
   const res = http.get(`${KEYCLOAK_URL}/admin/realms/${REALM}`, { headers: adminHeaders(), tags: { name: 'keycloak-get-realm' } });
+  expectStatus(res, 'keycloak-get-realm', 200);
   check(res, { 'realm read': (r) => r.status === 200 });
   return res.json('passwordPolicy') || '';
 }
@@ -89,6 +95,7 @@ export function getPasswordPolicy() {
 export function setPasswordPolicy(policy) {
   const res = http.put(`${KEYCLOAK_URL}/admin/realms/${REALM}`, JSON.stringify({ passwordPolicy: policy }),
     { headers: adminHeaders(), tags: { name: 'keycloak-set-policy' } });
+  expectStatus(res, 'keycloak-set-policy', 204);
   check(res, { 'password policy set': (r) => r.status === 204 });
 }
 
@@ -107,19 +114,21 @@ export function createUsers(names, size) {
       credentials: [{ type: 'password', value: BUYER_PASSWORD, temporary: false }],
     }), { headers, tags: { name: 'keycloak-create-user' } }]);
     for (const res of http.batch(batch)) {
+      expectStatus(res, 'keycloak-create-user', 201, 409);
       check(res, { 'buyer created': (r) => r.status === 201 || r.status === 409 });
     }
   }
 }
 
-// A user's access token, as the browser would get through the gateway. The request is tagged `login`.
-export function passwordToken(username, password) {
+// A user's access token, as the browser would get through the gateway. The request is tagged `login`, or `name`.
+export function passwordToken(username, password, name = 'login') {
   const res = http.post(TOKEN_URL, {
     grant_type: 'password',
     client_id: CLIENT_ID,
     username,
     password,
-  }, { tags: { name: 'login' } });
+  }, { tags: { name } });
+  expectStatus(res, name, 200);
   check(res, { 'signed in': (r) => r.status === 200 });
   return res.json('access_token');
 }

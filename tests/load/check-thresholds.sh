@@ -3,20 +3,42 @@
 # the pinned image K6_IMAGE): no stack and no cluster. CI's charts job runs it.
 #
 #   - Compose and the Mac (the script's defaults): the full load (1,000 buyers, 300 buys a second), the correctness
-#     thresholds and the latency bounds.
-#   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: kind's load (250 buyers, 100 buys a second) and
-#     the correctness thresholds only. kind's latency gate runs from k6 on the runner through the front door instead
+#     thresholds and the latency bounds. compose-smoke's bounds (P99_MS=3500, BURST_P99_MS=8000) keep all three, the
+#     burst's p99 among them.
+#   - compose-smoke and kind's front door on a CPU model of slow_cpu_models (tests/load/lib.sh), with
+#     LATENCY_BOUNDS=report: the same load and correctness thresholds; the three latency thresholds cannot fail, so k6
+#     still measures what CI prints against the bounds, with a warning (the owner, 2026-12-23 and 2026-12-24; ADR 0036).
+#     Which models get report, and that an unknown one gets the step's own bounds.
+#   - kind's Job k6, with the environment of deploy/kind/k6-job.yaml: kind's load (250 buyers, 100 buys a second, its own
+#     200 steady VUs) and the correctness thresholds only. kind's latency gate runs from k6 on the runner through the front door instead
 #     (deploy/kind/k6-front-door.sh, ADR 0036).
-#   - LATENCY_BOUNDS=on with CI's bounds, as kind's front-door run passes them: the same load, and the latency bounds
-#     come back, with the numbers given.
+#   - LATENCY_BOUNDS=steady with CI's steady bound, as kind's front-door run passes it, on the Job's environment without the
+#     Job's VU count (k6_front_door_env): the same buyers and rate, and the VUs the bound needs; the steady load's
+#     p99 and dropped_iterations gate, and the burst's reserves keep a threshold that cannot fail, p(99)>=0, so k6 still
+#     measures their p99, which CI prints against 8 s (the owner, 2026-12-23; ADR 0036).
 #
 # The correctness thresholds are the same everywhere; only sold_out follows the number of buyers (all but the 10 winners:
 # 990 by default, 240 on kind).
-# A value of LATENCY_BOUNDS other than on or off must stop the script, not run it without its bounds.
+# The steady load's VUs follow its rate and its bound P99_MS: the rate times the bound, plus 1 % of its arrivals and one
+# (last-copy.js, STEADY_VUS), unless STEADY_VUS is given, as kind's Job gives it. The steady scenario starts with a warm-up
+# in which every steady VU signs in (20 s at VUs / 15 a second, then 1 s down to 10 a second); its measured window after
+# that keeps the ramp and the hold it had.
+# A value of LATENCY_BOUNDS other than on, steady, report or off must stop the script, not run it without its bounds,
+# and so must a STEADY_VUS that is not a whole number above 0.
 #
-# Whether the Job blocks kind-smoke (deploy/kind/lib.sh, runner_cloud and job_blocks): it does everywhere but on a
+# Whether the Job blocks kind-smoke (runner_cloud in tests/load/lib.sh, job_blocks in deploy/kind/lib.sh): it does everywhere but on a
 # runner whose set-up information says "Cloud: AWS" (the owner, 2026-12-21; #261). A runner whose cloud is Azure, is
 # unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
+#
+# And unexpected.js, with which last-copy.js prints a response it did not expect (#300): once a VU, and the failed check
+# still fails the run, also when the printing itself throws. Checked with k6 runs of made-up responses.
+#
+# And runner_cpu_model (tests/load/lib.sh): the first model lscpu names, or nothing. And report_latency (the same file), with which CI
+# prints a latency that does not gate against its bound (kind's burst everywhere; every latency bound and the drops of
+# compose-smoke on a slow CPU model): a warning that names the runner and the values when one is at or over, a warning
+# when the summary lacks one, and never a failure. And report_signins (the same file): the steady VUs' sign-ins in the
+# warm-up and late (steady_late_signins), a warning when any is late, never a failure. Checked on lscpu outputs and
+# summary exports written here.
 #
 # And apply_within_quota (deploy/kind/lib.sh), with which kind-smoke's check pods wait out newstore's quota: a pod that
 # the quota refuses is tried again until a bound, any other error fails at once. Checked against a stand-in for kubectl.
@@ -42,6 +64,10 @@ options() {
 thresholds() { options "$@" | jq -c '.thresholds'; }
 # Their load: the burst's buyers (the VUs of last_copy) and the steady load's top rate a second.
 load() { options "$@" | jq -r '"\(.scenarios.last_copy.vus) buyers, \(.scenarios.steady.stages[-1].target) a second"'; }
+# The steady load's VUs: preallocated and the most it may have.
+vus() { options "$@" | jq -r '"\(.scenarios.steady.preAllocatedVUs) preallocated, at most \(.scenarios.steady.maxVUs)"'; }
+# The steady scenario's shape: when it starts, its first rate, then each stage as <target>/<duration>.
+shape() { options "$@" | jq -r '.scenarios.steady | "at \(.startTime) from \(.startRate): " + ([.stages[] | "\(.target)/\(.duration)"] | join(" "))'; }
 
 correctness='["checks","copies_confirmed","http_req_duration{name:fakepay-pay}","http_req_duration{name:login}",
   "http_req_duration{name:pay}","http_req_duration{name:poll}","http_req_failed","server_errors","sold_out","steady_vu_turns"]'
@@ -67,11 +93,24 @@ expect_value() {
 expect_load() {
     if [ "$2" = "$3" ]; then echo "ok   $1: $2"; else fail "$1: runs $2, wanted $3"; fi
 }
+# $1 what, $2 the steady scenario's shape (shape's output), $3 the shape it must have.
+expect_shape() {
+    if [ "$2" = "$3" ]; then echo "ok   $1: steady $2"; else fail "$1: steady $2, wanted $3"; fi
+}
+# $1 what, $2 the steady load's VUs (vus's output), $3 the VUs it must have.
+expect_vus() {
+    if [ "$2" = "$3" ]; then echo "ok   $1: steady VUs $2"; else fail "$1: steady VUs $2, wanted $3"; fi
+}
 
 docker pull --quiet "$K6_IMAGE" > /dev/null
 
 echo "== Compose and the Mac: the script's defaults"
 expect_load "defaults" "$(load)" "1000 buyers, 300 a second"
+# 300 a second for P99_MS's 1 s, plus 1 % of the 5,325 arrivals and one: 300 + 54 + 1.
+expect_vus "defaults" "$(vus)" "355 preallocated, at most 355"
+# The warm-up: 20 s at VUs / 15 a second (24), each arrival only signing its VU in, then 1 s down to 10 a second. Then the
+# measured window, the same as before the warm-up: from 10 to 300 a second over 15 s, then 300 a second for 10 s.
+expect_shape "defaults" "$(shape)" "at 1m8s from 24: 24/20s 10/1s 300/15s 300/10s"
 defaults="$(thresholds)"
 expect_names "defaults" "$defaults" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "defaults" "$defaults" sold_out "count==990"
@@ -79,11 +118,27 @@ expect_value "defaults" "$defaults" "http_req_duration{name:reserve}" "p(99)<300
 expect_value "defaults" "$defaults" "http_req_duration{name:reserve-steady}" "p(99)<1000"
 expect_value "defaults" "$defaults" dropped_iterations "count==0"
 
+echo "== compose-smoke: the defaults with CI's bounds"
+compose_options=(-e P99_MS=3500 -e BURST_P99_MS=8000)
+expect_load "compose-smoke" "$(load "${compose_options[@]}")" "1000 buyers, 300 a second"
+# 300 a second for 3.5 s, plus 1 % of the 5,325 arrivals and one: 1,050 + 54 + 1 (#102).
+expect_vus "compose-smoke" "$(vus "${compose_options[@]}")" "1105 preallocated, at most 1105"
+expect_shape "compose-smoke" "$(shape "${compose_options[@]}")" "at 1m8s from 74: 74/20s 10/1s 300/15s 300/10s"
+compose="$(thresholds "${compose_options[@]}")"
+expect_names "compose-smoke" "$compose" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
+# Compose keeps gating the burst's latency under the full load (the owner, 2026-12-23).
+expect_value "compose-smoke" "$compose" "http_req_duration{name:reserve}" "p(99)<8000"
+expect_value "compose-smoke" "$compose" "http_req_duration{name:reserve-steady}" "p(99)<3500"
+expect_value "compose-smoke" "$compose" dropped_iterations "count==0"
+
 echo "== kind's Job k6: deploy/kind/k6-job.yaml's environment"
 job_env=()
 while IFS= read -r line; do job_env+=(-e "$line"); done < <(k6_job_env)
 # kind's burst is 250 buyers and its steady load 100 buys a second (the owner, 2026-12-23; ADR 0036).
 expect_load "the Job" "$(load "${job_env[@]}")" "250 buyers, 100 a second"
+# The Job gates no latency, so it keeps the 200 steady VUs it had: k6-job.yaml sets STEADY_VUS (the owner, 2026-12-23).
+expect_vus "the Job" "$(vus "${job_env[@]}")" "200 preallocated, at most 200"
+expect_shape "the Job" "$(shape "${job_env[@]}")" "at 1m8s from 14: 14/20s 10/1s 100/15s 100/10s"
 job="$(thresholds "${job_env[@]}")"
 expect_names "the Job" "$job" "$correctness"
 expect_value "the Job" "$job" sold_out "count==240"
@@ -94,22 +149,98 @@ else
     fail "the Job: a correctness threshold differs from the defaults'"
 fi
 
-echo "== kind's front door: the Job's environment with LATENCY_BOUNDS=on and CI's bounds"
-door_options=("${job_env[@]}" -e LATENCY_BOUNDS=on -e P99_MS=3500 -e BURST_P99_MS=8000)
+echo "== kind's front door: the Job's environment with LATENCY_BOUNDS=steady and CI's steady bound"
+# k6-front-door.sh takes the Job's environment without the Job's own STEADY_VUS (k6_front_door_env).
+door_env=()
+while IFS= read -r line; do door_env+=(-e "$line"); done < <(k6_front_door_env)
+door_options=("${door_env[@]}" -e LATENCY_BOUNDS=steady -e P99_MS=3500)
 expect_load "the front door" "$(load "${door_options[@]}")" "250 buyers, 100 a second"
+# 100 a second for 3.5 s, plus 1 % of the 1,825 arrivals and one: 350 + 19 + 1.
+expect_vus "the front door" "$(vus "${door_options[@]}")" "370 preallocated, at most 370"
+expect_shape "the front door" "$(shape "${door_options[@]}")" "at 1m8s from 25: 25/20s 10/1s 100/15s 100/10s"
 door="$(thresholds "${door_options[@]}")"
 expect_names "the front door" "$door" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
 expect_value "the front door" "$door" sold_out "count==240"
-expect_value "the front door" "$door" "http_req_duration{name:reserve}" "p(99)<8000"
 expect_value "the front door" "$door" "http_req_duration{name:reserve-steady}" "p(99)<3500"
 expect_value "the front door" "$door" dropped_iterations "count==0"
+# On kind the burst's p99 is measured, not gated (the owner, 2026-12-23): a threshold that cannot fail keeps its metric.
+expect_value "the front door" "$door" "http_req_duration{name:reserve}" "p(99)>=0"
+if [ "$(jq -c --argjson l "$latency" 'del(.sold_out) | delpaths($l | map([.]))' <<< "$door")" = "$(jq -c --argjson l "$latency" 'del(.sold_out) | delpaths($l | map([.]))' <<< "$defaults")" ]; then
+    echo "ok   the front door: every other correctness threshold is the defaults' own"
+else
+    fail "the front door: a correctness threshold differs from the defaults'"
+fi
 
-echo "== a value of LATENCY_BOUNDS that is neither on nor off"
+echo "== compose-smoke on a slow CPU model: LATENCY_BOUNDS=report"
+# A step's choice (latency_bounds): report on a model of slow_cpu_models, and on every other model, an unknown one
+# included, the bounds that step gates with: on in compose-smoke, steady on kind's front door.
+expect_bounds() { # <CPU model> <the step's bounds elsewhere> <wanted LATENCY_BOUNDS>
+    local got
+    got="$(latency_bounds "$1" "$2")"
+    if [ "$got" = "$3" ]; then echo "ok   CPU '$1', $2 elsewhere: LATENCY_BOUNDS=$got"
+    else fail "CPU '$1', $2 elsewhere: LATENCY_BOUNDS=$got, wanted $3"; fi
+}
+expect_bounds "AMD EPYC 7763 64-Core Processor" on report
+expect_bounds "AMD EPYC 9V45 96-Core Processor" on on
+expect_bounds "Intel(R) Xeon(R) 6975P-C" on on
+expect_bounds "AMD EPYC 7763" on on
+expect_bounds "" on on
+slow_options=(-e P99_MS=3500 -e BURST_P99_MS=8000 -e LATENCY_BOUNDS=report)
+# The same load as on every other runner: only what gates changes.
+expect_load "a slow runner" "$(load "${slow_options[@]}")" "1000 buyers, 300 a second"
+expect_vus "a slow runner" "$(vus "${slow_options[@]}")" "1105 preallocated, at most 1105"
+expect_shape "a slow runner" "$(shape "${slow_options[@]}")" "at 1m8s from 74: 74/20s 10/1s 300/15s 300/10s"
+slow="$(thresholds "${slow_options[@]}")"
+expect_names "a slow runner" "$slow" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
+# Measured, not gated: thresholds that cannot fail keep the metrics in the summary.
+expect_value "a slow runner" "$slow" "http_req_duration{name:reserve}" "p(99)>=0"
+expect_value "a slow runner" "$slow" "http_req_duration{name:reserve-steady}" "p(99)>=0"
+expect_value "a slow runner" "$slow" dropped_iterations "count>=0"
+# Correctness gates there as everywhere.
+expect_value "a slow runner" "$slow" sold_out "count==990"
+if [ "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$slow")" = "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$defaults")" ]; then
+    echo "ok   a slow runner: every correctness threshold is the defaults' own"
+else
+    fail "a slow runner: a correctness threshold differs from the defaults'"
+fi
+
+echo "== kind's front door on a slow CPU model: LATENCY_BOUNDS=report (the owner, 2026-12-24)"
+# The same list and the same choice as compose-smoke's; elsewhere kind's front door keeps steady.
+expect_bounds "AMD EPYC 7763 64-Core Processor" steady report
+expect_bounds "AMD EPYC 9V45 96-Core Processor" steady steady
+expect_bounds "Intel(R) Xeon(R) 6975P-C" steady steady
+expect_bounds "" steady steady
+slow_door_options=("${door_env[@]}" -e LATENCY_BOUNDS=report -e P99_MS=3500)
+# The same load as kind's front door on every other runner: only what gates changes.
+expect_load "kind, a slow runner" "$(load "${slow_door_options[@]}")" "250 buyers, 100 a second"
+expect_vus "kind, a slow runner" "$(vus "${slow_door_options[@]}")" "370 preallocated, at most 370"
+expect_shape "kind, a slow runner" "$(shape "${slow_door_options[@]}")" "at 1m8s from 25: 25/20s 10/1s 100/15s 100/10s"
+slow_door="$(thresholds "${slow_door_options[@]}")"
+expect_names "kind, a slow runner" "$slow_door" "$(jq -cn --argjson a "$correctness" --argjson b "$latency" '$a + $b')"
+expect_value "kind, a slow runner" "$slow_door" "http_req_duration{name:reserve}" "p(99)>=0"
+expect_value "kind, a slow runner" "$slow_door" "http_req_duration{name:reserve-steady}" "p(99)>=0"
+expect_value "kind, a slow runner" "$slow_door" dropped_iterations "count>=0"
+# Correctness gates there as everywhere.
+expect_value "kind, a slow runner" "$slow_door" sold_out "count==240"
+if [ "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$slow_door")" = "$(jq -c --argjson l "$latency" 'delpaths($l | map([.]))' <<< "$door")" ]; then
+    echo "ok   kind, a slow runner: every correctness threshold is the front door's own"
+else
+    fail "kind, a slow runner: a correctness threshold differs from the front door's"
+fi
+
+echo "== a value of LATENCY_BOUNDS that is not on, steady, report or off, and a STEADY_VUS that is no count"
 if thresholds -e LATENCY_BOUNDS=of > /dev/null 2>&1; then
     fail "LATENCY_BOUNDS=of: k6 read the script; it must refuse it"
 else
     echo "ok   LATENCY_BOUNDS=of: the script refuses it"
 fi
+for bad in 0 -5 1.5 two; do
+    if thresholds -e "STEADY_VUS=$bad" > /dev/null 2>&1; then
+        fail "STEADY_VUS=$bad: k6 read the script; it must refuse it"
+    else
+        echo "ok   STEADY_VUS=$bad: the script refuses it"
+    fi
+done
 
 echo "== whether the Job blocks kind-smoke, by the runner's cloud"
 setup="$(mktemp -d)"
@@ -141,6 +272,193 @@ expect_cloud "$setup/other.json" Elsewhere blocks
 expect_cloud "$setup/none.json" "" blocks
 expect_cloud "$setup/broken.json" "" blocks
 expect_cloud "$setup/missing.json" "" blocks
+
+echo "== runner_cpu_model: the first model lscpu names"
+# lscpu's lines as a runner prints them; a host with two sockets or two kinds of core has one Model name line each.
+lscpu_output() { # <file> <Model name lines…>
+    local model
+    { echo "Architecture:                            x86_64"; echo "CPU(s):                                  4"
+      for model in "${@:2}"; do echo "Model name:                              $model"; done
+      echo "Thread(s) per core:                      2"; } > "$1"
+}
+lscpu_output "$setup/one.txt" "AMD EPYC 7763 64-Core Processor"
+lscpu_output "$setup/sockets.txt" "AMD EPYC 7763 64-Core Processor" "AMD EPYC 7763 64-Core Processor"
+lscpu_output "$setup/hybrid.txt" "AMD EPYC 9V45 96-Core Processor" "AMD EPYC 7763 64-Core Processor"
+lscpu_output "$setup/nomodel.txt"
+expect_model() { # <file> <wanted model>
+    local got
+    got="$(runner_cpu_model "$1")"
+    if [ "$got" = "$2" ]; then echo "ok   $(basename "$1"): '$got'"; else fail "$(basename "$1"): '$got', wanted '$2'"; fi
+}
+expect_model "$setup/one.txt" "AMD EPYC 7763 64-Core Processor"
+expect_model "$setup/sockets.txt" "AMD EPYC 7763 64-Core Processor"
+expect_model "$setup/hybrid.txt" "AMD EPYC 9V45 96-Core Processor"
+expect_model "$setup/nomodel.txt" ""
+expect_model "$setup/missing.txt" ""
+# Unreadable is unknown, and an unknown model gates: the rule fails closed.
+expect_bounds "$(runner_cpu_model "$setup/missing.txt")" on on
+expect_bounds "$(runner_cpu_model "$setup/missing.txt")" steady steady
+expect_bounds "$(runner_cpu_model "$setup/sockets.txt")" steady report
+if [ "$(runner_named Azure "AMD EPYC 7763 64-Core Processor")" = "a runner in Azure (AMD EPYC 7763 64-Core Processor)" ] \
+    && [ "$(runner_named "" "")" = "a runner in an unknown cloud (an unknown CPU model)" ]; then
+    echo "ok   runner_named: the cloud and the model, or 'unknown'"
+else
+    fail "runner_named: '$(runner_named Azure "AMD EPYC 7763 64-Core Processor")' and '$(runner_named "" "")'"
+fi
+
+echo "== report_latency: a latency that does not gate, against its bound; a warning when over; never a failure"
+# A summary as k6 --summary-export writes it: each metric's statistics, times in milliseconds, under .metrics[<name>]
+# (grafana/k6:2.4.0, seen in this pull request's first CI run). A dash leaves the metric out.
+summary_export() { # <file> <the burst's reserve p99> <the steady load's reserve p99> <dropped arrivals>
+    jq -n --arg burst "$2" --arg steady "$3" --arg dropped "$4" '{ root_group: {}, metrics: ({}
+        + (if $burst == "-" then {} else { "http_req_duration{name:reserve}":
+            { med: 1, "p(95)": 2, "p(99)": ($burst | tonumber), max: 9000, thresholds: { "p(99)>=0": false } } } end)
+        + (if $steady == "-" then {} else { "http_req_duration{name:reserve-steady}":
+            { med: 1, "p(95)": 2, "p(99)": ($steady | tonumber), max: 9000, thresholds: { "p(99)>=0": false } } } end)
+        + (if $dropped == "-" then {} else { dropped_iterations:
+            { count: ($dropped | tonumber), rate: 1, thresholds: { "count>=0": false } } } end)) }' > "$1"
+}
+summary_export "$setup/under.json" 2460.37 - -
+summary_export "$setup/just-under.json" 7999.96 - -
+summary_export "$setup/at.json" 8000 - -
+summary_export "$setup/over.json" 8520.44 - -
+summary_export "$setup/slow-over.json" 4690 5100.32 605
+summary_export "$setup/slow-within.json" 4110 2910 0
+summary_export "$setup/no-burst.json" - 2910 0
+runner="$(runner_named Azure "AMD EPYC 7763 64-Core Processor")"
+# <what> <summary file> <a line it must print> <a warning it must print, or none> <bound>…
+# Run as CI runs it, under errexit, so "never fails" is tested where it matters.
+expect_report() {
+    local what="$1" file="$2" line="$3" warning="$4" code=0
+    shift 4
+    ( set -e; report_latency "$file" "$runner" "It does not fail the run." "$@" ) > "$setup/out.txt" 2>&1 || code=$?
+    if [ "$code" -ne 0 ]; then
+        fail "$what: report_latency returned $code; it never fails, k6's exit code gates"
+    elif ! grep -qF "$line" "$setup/out.txt"; then
+        fail "$what: no line with '$line'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif [ "$warning" = none ] && grep -q '^::warning' "$setup/out.txt"; then
+        fail "$what: it warned: $(grep '^::warning' "$setup/out.txt")"
+    elif [ "$warning" != none ] && ! grep '^::warning' "$setup/out.txt" | grep -qF "$warning"; then
+        fail "$what: no warning with '$warning'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    else
+        echo "ok   $what: $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+# kind's burst (Decision 1).
+expect_report "kind, under" "$setup/under.json" "the burst's reserve p99: 2460.3 ms, under its bound of 8000 ms" none burst=8000
+# Floored, not rounded: a p99 just under the bound never prints as the bound.
+expect_report "kind, just under" "$setup/just-under.json" "the burst's reserve p99: 7999.9 ms, under its bound of 8000 ms" none burst=8000
+# k6's rule is p(99)<8000, so 8000 itself is over.
+expect_report "kind, at the bound" "$setup/at.json" "the burst's reserve p99: 8000 ms, at or over its bound of 8000 ms" \
+    "the burst's reserve p99 8000 ms against 8000 ms" burst=8000
+expect_report "kind, over" "$setup/over.json" "the burst's reserve p99: 8520.4 ms, at or over its bound of 8000 ms" \
+    "a runner in Azure (AMD EPYC 7763 64-Core Processor): the burst's reserve p99 8520.4 ms against 8000 ms" burst=8000
+# compose-smoke on a slow CPU model (Decision 3): the steady bound, the burst's and the drops.
+expect_report "slow runner, steady and drops over" "$setup/slow-over.json" "arrivals dropped: 605, over its bound of 0" \
+    "the steady load's reserve p99 5100.3 ms against 3500 ms, arrivals dropped 605 against 0" \
+    steady=3500 burst=8000 dropped=0
+expect_report "slow runner, its burst under" "$setup/slow-over.json" "the burst's reserve p99: 4690 ms, under its bound of 8000 ms" \
+    "AMD EPYC 7763 64-Core Processor" steady=3500 burst=8000 dropped=0
+expect_report "slow runner, all within" "$setup/slow-within.json" "arrivals dropped: 0, within its bound of 0" none \
+    steady=3500 burst=8000 dropped=0
+expect_report "no burst in the summary" "$setup/no-burst.json" "could not be read" "the burst's reserve p99" \
+    steady=3500 burst=8000 dropped=0
+expect_report "no summary at all" "$setup/missing.json" "could not be read" "could not be read" burst=8000
+
+echo "== report_signins: the steady VUs' sign-ins, in the warm-up and late; a warning when any is late; never a failure"
+# A counter k6 never added to prints no line in k6's summary (no run of this pull request printed steady_late_signins), and
+# the export may lack it too, so a summary without it means none was late. A dash leaves the metric out.
+signins_export() { # <file> <warm-up sign-ins> <late sign-ins>
+    jq -n --arg warmup "$2" --arg late "$3" '{ root_group: {}, metrics: ({}
+        + (if $warmup == "-" then {} else { steady_warmup_signins: { count: ($warmup | tonumber), rate: 1 } } end)
+        + (if $late == "-" then {} else { steady_late_signins: { count: ($late | tonumber), rate: 1 } } end)) }' > "$1"
+}
+signins_export "$setup/signins-none-late.json" 1105 -
+signins_export "$setup/signins-late.json" 1093 12
+echo '{}' > "$setup/signins-no-metrics.json"
+# <what> <summary file> <a line it must print> <a warning it must print, or none>; under errexit, as CI runs it.
+expect_signins() {
+    local what="$1" file="$2" line="$3" warning="$4" code=0
+    ( set -e; report_signins "$file" "$runner" ) > "$setup/out.txt" 2>&1 || code=$?
+    if [ "$code" -ne 0 ]; then
+        fail "$what: report_signins returned $code; it never fails"
+    elif ! grep -qF "$line" "$setup/out.txt"; then
+        fail "$what: no line with '$line'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif [ "$warning" = none ] && grep -q '^::warning' "$setup/out.txt"; then
+        fail "$what: it warned: $(grep '^::warning' "$setup/out.txt")"
+    elif [ "$warning" != none ] && ! grep '^::warning' "$setup/out.txt" | grep -qF "$warning"; then
+        fail "$what: no warning with '$warning'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    else
+        echo "ok   $what: $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+expect_signins "none late" "$setup/signins-none-late.json" \
+    "the steady VUs' sign-ins: 1105 in the warm-up, 0 inside the measured window (steady_late_signins)" none
+expect_signins "twelve late" "$setup/signins-late.json" \
+    "the steady VUs' sign-ins: 1093 in the warm-up, 12 inside the measured window (steady_late_signins)" \
+    "a runner in Azure (AMD EPYC 7763 64-Core Processor): steady_late_signins 12"
+expect_signins "a summary without metrics" "$setup/signins-no-metrics.json" "could not be read" "could not be read"
+expect_signins "no summary at all" "$setup/missing.json" "could not be read" "could not be read"
+
+echo "== unexpected.js: an unexpected response is printed once a VU, and its check still fails the run (#300)"
+# A k6 run of the pinned image with made-up responses: one the step expects, then two it does not. Only the first
+# unexpected one is printed (one line a VU), with its scenario, request, status, X-Trace-Id and 300 characters of body;
+# the failed check still crosses checks: rate==1, so k6 exits 99, as it does without the line.
+mkdir -m 755 "$setup/k6"
+cat > "$setup/k6/unexpected-test.js" <<'SCRIPT'
+import { check } from 'k6';
+import { expectStatus, logUnexpected } from '/scripts/unexpected.js';
+
+export const options = { thresholds: { checks: ['rate==1'] } };
+const response = (status, body) => ({ status, body, headers: { 'X-Trace-Id': '4bf92f3577b34da6a3ce929d0e0e4736' }, error: '' });
+
+export default function () {
+  expectStatus(response(201, '{}'), 'reserve', 201, 409);
+  const failed = response(502, 'x'.repeat(500));
+  expectStatus(failed, 'reserve', 201, 409);
+  logUnexpected(response(500, 'the second one'), 'reserve-steady');
+  check(failed, { 'order is 201 or 409 sold-out': (r) => r.status === 201 || r.status === 409 });
+}
+SCRIPT
+chmod 644 "$setup/k6/unexpected-test.js"
+code=0
+docker run --rm -v "$repo_root/tests/load:/scripts:ro" -v "$setup/k6:/t:ro" "$K6_IMAGE" run --quiet --no-color --iterations 1 \
+    /t/unexpected-test.js > "$setup/unexpected.txt" 2>&1 || code=$?
+lines="$(grep -c 'unexpected response:' "$setup/unexpected.txt" || true)"
+want='unexpected response: scenario=default request=reserve status=502 X-Trace-Id=4bf92f3577b34da6a3ce929d0e0e4736'
+body="$(grep -o 'body=\\"x*\\"' "$setup/unexpected.txt" | head -n 1 || true)"
+if [ "$code" = 99 ] && [ "$lines" = 1 ] && grep -qF "$want" "$setup/unexpected.txt" && [ "${#body}" = $((300 + 9)) ] \
+    && ! grep -q 'the second one' "$setup/unexpected.txt"; then
+    echo "ok   one line for the first unexpected response, 300 characters of body, and k6 still exits 99 on the failed check"
+else
+    fail "unexpected.js: exit $code (wanted 99), $lines line(s) (wanted 1), body '${body:0:40}…' (${#body} characters, wanted 309); its output: $(tr '\n' ' ' < "$setup/unexpected.txt" | cut -c1-600)"
+fi
+
+# The logging is output only, even when it fails: a response whose headers cannot be read makes it throw inside, and the
+# check after it still runs and fails the run (exit 99). Both ways in are tried, the direct call (the burst's order) and
+# expectStatus (every other check).
+cat > "$setup/k6/unexpected-throws-test.js" <<'SCRIPT'
+import { check } from 'k6';
+import { expectStatus, logUnexpected } from '/scripts/unexpected.js';
+
+export const options = { thresholds: { checks: ['rate==1'] } };
+const broken = { status: 502, body: 'x', get headers() { throw new Error('a header that cannot be read'); } };
+
+export default function () {
+  logUnexpected(broken, 'reserve');
+  expectStatus(broken, 'reserve-steady', 201);
+  check(broken, { 'order is 201 or 409 sold-out': (r) => r.status === 201 || r.status === 409 });
+}
+SCRIPT
+chmod 644 "$setup/k6/unexpected-throws-test.js"
+code=0
+docker run --rm -v "$repo_root/tests/load:/scripts:ro" -v "$setup/k6:/t:ro" "$K6_IMAGE" run --quiet --no-color --iterations 1 \
+    /t/unexpected-throws-test.js > "$setup/unexpected-throws.txt" 2>&1 || code=$?
+if [ "$code" = 99 ] && ! grep -q 'a header that cannot be read' "$setup/unexpected-throws.txt"; then
+    echo "ok   logging that throws is swallowed, and the check after it still fails the run (exit 99)"
+else
+    fail "unexpected.js, logging that throws: exit $code (wanted 99, the check's failure); its output: $(tr '\n' ' ' < "$setup/unexpected-throws.txt" | cut -c1-600)"
+fi
 
 echo "== apply_within_quota: a pod the quota refuses is tried again, until a bound"
 # A stand-in for kubectl: refuses with the quota's message while the count in $setup/refusals is above 0, then accepts;

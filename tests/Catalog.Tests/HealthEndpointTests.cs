@@ -1,6 +1,7 @@
 using System.Diagnostics;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using Npgsql;
 
@@ -23,13 +24,10 @@ public class HealthEndpointTests(PostgresCatalogAppFactory factory, KafkaServer 
     [Fact]
     public async Task Ready_returns_healthy_when_database_is_reachable()
     {
-        var ct = TestContext.Current.CancellationToken;
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/health/ready", ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("Healthy", await response.Content.ReadAsStringAsync(ct));
+        // Waits, because the topics check is Unhealthy until the topic creator has made the topics in the background (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
     }
 
     [Fact]
@@ -45,6 +43,8 @@ public class HealthEndpointTests(PostgresCatalogAppFactory factory, KafkaServer 
         await using var busyApp = new NewStoreAppFactory<Program> { Settings = { ["ConnectionStrings:Catalog"] = csb.ConnectionString } };
         busyApp.UseKafka(kafka);
         using var client = busyApp.CreateClient();
+        // Ready first: the topics check is Unhealthy until the topics exist (#294), and once ready it never goes back.
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
         // Hold the only request connection, as a busy service would.
         await using var held = await busyApp.Services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(ct);
 

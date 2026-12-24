@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -24,23 +25,29 @@ public sealed class MediaStartupTests(MediaFixture media, StorageDownFixture sto
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
 
         // EF logs its own first probe of a new database ("SELECT ... FROM __EFMigrationsHistory" fails: no table yet) at Error level,
-        // in the migrate job too. That is not the app failing, so it is left out.
+        // in the migrate job too. The health check service logs a check's Unhealthy answer at Error, and Media_is_ready_with_its_tables
+        // asks this app's readiness until it is Healthy, so it may ask before the topics exist. Neither is the app failing: both are left out.
         var errors = media.Logs.Snapshot()
-            .Where(log => log.Level >= LogLevel.Error && !log.Message.Contains("__EFMigrationsHistory", StringComparison.Ordinal))
+            .Where(log => log.Level >= LogLevel.Error
+                && !log.Message.Contains("__EFMigrationsHistory", StringComparison.Ordinal)
+                && !IsTopicsNotReadyYet(log))
             .ToList();
 
         Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors.Select(e => $"{e.Category}: {e.Message} {e.Exception?.Message}")));
     }
+
+    private static bool IsTopicsNotReadyYet(CapturedLog log) =>
+        log.Category == "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService"
+        && log.Message.StartsWith("Health check topics with status Unhealthy", StringComparison.Ordinal);
 
     [Fact]
     public async Task Media_is_ready_with_its_tables()
     {
         using var client = media.CreateClient();
 
-        var ready = await client.GetAsync("/health/ready", Ct);
+        // Waits, because the topics check is Unhealthy until the topic creator has made the topics in the background (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
 
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
-        Assert.Equal("Healthy", await ready.Content.ReadAsStringAsync(Ct));
         var tables = await media.WithDbAsync(db => db.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public'")
             .ToListAsync(Ct));
@@ -106,10 +113,8 @@ public sealed class MediaStartupTests(MediaFixture media, StorageDownFixture sto
     {
         using var client = storageDown.CreateClient();
 
-        var ready = await client.GetAsync("/health/ready", Ct);
-
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
-        Assert.Equal("Degraded", await ready.Content.ReadAsStringAsync(Ct));
+        // Degraded, not Unhealthy: storage down still answers 200. Until the topics exist the answer is 503, so this waits (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Degraded);
     }
 
     [Fact]

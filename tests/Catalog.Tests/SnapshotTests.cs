@@ -6,6 +6,7 @@ using Confluent.Kafka;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Videos;
@@ -37,7 +38,7 @@ public sealed class SnapshotTests(OwnKafkaCatalogAppFactory factory) : IClassFix
         Assert.Equal((video.Id, await ChannelIdAsync(studio), studio.UserId), (snapshot.VideoId, snapshot.ChannelId, snapshot.CreatorId));
         Assert.Equal(("First cut", "Draft", "Public", true, 1L), (snapshot.Title, snapshot.Status, snapshot.Visibility, snapshot.CommentsEnabled, snapshot.Version));
         Assert.Equal((null, 0, null), (snapshot.ThumbnailPath, snapshot.DurationSeconds, snapshot.PublishedAt));
-        Assert.Equal([snapshot], FromTopic<VideoSnapshot>(video.Id, 1));
+        Assert.Equal([snapshot], await FromTopicAsync<VideoSnapshot>(video.Id, 1));
     }
 
     [Fact]
@@ -51,7 +52,7 @@ public sealed class SnapshotTests(OwnKafkaCatalogAppFactory factory) : IClassFix
         response.EnsureSuccessStatusCode();
         var snapshots = await VideoSnapshotsAsync(video.Id);
         Assert.Equal([(1L, "Old title"), (2L, "New title")], snapshots.Select(s => (s.Version, s.Title)));
-        Assert.Equal(snapshots, FromTopic<VideoSnapshot>(video.Id, 2).OrderBy(s => s.Version));
+        Assert.Equal(snapshots, (await FromTopicAsync<VideoSnapshot>(video.Id, 2)).OrderBy(s => s.Version));
         Assert.Equal((2L, 2L), await VersionsAsync(video.Id));
     }
 
@@ -99,7 +100,7 @@ public sealed class SnapshotTests(OwnKafkaCatalogAppFactory factory) : IClassFix
         var snapshots = await ChannelSnapshotsAsync(channelId);
         Assert.Equal([(1L, "First name"), (2L, "Second name")], snapshots.Select(s => (s.Version, s.Name)));
         Assert.All(snapshots, s => Assert.Equal((channelId, studio.UserId, studio.Slug, (string?)null), (s.ChannelId, s.OwnerId, s.Slug, s.AvatarPath)));
-        Assert.Equal(snapshots, FromTopic<ChannelSnapshot>(channelId, 2).OrderBy(s => s.Version));
+        Assert.Equal(snapshots, (await FromTopicAsync<ChannelSnapshot>(channelId, 2)).OrderBy(s => s.Version));
     }
 
     [Fact]
@@ -221,10 +222,12 @@ public sealed class SnapshotTests(OwnKafkaCatalogAppFactory factory) : IClassFix
 
     /// <summary>
     /// Reads the topic from its start until <paramref name="count"/> messages with the row's key arrived, and checks that each
-    /// carries the type a consumer picks its class by. The relay publishes about a second after the commit.
+    /// carries the type a consumer picks its class by. The relay publishes about a second after the commit. The app's topic creator
+    /// makes the topic in the background (#294), and Consume throws on a topic that does not exist yet, so this waits for it first.
     /// </summary>
-    private List<TEvent> FromTopic<TEvent>(Guid key, int count)
+    private async Task<List<TEvent>> FromTopicAsync<TEvent>(Guid key, int count)
     {
+        await factory.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
         using var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
         {
             BootstrapServers = factory.Kafka.BootstrapServers,
