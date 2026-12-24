@@ -632,7 +632,7 @@ Issue #285. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff pa
 - **The card:** the cover, the title link, the channel's name (`channel-link`, as today), `card-views`, and when `cheapestEdition` is not null `card-price` ("from" the price) and `card-copies-left`.
 - **The route:** `feed/subscriptions`, lazy, with `requireSignedIn`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 - `AppShell.test.tsx`: `The_top_bar_keeps_studio_link_and_my_copies_link_on_a_desktop`; `The_left_menu_has_its_own_ids_for_the_same_pages`; `A_signed_out_viewer_sees_only_home_in_the_menu`; `Followed_channels_show_in_the_menu`; `Community_down_hides_the_followed_channels_and_nothing_else`; `The_menu_folds_to_icons`.
 - `SearchBox.test.tsx`: `Typing_on_the_home_page_filters_the_grid`; `Typing_on_another_page_goes_home_with_the_text`; `Suggestions_show_from_two_characters`; `Suggestions_close_when_the_grid_shows_the_typed_text` (Review Focus 4); `A_failed_suggest_call_shows_no_list_and_no_error`; `Choosing_a_suggestion_searches_for_it`; `Escape_closes_the_list`. The home page's own search tests keep their names and pass.
@@ -641,7 +641,7 @@ Issue #285. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff pa
 
 Run `npm test`. Expected: fail.
 
-- [ ] **Step 2: Implement, run**
+- [x] **Step 2: Implement, run**
 
 Expected: `npm run lint && npm run format:check && npm test && npm run build` pass; the build's first load stays under 500 kB. `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes with no spec edited. Commit: `feat(web): a video site's shell, the search box in the top bar and the new card`.
 

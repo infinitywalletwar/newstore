@@ -4,6 +4,7 @@ const PRICE = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximum
 const DATE = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
 const DATE_TIME = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 const RELATIVE = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' });
+const COUNT = new Intl.NumberFormat('en-US', { notation: 'compact' });
 
 /** `9.5` is "9.50". The services send a price as a number with no currency, so none is shown. */
 export const formatPrice = (price: number): string => PRICE.format(price);
@@ -12,6 +13,9 @@ const FORMAT_LABELS: Record<string, string> = { Dvd: 'DVD', Usb: 'USB' };
 
 /** How an edition's format reads: the API sends `Dvd` and `Usb`, a person reads "DVD" and "USB". Unknown ones as sent. */
 export const formatLabel = (format: string): string => FORMAT_LABELS[format] ?? format;
+
+/** A count as a card shows it: 999, 1.2K, 12K, 1.5M. */
+export const formatCount = (count: number): string => COUNT.format(count);
 
 /** "Dec 22, 2026". */
 export const formatDate = (iso: string): string => DATE.format(new Date(iso));
