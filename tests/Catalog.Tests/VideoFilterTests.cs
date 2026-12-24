@@ -81,6 +81,11 @@ public sealed class VideoFilterTests(SeededCatalogAppFactory factory) : IClassFi
         await SellAsync(one, "Digital", 2m, copiesLeft: 900);
         await SellAsync(eight, "Digital", 9m, copiesLeft: 8);
         await SellAsync(eight, "Digital", 1m, copiesLeft: 50);
+        // Not on sale, and with fewer copies than any edition on sale: a DVD that sold out next to a digital edition still
+        // selling, and an edition the creator ended with one copy left. Read from every edition, eight would come first and
+        // pass copiesLeftUnder=3.
+        await SellAsync(eight, "Dvd", 15m, copiesLeft: 0);
+        await SellAsync(eight, "Dvd", 3m, copiesLeft: 1, ended: true);
         await SellAsync(twoNewer, "Dvd", 10m, copiesLeft: 2);
         await SellAsync(twoOlder, "Dvd", 10m, copiesLeft: 2);
         await SellAsync(gaming[5].Id, "Dvd", 10m, copiesLeft: 1, ended: true);
@@ -98,7 +103,8 @@ public sealed class VideoFilterTests(SeededCatalogAppFactory factory) : IClassFi
         Assert.Equal(new EditionOnSale("Digital", 2m, 900), cards[one].CheapestEdition);
         Assert.Equal(new EditionOnSale("Digital", 9m, 8), cards[eight].ScarcestEdition);
         Assert.Equal(new EditionOnSale("Digital", 1m, 50), cards[eight].CheapestEdition);
-        // Fewer than 3 copies: the video whose scarcest edition has exactly 3 is out. Total counts the filtered set.
+        // Fewer than 3 copies on sale: the video whose scarcest edition has exactly 3 is out, and so is eight, whose editions
+        // under 3 are not on sale. Total counts the filtered set.
         Assert.Equal([one, twoNewer, twoOlder], Mine(underThree, mine));
         Assert.Equal(underThree.Items.Count, underThree.Total);
     }

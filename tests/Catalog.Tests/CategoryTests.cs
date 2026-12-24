@@ -70,16 +70,23 @@ public sealed class CategoryTests(SeededCatalogAppFactory factory, PostgresServe
     {
         var studio = await Studio.OpenAsync(factory);
         var response = await studio.Client.PostAsJsonAsync(
-            "/videos", new CreateVideoRequest("Untitled reel", null, Tags: ["Xylophone Lessons"]), Ct);
+            "/videos", new CreateVideoRequest("Untitled reel", null, "Music", ["Xylophone Lessons"]), Ct);
         var video = (await response.Content.ReadFromJsonAsync<MyVideo>(Ct))!;
         await Studio.PublishAsync(factory, video.Id);
+        // The video page is cached from this read on, so the read after the edit shows whether the edit dropped it.
+        var before = (await studio.Client.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", Ct))!;
 
         var byTag = await SearchAsync(studio.Client, "xylophone");
-        (await studio.Client.PatchAsJsonAsync($"/videos/{video.Id}", new UpdateVideoRequest(null, null, Tags: ["quokka"]), Ct))
+        (await studio.Client.PatchAsJsonAsync($"/videos/{video.Id}", new UpdateVideoRequest(null, null, "Education", ["quokka"]), Ct))
             .EnsureSuccessStatusCode();
+        var after = (await studio.Client.GetFromJsonAsync<VideoDetails>($"/videos/{video.Id}", Ct))!;
         var byNewTag = await SearchAsync(studio.Client, "quokka");
         var byOldTag = await SearchAsync(studio.Client, "xylophone");
 
+        Assert.Equal("Music", before.Category);
+        Assert.Equal(["Xylophone Lessons"], before.Tags);
+        Assert.Equal("Education", after.Category);
+        Assert.Equal(["quokka"], after.Tags);
         Assert.Equal([video.Id], byTag.Items.Select(v => v.Id));
         Assert.Equal([video.Id], byNewTag.Items.Select(v => v.Id));
         Assert.Empty(byOldTag.Items);
