@@ -145,14 +145,16 @@ function paging(query: URLSearchParams): { page: number; pageSize: number } | { 
 const MAX_COPIES = 10_000;
 const FORMATS = ['Digital', 'Dvd'];
 
+// Catalog's `VideoFilter`: `sort` takes `new` and `scarce`, and `popular` here, where the mock is ahead of Catalog (A8).
 const SORTS = ['new', 'popular', 'scarce'];
 const MAX_IDS = 50;
+const MAX_COPIES_LEFT_UNDER = 10_000;
 /** Community refuses a 1,001st subscription (`subscription-limit`). */
 const MAX_SUBSCRIPTIONS = 1_000;
 
 /**
  * Catalog's `GET /videos` (Phase 8a): the videos that pass every filter given, in the order asked, or the validation
- * problem's messages. `ids` answers those cards in the order asked, as one page, without `page` and `sort`.
+ * problem's messages. `ids` answers those cards in the order asked, each once, as one page, without `page` and `sort`.
  */
 function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { errors: Record<string, string[]> } {
   const errors: Record<string, string[]> = {};
@@ -160,6 +162,12 @@ function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { er
   const format = query.get('format');
   const sort = query.get('sort');
   const ids = query.get('ids')?.split(',');
+  // Digits only, as Catalog parses it (`NumberStyles.None`): no sign, no space, no decimal point.
+  const copiesLeftUnder = query.get('copiesLeftUnder');
+  const under = copiesLeftUnder !== null && /^[0-9]+$/.test(copiesLeftUnder) ? Number(copiesLeftUnder) : NaN;
+  if (copiesLeftUnder !== null && !(under >= 1 && under <= MAX_COPIES_LEFT_UNDER)) {
+    errors['copiesLeftUnder'] = [`copiesLeftUnder must be a whole number from 1 to ${MAX_COPIES_LEFT_UNDER}.`];
+  }
   if (category !== null && !(VIDEO_CATEGORIES as readonly string[]).includes(category)) {
     errors['category'] = [`category must be one of: ${VIDEO_CATEGORIES.join(', ')}.`];
   }
@@ -177,7 +185,7 @@ function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { er
   }
   const all = catalogVideos(world);
   if (ids) {
-    return ids.flatMap((id) => all.filter((v) => v.id === id));
+    return [...new Set(ids)].flatMap((id) => all.filter((v) => v.id === id));
   }
   const q = (query.get('q') ?? '').trim().toLowerCase();
   const onSale = query.get('onSale') === 'true' || sort === 'scarce';
@@ -186,7 +194,9 @@ function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { er
       (v.title.toLowerCase().includes(q) || v.channel.name.toLowerCase().includes(q)) &&
       (category === null || v.category === category) &&
       (!onSale || v.cheapestEdition !== null) &&
-      (format === null || catalogEditions(world, v.id)?.some((e) => e.onSale && e.format === format)),
+      (format === null || catalogEditions(world, v.id)?.some((e) => e.onSale && e.format === format)) &&
+      // An edition with fewer copies exists exactly when the scarcest one, which the card names, has fewer.
+      (copiesLeftUnder === null || (v.scarcestEdition !== null && v.scarcestEdition.copiesLeft < under)),
   );
   // Catalog's list is newest first already (`sort=new` and no sort alike); the other two reorder it, newest first on a tie.
   if (sort === 'popular') {

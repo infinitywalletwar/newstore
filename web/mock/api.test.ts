@@ -900,4 +900,50 @@ describe('mock api', () => {
     expect(details).not.toHaveProperty('cheapestEdition');
     expect(details).not.toHaveProperty('scarcestEdition');
   });
+
+  it('The_list_takes_and_refuses_what_Catalogs_takes_and_refuses', () => {
+    const { call } = setup();
+    const list = (query: string) => (call(`GET /api/videos?${query}`).body as PagedResult<MockCard>).items;
+    const refusal = (query: string) => {
+      const answer = call(`GET /api/videos?${query}`);
+      return { status: answer.status, errors: (answer.body as { errors?: Record<string, string[]> }).errors };
+    };
+
+    // copiesLeftUnder: only videos with an edition on sale that has fewer copies left, so the card's scarcest edition
+    // has fewer. "Almost sold out" asks for under 10: v2's last 2 DVDs are in, v1's 37 are not.
+    const under10 = list('copiesLeftUnder=10&pageSize=100');
+    expect(under10.map((v) => v.id)).toContain('v2');
+    expect(under10.map((v) => v.id)).not.toContain('v1');
+    expect(under10.every((v) => v.scarcestEdition !== null && v.scarcestEdition.copiesLeft < 10)).toBe(true);
+    expect(list('onSale=true&sort=scarce&copiesLeftUnder=10&pageSize=12')[0]?.scarcestEdition).toEqual({
+      format: 'Dvd',
+      price: 29,
+      copiesLeft: 2,
+    });
+    // A whole number in digits, from 1 to 10,000 (VideoFilter.cs parses it with NumberStyles.None); anything else is a
+    // 400 at `copiesLeftUnder` with Catalog's message.
+    for (const value of ['1', '10000']) {
+      expect(call(`GET /api/videos?copiesLeftUnder=${value}`).status, value).toBe(200);
+    }
+    for (const value of ['0', '10001', 'ten', '2.5', '-1', '%2B5', '']) {
+      expect(refusal(`copiesLeftUnder=${value}`), value).toEqual({
+        status: 400,
+        errors: { copiesLeftUnder: ['copiesLeftUnder must be a whole number from 1 to 10000.'] },
+      });
+    }
+
+    // sort: `new` and `scarce` as Catalog has them, exactly; `popular` too, where the mock is ahead of Catalog (A8).
+    for (const value of ['new', 'scarce', 'popular']) {
+      expect(call(`GET /api/videos?sort=${value}`).status, value).toBe(200);
+    }
+    for (const value of ['New', 'cheap', '']) {
+      expect(refusal(`sort=${value}`).errors, value).toHaveProperty('sort');
+    }
+
+    // ids: at most 50, each card once, where it was first asked for (Catalog's `ByIdsAsync`).
+    expect(list('ids=v3,v1,v3,v1').map((v) => v.id)).toEqual(['v3', 'v1']);
+    const fifty = Array.from({ length: 50 }, (_, i) => `v${i + 1}`);
+    expect(list(`ids=${fifty.join(',')}`)).toHaveLength(50);
+    expect(refusal(`ids=${[...fifty, 'v1'].join(',')}`).errors).toEqual({ ids: ['ids takes at most 50 ids.'] });
+  });
 });
