@@ -203,6 +203,37 @@ public sealed class VideoFilterTests(SeededCatalogAppFactory factory) : IClassFi
     }
 
     [Theory]
+    [InlineData("/videos?page=abc", "page")]
+    [InlineData("/videos?page=", "page")]
+    [InlineData("/videos?page=2.0", "page")]
+    [InlineData("/videos?page=99999999999", "page")]
+    [InlineData("/videos?pageSize=ten", "pageSize")]
+    [InlineData("/channels/orbital-kitchen?page=abc", "page")]
+    [InlineData("/channels/orbital-kitchen?pageSize=", "pageSize")]
+    public async Task A_page_that_is_not_a_whole_number_is_a_validation_problem(string path, string field)
+    {
+        using var client = factory.CreateClient();
+
+        await ProblemAssert.ValidationAsync(await client.GetAsync(path, Ct), field);
+    }
+
+    /// <summary>What the framework's <c>int</c> binding accepted before paging was parsed here: a sign, spaces, leading zeros.</summary>
+    [Theory]
+    [InlineData("/videos", 1, 20)]
+    [InlineData("/videos?page=%2B2&pageSize=%205", 2, 5)]
+    [InlineData("/videos?page=02&pageSize=5%20", 2, 5)]
+    [InlineData("/channels/orbital-kitchen?page=%202&pageSize=%2B3", 2, 3)]
+    public async Task Paging_takes_the_values_it_took_before(string path, int page, int pageSize)
+    {
+        using var client = factory.CreateClient();
+
+        using var json = JsonDocument.Parse(await client.GetStringAsync(path, Ct));
+
+        var paged = json.RootElement.TryGetProperty("videos", out var videos) ? videos : json.RootElement;
+        Assert.Equal((page, pageSize), (paged.GetProperty("page").GetInt32(), paged.GetProperty("pageSize").GetInt32()));
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(10_000)]
     public async Task Copies_left_under_takes_1_to_10000(int value)

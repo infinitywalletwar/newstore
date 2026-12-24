@@ -26,11 +26,12 @@ public static partial class ChannelEndpoints
     {
         // The tab "On sale" is onSale=true: the same filter as GET /videos, parsed the same way.
         app.MapGet("/channels/{slug}", async (
-            CatalogDbContext db, HybridCache cache, IOptions<CatalogOptions> options, string slug, string? onSale, CancellationToken ct,
-            int page = 1, int pageSize = Paging.DefaultPageSize) =>
+            CatalogDbContext db, HybridCache cache, IOptions<CatalogOptions> options, string slug, string? onSale, string? page,
+            string? pageSize, CancellationToken ct) =>
         {
             var mediaBaseUrl = options.Value.MediaBaseUrl;
-            var errors = Paging.Validate(page, pageSize) ?? [];
+            var errors = new Dictionary<string, string[]>();
+            var (pageNumber, size) = Paging.Parse(page, pageSize, errors);
             var onlyOnSale = VideoFilter.ParseOnSale(onSale, errors);
             if (errors.Count > 0)
             {
@@ -41,8 +42,8 @@ public static partial class ChannelEndpoints
             // whole channel is cached as before, without counts, and the tab "On sale", whose very list changes with a sale, is
             // read each time, as search is (ADR 0009). Either way the cards get their editions after this, in one query.
             var channelPage = onlyOnSale
-                ? await LoadAsync(db, mediaBaseUrl, slug, onSale: true, page, pageSize, ct)
-                : await CachedAsync(db, cache, mediaBaseUrl, slug, page, pageSize, ct);
+                ? await LoadAsync(db, mediaBaseUrl, slug, onSale: true, pageNumber, size, ct)
+                : await CachedAsync(db, cache, mediaBaseUrl, slug, pageNumber, size, ct);
             if (channelPage is null)
             {
                 return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Channel not found.");

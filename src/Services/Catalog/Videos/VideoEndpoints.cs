@@ -75,19 +75,20 @@ public static class VideoEndpoints
     }
 
     /// <summary>
-    /// Search, browse and the home page's shelves: one endpoint whose filters combine. The filters are bound as text and
-    /// parsed in <see cref="VideoFilter"/>, so every bad value, paging's included, is one validation problem that names it.
+    /// Search, browse and the home page's shelves: one endpoint whose filters combine. Paging and the filters are bound as text
+    /// and parsed in <see cref="Paging"/> and <see cref="VideoFilter"/>, so every bad value, paging's included, is one
+    /// validation problem that names it.
     /// </summary>
     private static async Task<IResult> ListAsync(
         CatalogDbContext db, IOptions<CatalogOptions> options, string? q, string? category, string? onSale, string? format,
-        string? copiesLeftUnder, string? sort, string? ids, CancellationToken ct,
-        int page = 1, int pageSize = Paging.DefaultPageSize)
+        string? copiesLeftUnder, string? sort, string? ids, string? page, string? pageSize, CancellationToken ct)
     {
-        var errors = Paging.Validate(page, pageSize) ?? [];
+        var errors = new Dictionary<string, string[]>();
+        var (pageNumber, size) = Paging.Parse(page, pageSize, errors);
         var filter = VideoFilter.Parse(q, category, onSale, format, copiesLeftUnder, sort, ids, errors);
         return errors.Count > 0
             ? Problems.Validation(errors)
-            : Results.Ok(await VideoQueries.ListAsync(db, options.Value.MediaBaseUrl, filter, page, pageSize, ct));
+            : Results.Ok(await VideoQueries.ListAsync(db, options.Value.MediaBaseUrl, filter, pageNumber, size, ct));
     }
 
     private static async Task<IResult> CreateAsync(
