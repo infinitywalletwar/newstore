@@ -1,5 +1,4 @@
 import { useMutation } from '@tanstack/react-query';
-import { useRef } from 'react';
 import { isStatus } from '../../api/http';
 import type { VideoMe } from '../../api/models';
 import { problemTitle } from '../../api/problem';
@@ -20,57 +19,37 @@ export type Social =
 /**
  * A write of a state the server keeps (a reaction, a subscription), on screen before the server has it.
  *
- * `change(from, to)` calls `show(to, from)` at once, then sends `to`. The calls share a mutation `scope`, so they go out
- * one at a time in the order of the clicks; each sets an absolute state, so the last one decides. When the latest call
- * fails, `show` puts back what the server last confirmed and `failure` has the problem's title. An earlier call's failure
- * changes nothing on screen: the later call, already shown, is the one the server gets next.
+ * `change(to)` sends `to`. Until the latest call has answered, `pending` is `{ to }`, and the control shows that in
+ * place of what the server holds. The cache holds only what the server has confirmed: `confirm(to)` writes it after
+ * each success. So a failure has nothing to undo: the control shows the cache again, with whatever a refetch brought
+ * meanwhile (TanStack Query reads stale entries again on reconnect). `confirm` is the mutation's own `onSuccess`, which
+ * runs even when the control has left the page by then.
+ *
+ * The calls share a mutation `scope`, so they reach the server one at a time, in the order of the clicks. Each sets an
+ * absolute state, so the last one decides, and `pending` follows the latest click: an older call's answer cannot undo
+ * a newer one.
  */
 export function useOptimisticWrite<T>({
   scope,
   send,
-  show,
+  confirm,
   onSettled,
 }: {
   scope: string;
   send: (to: T) => Promise<void>;
-  show: (to: T, from: T) => void;
+  confirm: (to: T) => void;
   onSettled?: () => void;
 }) {
-  /** The server's state as far as the answered calls tell: the first call's `from`, then each success's `to`. */
-  const confirmed = useRef<{ value: T } | null>(null);
-  const inFlight = useRef(0);
   const write = useMutation({
     scope: { id: scope },
-    mutationFn: ({ to }: { from: T; to: T }) => send(to),
-    // Runs at once, even while an earlier call of the scope holds this one back (TanStack Query's `Mutation.execute`).
-    onMutate: ({ from, to }) => {
-      if (inFlight.current++ === 0) {
-        confirmed.current = { value: from };
-      }
-      show(to, from);
-    },
-    onSuccess: (_data, { to }) => {
-      confirmed.current = { value: to };
-    },
-    onSettled: () => {
-      inFlight.current -= 1;
-      onSettled?.();
-    },
+    mutationFn: (to: T) => send(to),
+    onSuccess: (_data, to) => confirm(to),
+    onSettled,
   });
-
   return {
-    change: (from: T, to: T) =>
-      write.mutate(
-        { from, to },
-        {
-          // Passed to `mutate`, it runs for the latest call only ("Consecutive mutations" in TanStack Query's guide).
-          onError: (_error, variables) => {
-            if (confirmed.current) {
-              show(confirmed.current.value, variables.to);
-            }
-          },
-        },
-      ),
+    change: (to: T) => write.mutate(to),
+    /** The latest click, while its call (or one before it) is on its way. A box, because `to` may be `null`. */
+    pending: write.isPending ? { to: write.variables } : null,
     /** The latest call's failure. A 401 has none: the session store has signed the viewer out. */
     failure: write.isError && !isStatus(write.error, 401) ? problemTitle(write.error) : null,
   };

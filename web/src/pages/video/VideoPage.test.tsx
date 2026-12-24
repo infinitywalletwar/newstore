@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
@@ -455,6 +456,27 @@ describe('watch page', () => {
     expect(screen.getByTestId('like')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('dislike')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('like-count')).toHaveTextContent('4');
+  });
+
+  it('A_failed_like_shows_what_a_refetch_brought_meanwhile', async () => {
+    const { api, user } = await open({ details: video({ likes: 3 }) });
+    const put = api.hold(REACTION);
+    await user.click(await enabled('like'));
+    expect(screen.getByTestId('like-count')).toHaveTextContent('4');
+
+    // The network comes back while the like is on its way: TanStack Query reads the stale entries again, and seven
+    // other viewers have liked the video meanwhile.
+    api.on('GET /api/videos/v1', json(video({ likes: 10 })));
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await waitFor(() => expect(screen.getByTestId('like-count')).toHaveTextContent('11'));
+
+    put.respond(problem(503, { title: 'Likes are not available right now.' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByTestId('like')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('like-count')).toHaveTextContent('10');
   });
 
   it('Subscribe_changes_at_once_and_goes_back_on_own_channel', async () => {

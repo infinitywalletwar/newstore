@@ -21,24 +21,27 @@ export interface ChannelRowProps {
 
 /**
  * The video's channel: its name (a link to its page), its subscribers when Catalog sends the count, and Subscribe. A
- * click shows the new state at once, in the video's `me` entry, and goes back with the problem's title when Community
- * refuses. Either way the left menu's list of followed channels is read again.
+ * click shows at once (the click on its way in place of the server's state); a success goes into the video's `me`
+ * entry, a failure shows the server's state again with the problem's title. Either way the left menu's list of
+ * followed channels is read again.
  */
 export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
   const queryClient = useQueryClient();
   const write = useOptimisticWrite<boolean>({
     scope: `subscription:${channel.id}`,
     send: (to) => (to ? api.channels.subscribe(channel.id) : api.channels.unsubscribe(channel.id)),
-    show: (to) => queryClient.setQueryData(queries.videoMe(videoId).queryKey, (me) => me && { ...me, subscribed: to }),
+    confirm: (to) =>
+      queryClient.setQueryData(queries.videoMe(videoId).queryKey, (me) => me && { ...me, subscribed: to }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queries.mySubscriptions().queryKey }),
   });
-  const subscribed = social.state === 'on' && social.me.subscribed;
+  const held = social.state === 'on' && social.me.subscribed;
+  const subscribed = write.pending ? write.pending.to : held;
   const { subscribers } = channel;
   const press = () => {
     if (social.state === 'signed-out') {
       session.signIn();
     } else {
-      write.change(subscribed, !subscribed);
+      write.change(!subscribed);
     }
   };
 
