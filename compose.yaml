@@ -46,7 +46,7 @@ services:
     deploy: { resources: { limits: { memory: 1g } } }
 
   redis:
-    image: redis:8.12.0
+    image: redis:8.12.1
     ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -56,7 +56,7 @@ services:
     deploy: { resources: { limits: { memory: 256m } } }
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+    image: quay.io/keycloak/keycloak:26.8.4-2
     command: ["start-dev", "--import-realm"]
     environment:
       # Browsers get front-channel URLs on localhost:8180, containers get back-channel URLs on keycloak:8080,
