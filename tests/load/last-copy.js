@@ -21,9 +21,10 @@ const BURST_P99_MS = __ENV.BURST_P99_MS || '3000';
 //  - steady (kind's latency gate, from k6 on the runner through the front door): the steady load's p99 and
 //    dropped_iterations. The burst's p99 is measured, and CI prints it against BURST_P99_MS, with a warning when it is
 //    over (the owner, 2026-12-23): on the slowest shared runners it passed 8 s while every copy sold right.
-//  - report (compose-smoke on a CPU model of slow_cpu_models in tests/load/lib.sh, the AMD EPYC 7763): none. All three are
-//    measured, and CI prints them against their bounds, with a warning when one is over (the owner, 2026-12-23): there
-//    the stack served fewer buys a second than offered while every copy sold right.
+//  - report (compose-smoke and kind's front door on a CPU model of slow_cpu_models in tests/load/lib.sh, the AMD EPYC
+//    7763): none. All three are measured, and CI prints them against their bounds, with a warning when one is over (the
+//    owner, 2026-12-23 and 2026-12-24): there the stack served fewer buys a second than offered while every copy sold
+//    right.
 //  - off (kind's Job k6, deploy/kind/k6-job.yaml): none. On GitHub's AWS-hosted runners the pod network between the
 //    gateway and the Job stalls for about a minute (#261).
 const LATENCY_BOUNDS = __ENV.LATENCY_BOUNDS || 'on';

@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Shared by CI's load-test steps on both stacks: compose-smoke sources it, and so does deploy/kind/lib.sh, for kind-smoke
 # and tests/load/check-thresholds.sh. Source it; it does nothing on its own. It reads the runner (its cloud and its CPU
-# model), decides what compose-smoke's latency gates on (slow_cpu_models; ADR 0036) and reports a latency that does not
-# gate (report_latency). Written for bash 3.2 (the Mac's /bin/bash) as well as CI's bash 5.
+# model), decides what the load test's latency gates on (slow_cpu_models, latency_bounds; ADR 0036) and reports a latency
+# that does not gate (report_latency). Written for bash 3.2 (the Mac's /bin/bash) as well as CI's bash 5.
 
 # The cloud a GitHub-hosted runner runs in, as the job log's set-up step prints it ("Cloud: AWS"): the runner prints each
 # group of the file .setup_info in its root directory, the parent of the directory that holds Runner.Worker
@@ -30,24 +30,28 @@ runner_cpu_model() { # [<lscpu output file>]; without one, the running host's ls
 runner_named() { # <cloud> <CPU model>
     echo "a runner in ${1:-an unknown cloud} (${2:-an unknown CPU model})"
 }
-# The CPU models on which compose-smoke's load test only warns about its latency (the owner, 2026-12-23; ADR 0036, "The
-# slowest runner warns"): the steady and the burst's p99 and the drops are printed against their bounds, and correctness
-# still gates. One model a line, exactly as runner_cpu_model prints it; add or remove one only with runs that show it.
-#   AMD EPYC 7763: in run 51418408615 attempt 4 the stack completed about 165 to 205 buys a second of the 300 offered,
-#   steady p99 5.10 s and 605 arrivals dropped, while every copy sold right; the same code passed on five other runners.
+# The CPU models on which the last-copy load test only warns about its latency, in compose-smoke (the owner, 2026-12-23)
+# and on kind's front door (2026-12-24; ADR 0036, "The slowest runner warns" and "The same rule on kind"): the steady and
+# the burst's p99 and the drops are printed against their bounds, and correctness still gates. One model a line, exactly
+# as runner_cpu_model prints it; add or remove one only with runs that show it.
+#   AMD EPYC 7763: in compose-smoke (run 51418408615 attempt 4) the stack completed about 165 to 205 buys a second of the
+#   300 offered, steady p99 5.10 s and 605 arrivals dropped, while every copy sold right; the same code passed on five
+#   other runners. On kind's front door runs 51467116497 (steady p99 5.15 s, 302 dropped) and 51469688462 (29 dropped)
+#   failed the same way with every copy sold right, while 51464407029 passed at 2.96 s.
 slow_cpu_models() {
     cat <<'MODELS'
 AMD EPYC 7763 64-Core Processor
 MODELS
 }
-# The LATENCY_BOUNDS compose-smoke runs last-copy.js with on a runner of this CPU model: report on a model of
-# slow_cpu_models, on everywhere else. An empty model (lscpu unreadable) gets on: the rule fails closed, as job_blocks does.
-compose_latency_bounds() { # <CPU model>
-    if [ -n "${1:-}" ] && slow_cpu_models | grep -qxF -- "$1"; then echo report; else echo on; fi
+# The LATENCY_BOUNDS a CI step runs last-copy.js with on a runner of this CPU model: report on a model of
+# slow_cpu_models, and the step's own bounds everywhere else (on in compose-smoke, steady on kind's front door). An empty
+# model (lscpu unreadable) gets the step's own bounds: the rule fails closed, as job_blocks does.
+latency_bounds() { # <CPU model> <the step's LATENCY_BOUNDS on any other model>
+    if [ -n "${1:-}" ] && slow_cpu_models | grep -qxF -- "$1"; then echo report; else echo "$2"; fi
 }
 # Prints, from k6's summary export, each latency of last-copy.js that does not gate this run next to its bound: kind's
-# burst everywhere (LATENCY_BOUNDS=steady) and all three on a slow CPU model's compose-smoke (LATENCY_BOUNDS=report;
-# ADR 0036). Then one GitHub Actions warning that names the runner and every value at or over its bound, and one for
+# burst everywhere (LATENCY_BOUNDS=steady) and all three on a slow CPU model, in compose-smoke and on kind's front door
+# (LATENCY_BOUNDS=report; ADR 0036). Then one GitHub Actions warning that names the runner and every value at or over its bound, and one for
 # every value the summary lacks. It never fails: k6's exit code gates.
 # A bound is burst=<ms> (the burst's reserve p99), steady=<ms> (the steady load's) or dropped=<count> (arrivals k6 could not
 # start). k6's rules are p(99)<bound and count==0, so a p99 at its bound is over, and so is any drop. k6 writes each
