@@ -406,6 +406,27 @@ describe('video page', () => {
 describe('watch page', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('Like_and_dislike_wait_for_the_session_and_me', async () => {
+    const { api } = await open({ session: 'loading', details: video({ likes: 3 }) });
+
+    // Until /auth/user answers, a click could be neither a like nor a sign-in.
+    const like = await screen.findByTestId('like');
+    expect(like).toBeDisabled();
+    expect(screen.getByTestId('dislike')).toBeDisabled();
+
+    // Signed in, but Community has not said yet what this viewer did with the video.
+    const me = api.hold(ME);
+    await signIn(api, true);
+    await me.request;
+    expect(like).toBeDisabled();
+    expect(screen.getByTestId('dislike')).toBeDisabled();
+
+    me.respond(json({ reaction: 'like', subscribed: false }));
+    await waitFor(() => expect(like).toBeEnabled());
+    expect(like).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('dislike')).toBeEnabled();
+  });
+
   it('Like_changes_at_once_and_goes_back_on_a_failure', async () => {
     const { api, user } = await open({ details: video({ likes: 3 }) });
     const put = api.hold(REACTION);
