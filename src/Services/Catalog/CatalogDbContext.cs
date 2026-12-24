@@ -12,6 +12,13 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
     /// <summary>One channel per creator. The create endpoint tells this unique index's violation from the slug's by this name.</summary>
     public const string ChannelCreatorIndex = "ix_channels_creator_id";
 
+    /// <summary>
+    /// The search column's expression: before tags it was the same without the last term, so a video with no tags keeps
+    /// the words, positions and rank it had.
+    /// </summary>
+    private const string SearchVectorSql =
+        "to_tsvector('simple', title || ' ' || description || ' ' || tags_search_text(tags))";
+
     public DbSet<Channel> Channels => Set<Channel>();
 
     public DbSet<Video> Videos => Set<Video>();
@@ -45,14 +52,21 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
             video.Property(v => v.CommentsEnabled).HasDefaultValue(true).ValueGeneratedNever();
             video.Property(v => v.Version).HasDefaultValue(1L).ValueGeneratedNever();
             video.Property(v => v.SnapshotVersion).HasDefaultValue(0L).ValueGeneratedNever();
+            video.Property(v => v.Category).HasDefaultValue(VideoCategories.Other).ValueGeneratedNever();
+            video.Property(v => v.Tags).HasDefaultValueSql("'{}'").ValueGeneratedNever();
+            // The API checks the category; the database keeps the list too, so a seed file or a later write path cannot add a
+            // value that no filter or chip knows.
+            video.ToTable(t => t.HasCheckConstraint(
+                "ck_videos_category", $"category IN ({string.Join(", ", VideoCategories.All.Select(c => $"'{c}'"))})"));
             video.HasOne<Channel>().WithMany().HasForeignKey(v => v.ChannelId).OnDelete(DeleteBehavior.Cascade);
             // Channel pages and the newest-first browse both order by published_at.
             video.HasIndex(v => new { v.ChannelId, v.PublishedAt });
             video.HasIndex(v => v.PublishedAt);
-            // A generated column keeps the tsvector in step with the text without app code; the GIN index serves @@ matches.
-            video.HasGeneratedTsVectorColumn(v => v.SearchVector, "simple", v => new { v.Title, v.Description })
-                .HasIndex(v => v.SearchVector)
-                .HasMethod("GIN");
+            // A generated column keeps the tsvector in step with the text and the tags without app code; the GIN index serves
+            // @@ matches. A generated column takes only immutable functions, and array_to_string is stable, so the tags go
+            // through tags_search_text, which the migration CategoriesAndTags creates.
+            video.Property(v => v.SearchVector).HasComputedColumnSql(SearchVectorSql, stored: true);
+            video.HasIndex(v => v.SearchVector).HasMethod("GIN");
         });
 
         modelBuilder.Entity<EditionCopy>(edition =>
