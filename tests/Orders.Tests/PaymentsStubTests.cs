@@ -7,7 +7,8 @@ namespace NewStore.Orders.Tests;
 /// <summary>
 /// Every Orders test pays through <see cref="PaymentsStub"/>, so the stub must refuse what Payments refuses. While it
 /// accepted any amount, an edition at 0 passed every Orders test, and the real Payments refused every payment for it
-/// (system review of 2026-12-24, finding P1).
+/// (system review of 2026-12-24, finding P1). Payments' own side is <c>PaymentApiTests.An_amount_that_is_not_positive_is_400_at_amount</c>,
+/// with the same status, field and message.
 /// </summary>
 public class PaymentsStubTests
 {
