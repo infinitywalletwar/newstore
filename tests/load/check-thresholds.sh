@@ -31,12 +31,14 @@
 # unknown or cannot be read blocks: the rule fails closed. Checked on set-up files written here, as the runner's are.
 #
 # And unexpected.js, with which last-copy.js prints a response it did not expect (#300): once a VU, and the failed check
-# still fails the run. Checked with a k6 run of made-up responses.
+# still fails the run, also when the printing itself throws. Checked with k6 runs of made-up responses.
 #
 # And runner_cpu_model (tests/load/lib.sh): the first model lscpu names, or nothing. And report_latency (the same file), with which CI
 # prints a latency that does not gate against its bound (kind's burst everywhere; every latency bound and the drops of
 # compose-smoke on a slow CPU model): a warning that names the runner and the values when one is at or over, a warning
-# when the summary lacks one, and never a failure. Checked on lscpu outputs and summary exports written here.
+# when the summary lacks one, and never a failure. And report_signins (the same file): the steady VUs' sign-ins in the
+# warm-up and late (steady_late_signins), a warning when any is late, never a failure. Checked on lscpu outputs and
+# summary exports written here.
 #
 # And apply_within_quota (deploy/kind/lib.sh), with which kind-smoke's check pods wait out newstore's quota: a pod that
 # the quota refuses is tried again until a bound, any other error fails at once. Checked against a stand-in for kubectl.
@@ -363,6 +365,41 @@ expect_report "no burst in the summary" "$setup/no-burst.json" "could not be rea
     steady=3500 burst=8000 dropped=0
 expect_report "no summary at all" "$setup/missing.json" "could not be read" "could not be read" burst=8000
 
+echo "== report_signins: the steady VUs' sign-ins, in the warm-up and late; a warning when any is late; never a failure"
+# A counter k6 never added to prints no line in k6's summary (no run of this pull request printed steady_late_signins), and
+# the export may lack it too, so a summary without it means none was late. A dash leaves the metric out.
+signins_export() { # <file> <warm-up sign-ins> <late sign-ins>
+    jq -n --arg warmup "$2" --arg late "$3" '{ root_group: {}, metrics: ({}
+        + (if $warmup == "-" then {} else { steady_warmup_signins: { count: ($warmup | tonumber), rate: 1 } } end)
+        + (if $late == "-" then {} else { steady_late_signins: { count: ($late | tonumber), rate: 1 } } end)) }' > "$1"
+}
+signins_export "$setup/signins-none-late.json" 1105 -
+signins_export "$setup/signins-late.json" 1093 12
+echo '{}' > "$setup/signins-no-metrics.json"
+# <what> <summary file> <a line it must print> <a warning it must print, or none>; under errexit, as CI runs it.
+expect_signins() {
+    local what="$1" file="$2" line="$3" warning="$4" code=0
+    ( set -e; report_signins "$file" "$runner" ) > "$setup/out.txt" 2>&1 || code=$?
+    if [ "$code" -ne 0 ]; then
+        fail "$what: report_signins returned $code; it never fails"
+    elif ! grep -qF "$line" "$setup/out.txt"; then
+        fail "$what: no line with '$line'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif [ "$warning" = none ] && grep -q '^::warning' "$setup/out.txt"; then
+        fail "$what: it warned: $(grep '^::warning' "$setup/out.txt")"
+    elif [ "$warning" != none ] && ! grep '^::warning' "$setup/out.txt" | grep -qF "$warning"; then
+        fail "$what: no warning with '$warning'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    else
+        echo "ok   $what: $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+expect_signins "none late" "$setup/signins-none-late.json" \
+    "the steady VUs' sign-ins: 1105 in the warm-up, 0 inside the measured window (steady_late_signins)" none
+expect_signins "twelve late" "$setup/signins-late.json" \
+    "the steady VUs' sign-ins: 1093 in the warm-up, 12 inside the measured window (steady_late_signins)" \
+    "a runner in Azure (AMD EPYC 7763 64-Core Processor): steady_late_signins 12"
+expect_signins "a summary without metrics" "$setup/signins-no-metrics.json" "could not be read" "could not be read"
+expect_signins "no summary at all" "$setup/missing.json" "could not be read" "could not be read"
+
 echo "== unexpected.js: an unexpected response is printed once a VU, and its check still fails the run (#300)"
 # A k6 run of the pinned image with made-up responses: one the step expects, then two it does not. Only the first
 # unexpected one is printed (one line a VU), with its scenario, request, status, X-Trace-Id and 300 characters of body;
@@ -395,6 +432,32 @@ if [ "$code" = 99 ] && [ "$lines" = 1 ] && grep -qF "$want" "$setup/unexpected.t
     echo "ok   one line for the first unexpected response, 300 characters of body, and k6 still exits 99 on the failed check"
 else
     fail "unexpected.js: exit $code (wanted 99), $lines line(s) (wanted 1), body '${body:0:40}…' (${#body} characters, wanted 309); its output: $(tr '\n' ' ' < "$setup/unexpected.txt" | cut -c1-600)"
+fi
+
+# The logging is output only, even when it fails: a response whose headers cannot be read makes it throw inside, and the
+# check after it still runs and fails the run (exit 99). Both ways in are tried, the direct call (the burst's order) and
+# expectStatus (every other check).
+cat > "$setup/k6/unexpected-throws-test.js" <<'SCRIPT'
+import { check } from 'k6';
+import { expectStatus, logUnexpected } from '/scripts/unexpected.js';
+
+export const options = { thresholds: { checks: ['rate==1'] } };
+const broken = { status: 502, body: 'x', get headers() { throw new Error('a header that cannot be read'); } };
+
+export default function () {
+  logUnexpected(broken, 'reserve');
+  expectStatus(broken, 'reserve-steady', 201);
+  check(broken, { 'order is 201 or 409 sold-out': (r) => r.status === 201 || r.status === 409 });
+}
+SCRIPT
+chmod 644 "$setup/k6/unexpected-throws-test.js"
+code=0
+docker run --rm -v "$repo_root/tests/load:/scripts:ro" -v "$setup/k6:/t:ro" "$K6_IMAGE" run --quiet --no-color --iterations 1 \
+    /t/unexpected-throws-test.js > "$setup/unexpected-throws.txt" 2>&1 || code=$?
+if [ "$code" = 99 ] && ! grep -q 'a header that cannot be read' "$setup/unexpected-throws.txt"; then
+    echo "ok   logging that throws is swallowed, and the check after it still fails the run (exit 99)"
+else
+    fail "unexpected.js, logging that throws: exit $code (wanted 99, the check's failure); its output: $(tr '\n' ' ' < "$setup/unexpected-throws.txt" | cut -c1-600)"
 fi
 
 echo "== apply_within_quota: a pod the quota refuses is tried again, until a bound"
