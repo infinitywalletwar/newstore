@@ -150,8 +150,9 @@ describe('player', () => {
   });
 
   it('The_next_video_opens_after_5_seconds_unless_cancelled', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // Plain fake timers: `shouldAdvanceTime` also moves the clock with real time, which blurs the 1 ms boundary at
+    // 5 s on a busy machine (ARCHITECTURE.md, "Testing").
+    vi.useFakeTimers();
     const open = vi.fn<() => void>();
     render(<VideoPlayer src={SRC} title="Sourdough" next={{ title: 'Rye', open }} />);
     expect(screen.queryByTestId('next-countdown')).toBeNull();
@@ -160,7 +161,7 @@ describe('player', () => {
     fireEvent.ended(player());
     expect(screen.getByTestId('next-countdown')).toHaveTextContent('Up next in 5');
     expect(screen.getByText('Rye')).toBeInTheDocument();
-    await user.click(screen.getByTestId('next-cancel'));
+    fireEvent.click(screen.getByTestId('next-cancel'));
     expect(screen.queryByTestId('next-countdown')).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(open).not.toHaveBeenCalled();
