@@ -11,10 +11,15 @@ namespace NewStore.TestSupport;
 /// <c>topics</c> check is Unhealthy until <c>TopicCreator</c>, which runs in the background, has made the topics (#294), and a
 /// warm-up is Unhealthy until it has worked once. A test that asks <c>/health/ready</c> once, straight after the start, can ask
 /// before that.
+/// <para>
+/// Both waits fail the test once their limit has passed, with the last answer they got; a question still open at the limit is cut
+/// off there. The health check service logs every Unhealthy answer at Error, so a test that counts an app's errors takes its count
+/// after the wait.
+/// </para>
 /// </summary>
 public static class Readiness
 {
-    /// <summary>How long a wait lasts unless the test names another limit.</summary>
+    /// <summary>How long a wait lasts unless the test names another limit, which must be positive.</summary>
     public static readonly TimeSpan DefaultLimit = TimeSpan.FromSeconds(30);
 
     private static readonly TimeSpan s_pause = TimeSpan.FromMilliseconds(100);
@@ -69,26 +74,53 @@ public static class Readiness
             limit);
     }
 
+    /// <summary>
+    /// Asks until an answer is the expected one. Each question gets what is left of the limit, so one that never answers still ends
+    /// the wait at the limit, with the last answer that did come.
+    /// </summary>
     private static async Task WaitAsync<T>(
         Func<CancellationToken, Task<T>> ask, Func<T, bool> isExpected, Func<T, string> describe, string failure, TimeSpan? limit)
     {
         var ct = TestContext.Current.CancellationToken;
         var budget = limit ?? DefaultLimit;
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(budget, TimeSpan.Zero, nameof(limit));
+        var within = $"{failure} within {budget.TotalSeconds:0.#} s";
         var waited = Stopwatch.StartNew();
+        var answered = false;
+        T last = default!;
         while (true)
         {
-            var answer = await ask(ct);
-            if (isExpected(answer))
+            var left = budget - waited.Elapsed;
+            if (answered && left <= TimeSpan.Zero)
+            {
+                Assert.Fail($"{within}; the last answer was {describe(last)}.");
+            }
+
+            using var question = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            question.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+            try
+            {
+                // WaitAsync ends the wait at the limit even if what is asked does not honour the token.
+                last = await ask(question.Token).WaitAsync(question.Token);
+                answered = true;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Assert.Fail(answered
+                    ? $"{within}; the question still open at the limit got no answer, and the last answer was {describe(last)}."
+                    : $"{within}; no question got an answer in that time.");
+            }
+
+            if (isExpected(last))
             {
                 return;
             }
 
-            if (waited.Elapsed >= budget)
+            left = budget - waited.Elapsed;
+            if (left > TimeSpan.Zero)
             {
-                Assert.Fail($"{failure} within {budget.TotalSeconds:0.#} s; the last answer was {describe(answer)}.");
+                await Task.Delay(left < s_pause ? left : s_pause, ct);
             }
-
-            await Task.Delay(s_pause, ct);
         }
     }
 }

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -38,16 +40,35 @@ public sealed class ReadinessWaitTests
     [Fact]
     public async Task Readiness_wait_fails_with_the_last_answer_after_its_limit()
     {
-        var script = new ScriptedCheck(HealthStatus.Unhealthy);
-        await using var app = await StartAsync(script);
+        await using var app = await StartAsync(new ScriptedCheck(HealthStatus.Unhealthy));
         using var client = ClientFor(app);
 
         var failure = await Assert.ThrowsAnyAsync<XunitException>(
-            () => client.WaitForReadinessAsync(HealthStatus.Healthy, TimeSpan.FromSeconds(1)));
+            () => client.WaitForReadinessAsync(HealthStatus.Healthy, TimeSpan.FromSeconds(3)));
 
-        Assert.Contains("/health/ready did not answer 200 Healthy within 1 s", failure.Message, StringComparison.Ordinal);
+        // True however many questions fit in the limit: only the first answer has to come within it, and it is the same every time.
+        // That the wait asks again is shown by the tests that count calls.
+        Assert.Contains("/health/ready did not answer 200 Healthy within 3 s", failure.Message, StringComparison.Ordinal);
         Assert.Contains("the last answer was 503 Unhealthy", failure.Message, StringComparison.Ordinal);
-        Assert.True(script.Calls > 1, $"The check was asked {script.Calls} time(s).");
+    }
+
+    [Fact]
+    public async Task Readiness_wait_ends_at_its_limit_when_a_question_hangs()
+    {
+        var script = new ScriptedCheck(HealthStatus.Unhealthy, ScriptedCheck.Hangs);
+        await using var app = await StartAsync(script);
+        using var client = ClientFor(app);
+        var waited = Stopwatch.StartNew();
+
+        var failure = await Assert.ThrowsAnyAsync<XunitException>(
+            () => client.WaitForReadinessAsync(HealthStatus.Healthy, TimeSpan.FromSeconds(3)));
+
+        Assert.Contains("/health/ready did not answer 200 Healthy within 3 s", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "the question still open at the limit got no answer, and the last answer was 503 Unhealthy", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(2, script.Calls);
+        // Far from HttpClient's own 100 s timeout, which is where a hung question would end without the wait's limit.
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20), $"The wait took {waited.Elapsed}.");
     }
 
     [Fact]
@@ -80,9 +101,9 @@ public sealed class ReadinessWaitTests
         await using var app = await StartAsync(new ScriptedCheck(HealthStatus.Unhealthy));
 
         var failure = await Assert.ThrowsAnyAsync<XunitException>(
-            () => app.Services.WaitForCheckAsync(ScriptedCheck.Name, HealthStatus.Healthy, TimeSpan.FromSeconds(1)));
+            () => app.Services.WaitForCheckAsync(ScriptedCheck.Name, HealthStatus.Healthy, TimeSpan.FromSeconds(3)));
 
-        Assert.Contains($"The health check {ScriptedCheck.Name} did not report Healthy within 1 s", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"The health check {ScriptedCheck.Name} did not report Healthy within 3 s", failure.Message, StringComparison.Ordinal);
         Assert.Contains("the last answer was Unhealthy (scripted)", failure.Message, StringComparison.Ordinal);
     }
 
@@ -119,19 +140,30 @@ public sealed class ReadinessWaitTests
         BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()),
     };
 
-    /// <summary>Answers its statuses in order, one per call, then repeats the last; counts the calls.</summary>
-    private sealed class ScriptedCheck(params HealthStatus[] answers) : IHealthCheck
+    /// <summary>
+    /// Answers its statuses in order, one per call, then repeats the last; counts the calls. <see cref="Hangs"/> in the list is a call
+    /// that never answers: it ends only when its request is cancelled.
+    /// </summary>
+    private sealed class ScriptedCheck(params HealthStatus?[] answers) : IHealthCheck
     {
         public const string Name = "scripted";
+
+        public static HealthStatus? Hangs => null;
 
         private int _calls;
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+        public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
         {
             var call = Interlocked.Increment(ref _calls);
-            return Task.FromResult(new HealthCheckResult(answers[Math.Min(call, answers.Length) - 1], "scripted"));
+            if (answers[Math.Min(call, answers.Length) - 1] is not { } status)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw new UnreachableException("An endless delay ended without being cancelled.");
+            }
+
+            return new HealthCheckResult(status, "scripted");
         }
     }
 }
