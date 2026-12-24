@@ -17,9 +17,8 @@ public static class TwoHosts
     /// That holds for a loop whose timer exists when this returns. Every hosted service's <c>StartAsync</c> has run by then, but since
     /// .NET 10 all of a <c>BackgroundService</c>'s <c>ExecuteAsync</c> runs on a background thread
     /// (https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task), so a timer made
-    /// there may not exist yet, and an advance before it exists never reaches it. The loops that two-host tests wake with a single
-    /// advance (Inventory's and Media's expiry sweepers) make their timer in <c>StartAsync</c>; for any other loop, such as Inventory's
-    /// snapshot publisher, a test moves the clock again on every poll until the effect shows.
+    /// there may not exist yet, and an advance before it exists never reaches it. So a loop that a test wakes with a single advance
+    /// makes its timer in <c>StartAsync</c>; for any other loop, the test moves the clock again on every poll until the effect shows.
     /// </para>
     /// </summary>
     public static WebApplicationFactory<TProgram> StartSecondHost<TProgram>(this NewStoreAppFactory<TProgram> first)
