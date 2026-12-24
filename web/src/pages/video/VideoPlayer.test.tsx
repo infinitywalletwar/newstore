@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VideoPlayer } from './VideoPlayer';
@@ -103,6 +103,77 @@ describe('player', () => {
     expect(instance.currentLevel).toBe(1);
     await user.selectOptions(menu, '-1');
     expect(instance.currentLevel).toBe(-1);
+  });
+
+  it('Speed_sets_the_players_rate', async () => {
+    const user = userEvent.setup();
+    render(<VideoPlayer src={SRC} title="Sourdough" />);
+
+    // Not hls.js's: the browser's own rate, there from the start.
+    const speed = screen.getByTestId('speed') as HTMLSelectElement;
+    expect(speed).toHaveAccessibleName('Speed');
+    expect(Array.from(speed.options, (o) => o.value)).toEqual(['0.5', '0.75', '1', '1.25', '1.5', '2']);
+    expect(speed.value).toBe('1');
+
+    await user.selectOptions(speed, '1.5');
+    expect(player().playbackRate).toBe(1.5);
+    // The rate a new source starts at (the media element load algorithm), so the next video keeps it.
+    expect(player().defaultPlaybackRate).toBe(1.5);
+
+    // The browser's own controls can change it too: the menu follows.
+    act(() => {
+      player().playbackRate = 0.5;
+    });
+    await waitFor(() => expect(speed.value).toBe('0.5'));
+  });
+
+  it('The_wide_toggle_asks_the_page_for_the_wide_mode', async () => {
+    const user = userEvent.setup();
+    const onWideChange = vi.fn<(wide: boolean) => void>();
+    const view = render(<VideoPlayer src={SRC} title="Sourdough" wide={false} onWideChange={onWideChange} />);
+
+    const toggle = screen.getByTestId('wide-toggle');
+    expect(toggle).toHaveAccessibleName('Wide mode');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(toggle);
+    expect(onWideChange).toHaveBeenLastCalledWith(true);
+
+    view.rerender(<VideoPlayer src={SRC} title="Sourdough" wide onWideChange={onWideChange} />);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await user.click(toggle);
+    expect(onWideChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('The_next_video_opens_after_5_seconds_unless_cancelled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const open = vi.fn<() => void>();
+    render(<VideoPlayer src={SRC} title="Sourdough" next={{ title: 'Rye', open }} />);
+    expect(screen.queryByTestId('next-countdown')).toBeNull();
+
+    // Cancelled: nothing opens, however long the viewer stays.
+    fireEvent.ended(player());
+    expect(screen.getByTestId('next-countdown')).toHaveTextContent('Up next in 5');
+    expect(screen.getByText('Rye')).toBeInTheDocument();
+    await user.click(screen.getByTestId('next-cancel'));
+    expect(screen.queryByTestId('next-countdown')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(open).not.toHaveBeenCalled();
+
+    // Played again under the countdown: the viewer is staying.
+    fireEvent.ended(player());
+    fireEvent.play(player());
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(open).not.toHaveBeenCalled();
+
+    // Left alone: it counts down and opens the next video at 5 s, not before.
+    fireEvent.ended(player());
+    await act(() => vi.advanceTimersByTimeAsync(4_999));
+    expect(screen.getByTestId('next-countdown')).toHaveTextContent('Up next in 1');
+    expect(open).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('next-countdown')).toBeNull();
   });
 
   it('Player_shows_an_error_and_frees_hls_js_after_a_fatal_error', async () => {
