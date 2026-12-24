@@ -3,6 +3,7 @@ using System.Text;
 using Confluent.Kafka;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using NewStore.Contracts.Orders;
 using NewStore.Contracts.Payments;
@@ -99,8 +100,15 @@ public class RefundTests(PaymentsFixture fixture)
         Assert.Equal(PaymentStatus.Created, (await fixture.GetAttemptAsync(payment.Id)).Status);
     }
 
-    /// <summary>The message ids on <c>orders.orders.dlt</c>, read from the start.</summary>
-    private Task<List<Guid>> DeadLetteredIdsAsync() => Task.Run(ReadDeadLetteredIds, Ct);
+    /// <summary>
+    /// The message ids on <c>orders.orders.dlt</c>, read from the start. The app's topic creator makes that topic in the background
+    /// (#294), and Consume throws on a topic that does not exist yet, so this waits for the creator first.
+    /// </summary>
+    private async Task<List<Guid>> DeadLetteredIdsAsync()
+    {
+        await fixture.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
+        return await Task.Run(ReadDeadLetteredIds, Ct);
+    }
 
     private List<Guid> ReadDeadLetteredIds()
     {

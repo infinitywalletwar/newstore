@@ -3,6 +3,7 @@ using System.Text.Json;
 using Confluent.Kafka;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
 using NewStore.Contracts.Inventory;
@@ -61,6 +62,9 @@ public sealed class TwoHostTests(ConditionalUpdateFixture fixture, KafkaServer k
     public async Task Two_hosts_publish_snapshots_that_leave_one_final_state()
     {
         await using var second = fixture.StartSecondHost();
+        // The topic creator makes inventory.editions in the background (#294), and Consume throws on a topic that does not exist yet.
+        // This comes before errorsBefore, because the health check service logs each Unhealthy answer of the wait at Error.
+        await fixture.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
         var errorsBefore = ErrorCount();
         using var client = fixture.CreateClient();
         var edition = await client.CreateEditionAsync(copies: 10);

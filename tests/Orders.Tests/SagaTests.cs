@@ -5,6 +5,7 @@ using System.Text.Json;
 using Confluent.Kafka;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using NewStore.Contracts.Orders;
 using NewStore.Contracts.Payments;
@@ -330,8 +331,15 @@ public class SagaTests
         Assert.Empty(none!);
     }
 
-    /// <summary>The message ids on <c>&lt;topic&gt;.dlt</c>, read from the start.</summary>
-    private Task<List<Guid>> DeadLetteredIdsAsync(string topic) => Task.Run(() => ReadDeadLetteredIds(topic), Ct);
+    /// <summary>
+    /// The message ids on <c>&lt;topic&gt;.dlt</c>, read from the start. The app's topic creator makes that topic in the background
+    /// (#294), and Consume throws on a topic that does not exist yet, so this waits for the creator first.
+    /// </summary>
+    private async Task<List<Guid>> DeadLetteredIdsAsync(string topic)
+    {
+        await _fixture.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
+        return await Task.Run(() => ReadDeadLetteredIds(topic), Ct);
+    }
 
     private List<Guid> ReadDeadLetteredIds(string topic)
     {

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using NewStore.Catalog.Caching;
 using NewStore.Catalog.Channels;
@@ -60,14 +61,13 @@ public class CachingTests(PostgresServer postgres, KafkaServer kafka, RedisCatal
         watch.Restart();
         var second = await client.GetAsync($"/videos/{ids[1].Id}", ct);
         var secondTime = watch.Elapsed;
-        var ready = await client.GetAsync("/health/ready", ct);
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.True(firstTime < TimeSpan.FromSeconds(2), $"The first read took {firstTime.TotalMilliseconds} ms.");
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         Assert.True(secondTime < TimeSpan.FromMilliseconds(500), $"The second read took {secondTime.TotalMilliseconds} ms.");
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
-        Assert.Equal("Degraded", await ready.Content.ReadAsStringAsync(ct));
+        // Degraded, not Unhealthy. This app started moments ago, so until its topics exist readiness is 503 and this waits (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Degraded);
 
         // The channel page and its "On sale" tab, whose cards read their editions after the cache.
         var slug = ids[0].Channel.Slug;
@@ -126,13 +126,10 @@ public class CachingTests(PostgresServer postgres, KafkaServer kafka, RedisCatal
     [Fact]
     public async Task Ready_is_healthy_with_redis_up()
     {
-        var ct = TestContext.Current.CancellationToken;
         using var client = factory.CreateClient();
 
-        var ready = await client.GetAsync("/health/ready", ct);
-
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
-        Assert.Equal("Healthy", await ready.Content.ReadAsStringAsync(ct));
+        // Waits, because the topics check is Unhealthy until the topic creator has made the topics in the background (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
     }
 
     [Fact]

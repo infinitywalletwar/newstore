@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 namespace NewStore.Catalog.Tests;
 
 public class TracingTests(PostgresCatalogAppFactory factory) : IClassFixture<PostgresCatalogAppFactory>
@@ -25,7 +27,8 @@ public class TracingTests(PostgresCatalogAppFactory factory) : IClassFixture<Pos
         using var client = factory.CreateClient();
 
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live", ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready", ct)).StatusCode);
+        // Asks until ready: the topics check is Unhealthy until the topics exist (#294). None of these requests may be traced.
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
         // Once this span arrives, the health requests before it have finished too.
         await client.GetAsync("/after-health", ct);
         await factory.WaitForSpanAsync(s => s.GetTagItem("url.path") as string == "/after-health");

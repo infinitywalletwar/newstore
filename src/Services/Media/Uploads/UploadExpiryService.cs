@@ -9,12 +9,24 @@ namespace NewStore.Media;
 public sealed partial class UploadExpiryService(
     IServiceScopeFactory scopes, TimeProvider time, IOptions<UploadOptions> options, ILogger<UploadExpiryService> logger) : BackgroundService
 {
+    private PeriodicTimer? _timer;
+
+    /// <summary>
+    /// Creates the timer before the host finishes starting. Since .NET 10 all of <c>ExecuteAsync</c> runs on a background thread
+    /// (https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task), so a timer made
+    /// there could start after a test has already moved the clock, and that tick would be lost.
+    /// </summary>
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        _timer = new PeriodicTimer(options.Value.ExpirySweepInterval, time);
+        return base.StartAsync(cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(options.Value.ExpirySweepInterval, time);
         try
         {
-            while (await timer.WaitForNextTickAsync(stoppingToken))
+            while (await _timer!.WaitForNextTickAsync(stoppingToken))
             {
                 await SweepOnceAsync(stoppingToken);
             }
@@ -41,6 +53,12 @@ public sealed partial class UploadExpiryService(
             // A failed pass (database or S3 down) is logged; the next tick tries again and must not be prevented by this one.
             SweepFailed(logger, ex);
         }
+    }
+
+    public override void Dispose()
+    {
+        _timer?.Dispose();
+        base.Dispose();
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Expired {Count} abandoned upload(s).")]
