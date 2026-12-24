@@ -64,10 +64,14 @@ public static class VideoQueries
                 .ThenByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id),
             _ => rows.OrderByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id),
         };
-        return await PageOfAsync(db, mediaBaseUrl, ordered, page, pageSize, ct);
+        var result = await PageOfAsync(mediaBaseUrl, ordered, page, pageSize, ct);
+        return result with { Items = await WithEditionsAsync(db, result.Items, ct) };
     }
 
-    /// <summary>A channel's published videos, newest first; with <paramref name="onSale"/>, only those with an edition on sale.</summary>
+    /// <summary>
+    /// A channel's published videos, newest first; with <paramref name="onSale"/>, only those with an edition on sale. The cards
+    /// come without their editions, so the page can be cached: the caller adds them with <see cref="WithEditionsAsync"/>.
+    /// </summary>
     public static Task<PagedResult<VideoSummary>> OfChannelAsync(
         CatalogDbContext db, string mediaBaseUrl, Guid channelId, bool onSale, int page, int pageSize, CancellationToken ct)
     {
@@ -78,7 +82,30 @@ public static class VideoQueries
             rows = rows.Where(r => editions.Any(e => e.VideoId == r.Video.Id));
         }
 
-        return PageOfAsync(db, mediaBaseUrl, rows.OrderByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id), page, pageSize, ct);
+        return PageOfAsync(mediaBaseUrl, rows.OrderByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id), page, pageSize, ct);
+    }
+
+    /// <summary>
+    /// The cards with their editions on sale, read now: one query for every card (<c>video_id = ANY (...)</c>, which the index
+    /// on <c>video_id</c> can serve), so copies left lag only as Catalog's copy of the editions does (ADR 0011).
+    /// </summary>
+    public static async Task<List<VideoSummary>> WithEditionsAsync(
+        CatalogDbContext db, IReadOnlyList<VideoSummary> cards, CancellationToken ct)
+    {
+        if (cards.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = cards.Select(c => c.Id).ToArray();
+        var editions = (await OnSale(db).AsNoTracking().Where(e => ids.Contains(e.VideoId)).ToListAsync(ct)).ToLookup(e => e.VideoId);
+        return [.. cards.Select(c => c with
+        {
+            // The lowest price; the id breaks a tie, so one edition is named.
+            CheapestEdition = OnCard(editions[c.Id].OrderBy(e => e.Price).ThenBy(e => e.Id)),
+            // The fewest copies left, then the cheaper. Its copies are the minimum that sort=scarce orders by.
+            ScarcestEdition = OnCard(editions[c.Id].OrderBy(e => e.CopiesLeft).ThenBy(e => e.Price).ThenBy(e => e.Id)),
+        })];
     }
 
     /// <summary>A published video. A draft is not found: it is no one's page, its creator's included.</summary>
@@ -155,35 +182,16 @@ public static class VideoQueries
         db.Editions.Where(e => e.EndedAt == null && e.CopiesLeft > 0);
 
     /// <summary>
-    /// The cards of the rows, in their order. A second query reads the on-sale editions of these videos only
-    /// (<c>video_id = ANY (...)</c>, which the index on <c>video_id</c> can serve). Picking the two editions in SQL made EF rank
-    /// every edition of the store with <c>ROW_NUMBER() OVER (PARTITION BY video_id ...)</c> on each page.
+    /// The cards of the rows, in their order, without their editions. Picking the two editions in this projection made EF rank
+    /// every edition of the store with <c>ROW_NUMBER() OVER (PARTITION BY video_id ...)</c> on each page, so
+    /// <see cref="WithEditionsAsync"/> reads them for the page instead.
     /// </summary>
-    private static async Task<List<VideoSummary>> CardsAsync(
-        CatalogDbContext db, string mediaBaseUrl, IQueryable<VideoRow> rows, CancellationToken ct)
-    {
-        var cards = await rows
-            .Select(r => new VideoSummary(
-                r.Video.Id, r.Video.Title, r.Video.DurationSeconds, r.Video.PublishedAt!.Value,
-                new ChannelRef(r.Channel.Id, r.Channel.Name, r.Channel.Slug),
-                r.Video.ThumbnailPath == null ? null : mediaBaseUrl + "/" + r.Video.ThumbnailPath,
-                r.Video.Category, null, null))
-            .ToListAsync(ct);
-        if (cards.Count == 0)
-        {
-            return cards;
-        }
-
-        var ids = cards.Select(c => c.Id).ToArray();
-        var editions = (await OnSale(db).AsNoTracking().Where(e => ids.Contains(e.VideoId)).ToListAsync(ct)).ToLookup(e => e.VideoId);
-        return [.. cards.Select(c => c with
-        {
-            // The lowest price; the id breaks a tie, so one edition is named.
-            CheapestEdition = OnCard(editions[c.Id].OrderBy(e => e.Price).ThenBy(e => e.Id)),
-            // The fewest copies left, then the cheaper. Its copies are the minimum that sort=scarce orders by.
-            ScarcestEdition = OnCard(editions[c.Id].OrderBy(e => e.CopiesLeft).ThenBy(e => e.Price).ThenBy(e => e.Id)),
-        })];
-    }
+    private static IQueryable<VideoSummary> Cards(IQueryable<VideoRow> rows, string mediaBaseUrl) =>
+        rows.Select(r => new VideoSummary(
+            r.Video.Id, r.Video.Title, r.Video.DurationSeconds, r.Video.PublishedAt!.Value,
+            new ChannelRef(r.Channel.Id, r.Channel.Name, r.Channel.Slug),
+            r.Video.ThumbnailPath == null ? null : mediaBaseUrl + "/" + r.Video.ThumbnailPath,
+            r.Video.Category, null, null));
 
     private static EditionOnSale? OnCard(IEnumerable<EditionCopy> ordered) =>
         ordered.Select(e => new EditionOnSale(e.Format, e.Price, e.CopiesLeft)).FirstOrDefault();
@@ -202,15 +210,17 @@ public static class VideoQueries
         }
 
         var asked = position.Keys.ToArray();
-        var cards = asked.Length == 0 ? [] : await CardsAsync(db, mediaBaseUrl, rows.Where(r => asked.Contains(r.Video.Id)), ct);
-        return new PagedResult<VideoSummary>([.. cards.OrderBy(c => position[c.Id])], 1, VideoFilter.MaxIds, cards.Count);
+        var cards = asked.Length == 0 ? [] : await Cards(rows.Where(r => asked.Contains(r.Video.Id)), mediaBaseUrl).ToListAsync(ct);
+        return new PagedResult<VideoSummary>(
+            await WithEditionsAsync(db, [.. cards.OrderBy(c => position[c.Id])], ct), 1, VideoFilter.MaxIds, cards.Count);
     }
 
+    /// <summary>A page of cards without their editions, and the count of the whole ordered set.</summary>
     private static async Task<PagedResult<VideoSummary>> PageOfAsync(
-        CatalogDbContext db, string mediaBaseUrl, IQueryable<VideoRow> ordered, int page, int pageSize, CancellationToken ct)
+        string mediaBaseUrl, IQueryable<VideoRow> ordered, int page, int pageSize, CancellationToken ct)
     {
         var total = await ordered.CountAsync(ct);
-        var items = await CardsAsync(db, mediaBaseUrl, ordered.Skip((page - 1) * pageSize).Take(pageSize), ct);
+        var items = await Cards(ordered.Skip((page - 1) * pageSize).Take(pageSize), mediaBaseUrl).ToListAsync(ct);
         return new PagedResult<VideoSummary>(items, page, pageSize, total);
     }
 

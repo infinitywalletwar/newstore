@@ -37,25 +37,19 @@ public static partial class ChannelEndpoints
                 return Problems.Validation(errors);
             }
 
-            // The filter is part of the key: the tab and the whole channel are different pages of the same tag.
-            var key = $"channel:{slug}:{page}:{pageSize}:{(onlyOnSale ? "on-sale" : "all")}";
-            var channelPage = await cache.GetOrCreateAsync(
-                key, (db, mediaBaseUrl, slug, onlyOnSale, page, pageSize, caller: Activity.Current),
-                static (state, token) =>
-                {
-                    CacheTrace.Restore(state.caller);
-                    return new ValueTask<ChannelPage?>(
-                        LoadAsync(state.db, state.mediaBaseUrl, state.slug, state.onlyOnSale, state.page, state.pageSize, token));
-                },
-                tags: [$"channel:{slug}"], cancellationToken: ct);
+            // Copies left must lag only as Catalog's copy of the editions does (E-3, ADR 0011), not by the cache's 60 s. So the
+            // whole channel is cached as before, without counts, and the tab "On sale", whose very list changes with a sale, is
+            // read each time, as search is (ADR 0009). Either way the cards get their editions after this, in one query.
+            var channelPage = onlyOnSale
+                ? await LoadAsync(db, mediaBaseUrl, slug, onSale: true, page, pageSize, ct)
+                : await CachedAsync(db, cache, mediaBaseUrl, slug, page, pageSize, ct);
             if (channelPage is null)
             {
-                // GetOrCreateAsync caches the null as well; a missing channel must be found once it exists.
-                await cache.RemoveAsync(key, ct);
                 return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Channel not found.");
             }
 
-            return Results.Ok(channelPage);
+            var cards = await VideoQueries.WithEditionsAsync(db, channelPage.Videos.Items, ct);
+            return Results.Ok(channelPage with { Videos = channelPage.Videos with { Items = cards } });
         });
 
         // Any signed-in user may open a channel; the creator is the token's subject, never a field of the request.
@@ -209,6 +203,29 @@ public static partial class ChannelEndpoints
         {
             errors["description"] = [$"description must be at most {Channel.DescriptionMaxLength} characters."];
         }
+    }
+
+    /// <summary>The whole channel's page from the cache (ADR 0009), its cards without their editions.</summary>
+    private static async Task<ChannelPage?> CachedAsync(
+        CatalogDbContext db, HybridCache cache, string mediaBaseUrl, string slug, int page, int pageSize, CancellationToken ct)
+    {
+        var key = $"channel:{slug}:{page}:{pageSize}";
+        var channelPage = await cache.GetOrCreateAsync(
+            key, (db, mediaBaseUrl, slug, page, pageSize, caller: Activity.Current),
+            static (state, token) =>
+            {
+                CacheTrace.Restore(state.caller);
+                return new ValueTask<ChannelPage?>(
+                    LoadAsync(state.db, state.mediaBaseUrl, state.slug, onSale: false, state.page, state.pageSize, token));
+            },
+            tags: [$"channel:{slug}"], cancellationToken: ct);
+        if (channelPage is null)
+        {
+            // GetOrCreateAsync caches the null as well; a missing channel must be found once it exists.
+            await cache.RemoveAsync(key, ct);
+        }
+
+        return channelPage;
     }
 
     private static async Task<ChannelPage?> LoadAsync(

@@ -1,12 +1,8 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 
-using Microsoft.Extensions.DependencyInjection;
-
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Videos;
-using NewStore.Contracts.Inventory;
-using NewStore.Messaging;
 
 namespace NewStore.Catalog.Tests;
 
@@ -232,24 +228,6 @@ public sealed class VideoFilterTests(SeededCatalogAppFactory factory) : IClassFi
     private static Guid[] Mine(PagedResult<VideoSummary> page, params Guid[] ids) =>
         [.. page.Items.Select(v => v.Id).Where(ids.Contains)];
 
-    /// <summary>Stores an edition through the handler that keeps Catalog's copy of Inventory's editions.</summary>
-    private async Task SellAsync(Guid videoId, string format, decimal price, int copiesLeft, bool ended = false)
-    {
-        await using var scope = factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IIntegrationEventHandler<EditionSnapshot>>().HandleAsync(
-            new EditionSnapshot
-            {
-                EventId = Guid.NewGuid(),
-                OccurredAt = DateTimeOffset.UtcNow,
-                EditionId = Guid.CreateVersion7(),
-                VideoId = videoId,
-                Format = format,
-                Price = price,
-                CopiesTotal = Math.Max(copiesLeft, 10),
-                CopiesLeft = copiesLeft,
-                EndedAt = ended ? DateTimeOffset.UtcNow : null,
-                Version = 1,
-            },
-            Ct);
-    }
+    private Task<Guid> SellAsync(Guid videoId, string format, decimal price, int copiesLeft, bool ended = false) =>
+        EditionSales.StoreAsync(factory, videoId, format, price, copiesLeft, ended);
 }
