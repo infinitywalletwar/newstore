@@ -160,20 +160,23 @@ lag() {
 # records of its own. Then twelve records outside a transaction, two a partition by the round-robin partitioner, give
 # Delivery something to commit past the commit and abort markers, which a read_committed consumer is never handed
 # (measured: each commit left a lag of 1 a partition, run 51381932588). Each producer gives up after about 20 s
-# (max.block.ms bounds initTransactions and commitTransaction; delivery.timeout.ms bounds a send).
+# (max.block.ms bounds initTransactions and commitTransaction; delivery.timeout.ms bounds a send). The tool's
+# --command-property takes every property at once ("--command-property linger.ms=10 batch.size=32768", its help): given
+# twice, only the last counts (run 51598449887: delivery.timeout.ms alone, under the default request.timeout.ms,
+# failed the producer).
 clear_backlog() {
     k -n newstore exec "$tools" -- sh -c '
-        tool() {
+        tool() { # <records> [<option>…]
+            n=$1; shift
             out=$(/opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
-                --throughput -1 --payload-file /tmp/positions.txt \
+                --num-records "$n" --throughput -1 --payload-file /tmp/positions.txt "$@" \
                 --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner \
-                --command-property max.block.ms=20000 --command-property request.timeout.ms=15000 \
-                --command-property delivery.timeout.ms=20000 "$@" 2>&1)
+                    max.block.ms=20000 request.timeout.ms=15000 delivery.timeout.ms=20000 2>&1)
             rc=$?
             if [ $rc -eq 0 ]; then echo "$out" | tail -n 1; else echo "$out" | tail -n 3; fi
             return $rc
         }
-        tool --num-records 6 --transactional-id autoscaling-proof && tool --num-records 12 --command-property acks=1'
+        tool 6 --transactional-id autoscaling-proof && tool 12'
 }
 
 # Clears what a stopped run left (cleanup prints this when it could not), then exits.
@@ -241,7 +244,7 @@ k -n newstore exec "$tools" -- sh -c '
         /opt/kafka/bin/kafka-producer-perf-test.sh --bootstrap-server '"$bootstrap"' --topic '"$topic"' \
             --num-records '"$((backlog_seconds * backlog_rate))"' --throughput '"$backlog_rate"' \
             --payload-file /tmp/positions.txt --transactional-id autoscaling-proof \
-            --transaction-duration-ms '"$((backlog_seconds * 1000))"' --command-property linger.ms=20 \
+            --transaction-duration-ms '"$((backlog_seconds * 1000))"' \
             --command-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner 2>&1 | tail -n 1
         echo "$(date -u +%T) committed"
         rounds=$((rounds + 1))
