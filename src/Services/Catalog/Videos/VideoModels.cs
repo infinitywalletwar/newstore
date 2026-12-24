@@ -2,8 +2,17 @@ namespace NewStore.Catalog.Videos;
 
 public sealed record ChannelRef(Guid Id, string Name, string Slug);
 
+/// <summary>An edition on sale as a card shows it, from Catalog's copy of Inventory's editions (ADR 0011).</summary>
+public sealed record EditionOnSale(string Format, decimal Price, int CopiesLeft);
+
+/// <summary>
+/// A video's card. Of the video's editions on sale (not ended, copies left), <paramref name="CheapestEdition"/> has the lowest
+/// price and <paramref name="ScarcestEdition"/> the fewest copies left, the cheaper first among equals. Both are null when
+/// nothing is on sale.
+/// </summary>
 public sealed record VideoSummary(
-    Guid Id, string Title, int DurationSeconds, DateTimeOffset PublishedAt, ChannelRef Channel, string? ThumbnailUrl);
+    Guid Id, string Title, int DurationSeconds, DateTimeOffset PublishedAt, ChannelRef Channel, string? ThumbnailUrl,
+    string Category, EditionOnSale? CheapestEdition, EditionOnSale? ScarcestEdition);
 
 public sealed record VideoDetails(
     Guid Id, string Title, string Description, int DurationSeconds, DateTimeOffset PublishedAt, ChannelRef Channel,

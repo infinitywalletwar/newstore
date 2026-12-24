@@ -16,12 +16,7 @@ public static class VideoEndpoints
 {
     public static IEndpointRouteBuilder MapVideoEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/videos", async (
-            CatalogDbContext db, IOptions<CatalogOptions> options, string? q, CancellationToken ct,
-            int page = 1, int pageSize = Paging.DefaultPageSize) =>
-            Paging.Validate(page, pageSize) is { } errors
-                ? Results.ValidationProblem(errors)
-                : Results.Ok(await VideoQueries.SearchAsync(db, options.Value.MediaBaseUrl, q, page, pageSize, ct)));
+        app.MapGet("/videos", ListAsync);
 
         app.MapGet("/videos/{id:guid}", async (
             CatalogDbContext db, HybridCache cache, IOptions<CatalogOptions> options, Guid id, CancellationToken ct) =>
@@ -77,6 +72,22 @@ public static class VideoEndpoints
             .RequireAuthorization(Policies.Clients("inventory", "media"));
 
         return app;
+    }
+
+    /// <summary>
+    /// Search, browse and the home page's shelves: one endpoint whose filters combine. The filters are bound as text and
+    /// parsed in <see cref="VideoFilter"/>, so every bad value, paging's included, is one validation problem that names it.
+    /// </summary>
+    private static async Task<IResult> ListAsync(
+        CatalogDbContext db, IOptions<CatalogOptions> options, string? q, string? category, string? onSale, string? format,
+        string? copiesLeftUnder, string? sort, string? ids, CancellationToken ct,
+        int page = 1, int pageSize = Paging.DefaultPageSize)
+    {
+        var errors = Paging.Validate(page, pageSize) ?? [];
+        var filter = VideoFilter.Parse(q, category, onSale, format, copiesLeftUnder, sort, ids, errors);
+        return errors.Count > 0
+            ? Problems.Validation(errors)
+            : Results.Ok(await VideoQueries.ListAsync(db, options.Value.MediaBaseUrl, filter, page, pageSize, ct));
     }
 
     private static async Task<IResult> CreateAsync(

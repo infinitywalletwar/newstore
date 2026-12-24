@@ -24,23 +24,28 @@ public static partial class ChannelEndpoints
 
     public static IEndpointRouteBuilder MapChannelEndpoints(this IEndpointRouteBuilder app)
     {
+        // The tab "On sale" is onSale=true: the same filter as GET /videos, parsed the same way.
         app.MapGet("/channels/{slug}", async (
-            CatalogDbContext db, HybridCache cache, IOptions<CatalogOptions> options, string slug, CancellationToken ct,
+            CatalogDbContext db, HybridCache cache, IOptions<CatalogOptions> options, string slug, string? onSale, CancellationToken ct,
             int page = 1, int pageSize = Paging.DefaultPageSize) =>
         {
             var mediaBaseUrl = options.Value.MediaBaseUrl;
-            if (Paging.Validate(page, pageSize) is { } errors)
+            var errors = Paging.Validate(page, pageSize) ?? [];
+            var onlyOnSale = VideoFilter.ParseOnSale(onSale, errors);
+            if (errors.Count > 0)
             {
-                return Results.ValidationProblem(errors);
+                return Problems.Validation(errors);
             }
 
-            var key = $"channel:{slug}:{page}:{pageSize}";
+            // The filter is part of the key: the tab and the whole channel are different pages of the same tag.
+            var key = $"channel:{slug}:{page}:{pageSize}:{(onlyOnSale ? "on-sale" : "all")}";
             var channelPage = await cache.GetOrCreateAsync(
-                key, (db, mediaBaseUrl, slug, page, pageSize, caller: Activity.Current),
+                key, (db, mediaBaseUrl, slug, onlyOnSale, page, pageSize, caller: Activity.Current),
                 static (state, token) =>
                 {
                     CacheTrace.Restore(state.caller);
-                    return new ValueTask<ChannelPage?>(LoadAsync(state.db, state.mediaBaseUrl, state.slug, state.page, state.pageSize, token));
+                    return new ValueTask<ChannelPage?>(
+                        LoadAsync(state.db, state.mediaBaseUrl, state.slug, state.onlyOnSale, state.page, state.pageSize, token));
                 },
                 tags: [$"channel:{slug}"], cancellationToken: ct);
             if (channelPage is null)
@@ -206,7 +211,8 @@ public static partial class ChannelEndpoints
         }
     }
 
-    private static async Task<ChannelPage?> LoadAsync(CatalogDbContext db, string mediaBaseUrl, string slug, int page, int pageSize, CancellationToken ct)
+    private static async Task<ChannelPage?> LoadAsync(
+        CatalogDbContext db, string mediaBaseUrl, string slug, bool onSale, int page, int pageSize, CancellationToken ct)
     {
         var channel = await db.Channels.FirstOrDefaultAsync(c => c.Slug == slug, ct);
         if (channel is null)
@@ -214,7 +220,7 @@ public static partial class ChannelEndpoints
             return null;
         }
 
-        var videos = await VideoQueries.OfChannelAsync(db, mediaBaseUrl, channel.Id, channel.Name, channel.Slug, page, pageSize, ct);
+        var videos = await VideoQueries.OfChannelAsync(db, mediaBaseUrl, channel.Id, onSale, page, pageSize, ct);
         return new ChannelPage(channel.Id, channel.Name, channel.Slug, channel.Description, videos);
     }
 }

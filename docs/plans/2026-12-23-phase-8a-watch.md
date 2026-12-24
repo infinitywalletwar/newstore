@@ -513,7 +513,7 @@ Issue #282. Branch `phase-8/catalog-browse`. Lane C. Size M. After A3.
 - **The card (`VideoSummary`) gains** `category` and `cheapestEdition`: `{"format","price","copiesLeft"}` for the on-sale edition with the lowest price, or null. `VideoDetails` gains `category` and `tags`. The card already carries its channel (`VideoModels.cs:3-6`); an avatar arrives with 8c.
 - The seed gives each of the 48 sample videos a category; at least four categories are used.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `CategoryTests`: `A_new_video_is_Other`; `A_category_outside_the_list_is_a_validation_problem`; `Eleven_tags_or_a_tag_of_31_characters_is_a_validation_problem`; `Search_finds_a_video_by_its_tag`; `Changing_a_category_enqueues_a_snapshot`; `The_migration_applies_to_a_database_with_videos` (as `VideoMigrationTests`).
 
@@ -521,7 +521,7 @@ Issue #282. Branch `phase-8/catalog-browse`. Lane C. Size M. After A3.
 
 `VideoIdsTests`: `Ids_come_back_in_the_order_asked`; `A_draft_and_an_unknown_id_are_left_out`; `Fifty_one_ids_is_a_validation_problem`; `A_value_that_is_not_an_id_is_a_validation_problem`; `No_ids_is_an_empty_page`.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Catalog.Tests` passes; the existing `VideoTests` and `ChannelTests` pass unchanged. Commit: `feat(catalog): categories, tags, filters and the cheapest edition on a card`. Walkthrough: a flowchart of how one `GET /videos` builds its query from the filters; the `EXPLAIN` of `onSale` with the seeded data; why `ids` drops what is not public instead of failing. Interview questions: "One list endpoint or one per page of the site: how do you decide?"; "Who enforces that a private video never shows in a list, if another service chose the ids?"
 
