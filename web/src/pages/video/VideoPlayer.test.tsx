@@ -120,11 +120,16 @@ describe('player', () => {
     // The rate a new source starts at (the media element load algorithm), so the next video keeps it.
     expect(player().defaultPlaybackRate).toBe(1.5);
 
-    // The browser's own controls can change it too: the menu follows.
+    // The browser's own controls can change it too: the menu follows, also to a rate it does not offer.
     act(() => {
       player().playbackRate = 0.5;
     });
     await waitFor(() => expect(speed.value).toBe('0.5'));
+    act(() => {
+      player().playbackRate = 1.75;
+    });
+    await waitFor(() => expect(speed.value).toBe('1.75'));
+    expect(speed.selectedOptions[0]).toHaveTextContent('1.75×');
   });
 
   it('The_wide_toggle_asks_the_page_for_the_wide_mode', async () => {
@@ -174,6 +179,23 @@ describe('player', () => {
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(open).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('next-countdown')).toBeNull();
+  });
+
+  it('A_countdown_does_not_come_back_with_its_video', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const open = vi.fn<() => void>();
+    const next = { title: 'Rye', open };
+    const view = render(<VideoPlayer src={SRC} title="Sourdough" next={next} />);
+    fireEvent.ended(player());
+    expect(screen.getByTestId('next-countdown')).toBeInTheDocument();
+
+    // Another video in the same player, then back (Back and Forward between two cached videos).
+    view.rerender(<VideoPlayer src="http://x/other.m3u8" title="Rye" next={next} />);
+    view.rerender(<VideoPlayer src={SRC} title="Sourdough" next={next} />);
+
+    expect(screen.queryByTestId('next-countdown')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('Player_shows_an_error_and_frees_hls_js_after_a_fatal_error', async () => {

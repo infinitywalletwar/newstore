@@ -65,7 +65,15 @@ export function VideoPlayer({
   const current = playback?.src === src ? playback : null;
   const failed = current?.failed ?? false;
   const heights = current?.heights ?? [];
+  // A countdown belongs to the source that ended: a new one drops it, so coming back to that source starts none.
+  // (React's "storing information from previous renders": a state set while rendering, guarded so it runs once.)
+  if (ending && ending.src !== src) {
+    setEnding(null);
+  }
   const left = ending?.src === src ? ending.left : null;
+  // The browser's own controls offer other rates (MDN lists no `controlslist` value that removes them): the menu
+  // shows whatever plays, adding it to the list when it is not one of ours.
+  const speeds = SPEEDS.includes(rate) ? SPEEDS : [...SPEEDS, rate].sort((a, b) => a - b);
   const counting = left !== null;
 
   useEffect(() => {
@@ -216,7 +224,7 @@ export function VideoPlayer({
                 value={rate}
                 onChange={(event) => changeRate(Number(event.target.value))}
               >
-                {SPEEDS.map((speed) => (
+                {speeds.map((speed) => (
                   <option key={speed} value={speed}>
                     {speed === 1 ? 'Normal' : `${speed}×`}
                   </option>
