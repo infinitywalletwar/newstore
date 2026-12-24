@@ -224,7 +224,7 @@ Issue #276. Branch `phase-8/catalog-snapshots`. Lane C. Size M.
 - **`CatalogSnapshots.EnqueueVideoAsync(CatalogDbContext db, IOutbox outbox, Guid videoId, DateTimeOffset now, CancellationToken ct)`** and **`EnqueueChannelAsync(…, Guid channelId, …)`**: called after the write, inside the write's transaction. Each reads the row, enqueues its snapshot with the row's `version` and sets `snapshot_version = version`. A write that changes a row adds 1 to `version` in the same statement.
 - **`SnapshotPass`:** every `Catalog:SnapshotPassInterval` (default 10 s) it publishes, in batches of 100, each row whose `snapshot_version` is below its `version`, through the same two methods. It is what sends the rows that existed before this migration and the rows the seed adds (`Seed/CatalogSeeder.cs:61` runs in the migrate job, where no host runs). One pass at a time across copies, by `pg_try_advisory_xact_lock` as Inventory's pass takes it (`src/Services/Inventory/Editions/Snapshots/EditionSnapshots.cs:14`, `:30-36`). It is also the replay: Kafka keeps a message 7 days (`src/Shared/Messaging/MessagingOptions.cs:53-59`), so a consumer that first starts later has missed it, and setting `snapshot_version` to 0 sends the row again with its current version.
 
-- [ ] **Step 1: Failing tests for a write**
+- [x] **Step 1: Failing tests for a write**
 
 `SnapshotTests` (real PostgreSQL and Kafka; read the outbox table, then the topic):
 - `Creating_a_video_enqueues_a_draft_snapshot`: one `VideoSnapshot` with `Status` "Draft", `Visibility` "Public", `CommentsEnabled` true, `Version` 1, and the creator's id.
@@ -238,11 +238,11 @@ Issue #276. Branch `phase-8/catalog-snapshots`. Lane C. Size M.
 
 Run `dotnet test --project tests/Catalog.Tests --filter-class "*SnapshotTests"`. Expected: they fail to compile.
 
-- [ ] **Step 2: Contracts, columns, the five write sites**
+- [x] **Step 2: Contracts, columns, the five write sites**
 
 Declare the topic with `AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)`. The two edits use `ExecuteUpdateAsync` outside a transaction today; wrap each in one. Expected: step 1 passes, and `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): a snapshot of a video and of a channel with every change`.
 
-- [ ] **Step 3: The pass, with two hosts**
+- [x] **Step 3: The pass, with two hosts**
 
 `SnapshotPassTests`:
 - `Existing_rows_are_published_once`: 50 videos and 5 channels inserted with `snapshot_version` 0; after the pass each has exactly one snapshot, `Version` 1.
@@ -253,7 +253,7 @@ Declare the topic with `AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)`
 
 Expected: all pass. Commit: `feat(catalog): a pass that publishes the rows whose snapshot is behind`.
 
-- [ ] **Step 4: ADR 0042, pull request**
+- [x] **Step 4: ADR 0042, pull request**
 
 **ADR 0042, "Catalog publishes snapshots; lists are ids from Community and cards from Catalog":** a snapshot against an event per kind of change (`VideoRemoved`, which the earlier creator-admin design planned and this replaces); against Community asking Catalog on each write; why a version and not a timestamp; why the pass exists next to the write path, and the replay with its SQL. Walkthrough: a sequence diagram of an edit (the UPDATE, the outbox row, the relay, the topic) and of the pass. Hands-on change for the owner: remove `version + 1` from one write and see which test fails. Interview questions: "Event-carried state transfer against asking the owner on every request: what do you pay for each?"; "How does a consumer cope with snapshots that arrive out of order?"; "You add an event to a system with a year of rows. How do the old rows reach the new consumer?"
 
@@ -632,7 +632,7 @@ Issue #285. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff pa
 - **The card:** the cover, the title link, the channel's name (`channel-link`, as today), `card-views`, and when `cheapestEdition` is not null `card-price` ("from" the price) and `card-copies-left`.
 - **The route:** `feed/subscriptions`, lazy, with `requireSignedIn`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 - `AppShell.test.tsx`: `The_top_bar_keeps_studio_link_and_my_copies_link_on_a_desktop`; `The_left_menu_has_its_own_ids_for_the_same_pages`; `A_signed_out_viewer_sees_only_home_in_the_menu`; `Followed_channels_show_in_the_menu`; `Community_down_hides_the_followed_channels_and_nothing_else`; `The_menu_folds_to_icons`.
 - `SearchBox.test.tsx`: `Typing_on_the_home_page_filters_the_grid`; `Typing_on_another_page_goes_home_with_the_text`; `Suggestions_show_from_two_characters`; `Suggestions_close_when_the_grid_shows_the_typed_text` (Review Focus 4); `A_failed_suggest_call_shows_no_list_and_no_error`; `Choosing_a_suggestion_searches_for_it`; `Escape_closes_the_list`. The home page's own search tests keep their names and pass.
@@ -641,7 +641,7 @@ Issue #285. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff pa
 
 Run `npm test`. Expected: fail.
 
-- [ ] **Step 2: Implement, run**
+- [x] **Step 2: Implement, run**
 
 Expected: `npm run lint && npm run format:check && npm test && npm run build` pass; the build's first load stays under 500 kB. `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes with no spec edited. Commit: `feat(web): a video site's shell, the search box in the top bar and the new card`.
 
@@ -669,7 +669,7 @@ Issue #286. Branch `phase-8/web-home`. Lane W. Size M. After WA1.
 - **Shelves** (`shelf`, with `data-shelf`), 12 cards each, only while there is no search text and no category: `scarce` "Almost sold out" (`onSale=true&sort=scarce`), `new-editions` "New editions" (`onSale=true&sort=new`), `popular` "Popular this week" (`sort=popular`). A shelf that is empty or whose call fails is absent.
 - **The grid:** today's order (no `sort`), 20 a page, growing by `load-more`, a button that is also pressed for the viewer when it scrolls into view. `?page=` leaves the address.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `Chips_filter_the_grid_and_keep_the_search`; `Shelves_show_only_without_a_search_and_a_category`; `An_empty_or_a_failed_shelf_is_absent`; `Load_more_appends_the_next_page_and_stops_at_the_total`; `Typing_hides_the_shelves_and_filters_the_grid`; `The_logo_clears_the_search_and_the_category`; `A_failed_grid_shows_the_pages_error_state_as_before`. The existing tests that still describe the page keep their names.
 

@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { ChannelPage as ChannelAnswer, PagedResult, VideoSummary } from '../../api/models';
+import { CARD_DEFAULTS } from '../../test/card-defaults';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { ChannelPage } from './ChannelPage';
@@ -14,6 +15,7 @@ const video = (id: string, over: Partial<VideoSummary> = {}): VideoSummary => ({
   publishedAt: '2026-01-01T00:00:00Z',
   channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
   thumbnailUrl: null,
+  ...CARD_DEFAULTS,
   ...over,
 });
 /** Catalog's answer: the channel and one page of its videos. `videos` overrides the paging (`total`, `page`). */
@@ -25,6 +27,7 @@ const channel = (
   name: 'Bakery',
   slug: 'bakery',
   description: 'Bread that takes all night.',
+  subscribers: 0,
   videos: { items, page: 1, pageSize: 20, total: items.length, ...videos },
   ...over,
 });

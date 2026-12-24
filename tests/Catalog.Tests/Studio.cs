@@ -30,7 +30,10 @@ internal sealed record Studio(Guid UserId, HttpClient Client, string Slug)
         return (await response.Content.ReadFromJsonAsync<MyVideo>(Ct))!;
     }
 
-    /// <summary>Publishes a draft the way <see cref="VideoPublishedHandler"/> does, without Kafka.</summary>
+    /// <summary>
+    /// Sets the columns <see cref="VideoPublishedHandler"/> sets, without Kafka. It leaves <c>version</c> alone and enqueues no
+    /// snapshot; <see cref="SnapshotTests"/> covers the handler's snapshot.
+    /// </summary>
     public static async Task PublishAsync(WebApplicationFactory<Program> app, Guid videoId)
     {
         await using var scope = app.Services.CreateAsyncScope();

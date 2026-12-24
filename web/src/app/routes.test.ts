@@ -23,6 +23,14 @@ describe('routes', () => {
     expect(typeof loaded.Component).toBe('function');
   });
 
+  it('The_subscriptions_feed_is_guarded_and_lazy', async () => {
+    const feed = route('feed/subscriptions');
+
+    expect(feed?.loader).toBe(requireSignedIn);
+    const loaded = await (feed?.lazy as () => Promise<{ Component: unknown }>)();
+    expect(typeof loaded.Component).toBe('function');
+  });
+
   it('No_path_starts_with_what_the_front_door_sends_to_the_gateway', () => {
     for (const { path } of pages) {
       expect(path ?? '', path).not.toMatch(/^(api|auth|health)(\/|$)/);
