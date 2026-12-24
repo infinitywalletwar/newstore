@@ -99,6 +99,8 @@ What it does:
 - `teardown()` reads both editions back with the creator's token (every route through the gateway needs one): `copiesLeft` is 0, and the copy numbers are exactly 1 to 10, with no gap and no duplicate.
 - `late_start_ms` is how many milliseconds after `startAt` each VU was ready. A negative value means it waited for the others, so the burst was simultaneous; a positive p95 means Keycloak was too slow to sign everyone in within 20 s.
 
+When a response is not one a check expects (an order that is neither `201` nor `409 sold-out`, any 5xx, a failed pay or sign-in), the script prints it: the scenario, the request's name, the status, the `X-Trace-Id` the front door returns and the first 300 characters of the body (`tests/load/unexpected.js`). That way the next failure like #300 names the component that answered. It prints at most one such line a VU, because k6 gives its VUs no shared state, so the run's count cannot be capped across them. It is output only: no check, threshold or metric changes, and `check-thresholds.sh` pins that a failed check still fails the run.
+
 The thresholds, and what failing each one means:
 
 | Threshold | Meaning |
