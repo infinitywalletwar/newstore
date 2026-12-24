@@ -211,14 +211,14 @@ function relatedVideos(world: World, video: MockVideoDetails): MockVideoDetails[
 const MAX_PRICE = 99_999_999.99;
 
 /**
- * Inventory's two `Validate` methods share these rules: a price that is not negative, at most 99,999,999.99 and with at
- * most two decimals (`ValidatePrice`), and 1 to 10,000 copies.
+ * Inventory's two `Validate` methods share these rules: a price above 0, at most 99,999,999.99 and with at most two
+ * decimals (`ValidatePrice`), and 1 to 10,000 copies.
  */
 function priceAndCopiesErrors(body: { price?: unknown; copies?: unknown }): Record<string, string[]> {
   const errors: Record<string, string[]> = {};
   if (typeof body.price === 'number') {
-    if (body.price < 0) {
-      errors['price'] = ['price must not be negative.'];
+    if (body.price <= 0) {
+      errors['price'] = ['price must be greater than 0.'];
     } else if (body.price > MAX_PRICE) {
       errors['price'] = [`price must be at most ${MAX_PRICE}.`];
     } else if (Math.round(body.price * 100) / 100 !== body.price) {

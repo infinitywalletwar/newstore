@@ -122,7 +122,7 @@ export function EditionFormDialog({
           </Field>
         )}
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Price" hint="0 or more, with at most two decimals." error={form.errors.price}>
+          <Field label="Price" hint="More than 0, with at most two decimals." error={form.errors.price}>
             {(control) => (
               <Input
                 {...control}
