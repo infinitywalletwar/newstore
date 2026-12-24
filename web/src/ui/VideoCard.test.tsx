@@ -123,6 +123,42 @@ describe('a card on a shelf', () => {
   });
 });
 
+describe('a card beside the player', () => {
+  const onSale = { ...video, cheapestEdition: { format: 'Dvd' as const, price: 19.99, copiesLeft: 3 }, views: 1200 };
+
+  it('A_side_card_is_the_same_card_with_a_row_from_lg', () => {
+    renderPage(
+      <ul>
+        <VideoCard video={onSale} layout="side" />
+      </ul>,
+    );
+
+    // The same element and ids as a grid's card, and still exactly one link named by the title.
+    const card = screen.getByTestId('video-card');
+    expect(card.tagName).toBe('LI');
+    expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
+    for (const id of ['channel-link', 'card-views', 'card-price', 'card-copies-left']) {
+      expect(within(card).getByTestId(id)).toBeInTheDocument();
+    }
+    // jsdom has no layout: the row is the classes from `lg` up, a cover 10.5 rem (168 px) wide beside the text.
+    expect(card).toHaveClass('flex-col', 'lg:flex-row');
+    expect(card.firstElementChild).toHaveClass('aspect-video', 'lg:w-42');
+  });
+
+  it('The_grid_card_keeps_its_classes', () => {
+    // The home grid and tests/e2e rely on today's card: the side layout adds classes to it, never to this one.
+    renderPage(
+      <ul>
+        <VideoCard video={onSale} />
+      </ul>,
+    );
+
+    const card = screen.getByTestId('video-card');
+    expect(card.className).toBe('group relative flex flex-col gap-3');
+    expect(card.querySelector('[class*="lg:"]')).toBeNull();
+  });
+});
+
 function renderCard(card: VideoSummary): HTMLElement {
   renderPage(
     <ul>
