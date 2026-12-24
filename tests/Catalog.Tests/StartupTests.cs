@@ -46,4 +46,25 @@ public class StartupTests(KafkaServer kafka)
         var failure = Assert.Single(logs.Snapshot(), l => l.EventId.Name == "HostedServiceStartupFaulted");
         Assert.Contains("Catalog:MediaBaseUrl must be an absolute http or https URL", failure.Exception?.Message);
     }
+
+    [Theory]
+    [InlineData("00:00:00")]
+    [InlineData("-00:00:10")]
+    public void Startup_fails_when_the_snapshot_pass_interval_is_zero_or_negative(string value)
+    {
+        using var factory = new NewStoreAppFactory<Program>
+        {
+            Settings = { ["ConnectionStrings:Catalog"] = "Host=127.0.0.1;Port=1;Database=catalog;Username=catalog;Password=catalog;Timeout=2" },
+        };
+        factory.UseKafka(kafka);
+        factory.Settings["Catalog:SnapshotPassInterval"] = value;
+        var logs = new LogCapture();
+        using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddLogging(l => l.AddProvider(logs))));
+
+        // As above: the host logs the validation error, then the factory may see the disposed host instead.
+        Assert.ThrowsAny<Exception>(() => app.CreateClient());
+
+        var failure = Assert.Single(logs.Snapshot(), l => l.EventId.Name == "HostedServiceStartupFaulted");
+        Assert.Contains("Catalog:SnapshotPassInterval must be at least 1 ms", failure.Exception?.Message);
+    }
 }

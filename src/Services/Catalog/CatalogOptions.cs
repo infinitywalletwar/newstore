@@ -9,4 +9,7 @@ public sealed class CatalogOptions
     /// this value, a slash and the stored path.
     /// </summary>
     public string MediaBaseUrl { get; set; } = "";
+
+    /// <summary>How often the snapshot pass looks for videos and channels whose snapshot is behind (ADR 0042).</summary>
+    public TimeSpan SnapshotPassInterval { get; set; } = TimeSpan.FromSeconds(10);
 }
