@@ -257,16 +257,6 @@ backlog_started=$SECONDS
 wait_for_lag_to_want 3 "$wait_limit" || { cat "$work/producer.txt"; hpa_lines; fail "the lag did not ask for Delivery's third copy within ${wait_limit} s of the backlog"; }
 # The lag has asked: the round now open is the last.
 k -n newstore exec "$tools" -- touch /tmp/stop
-# THROWAWAY (#292 fix round 1, reverted next): the round's producer dies mid-transaction. Watch the lag with the
-# transaction open and after the coordinator aborts it (transaction.timeout.ms, 60 s); then fail, so cleanup clears it.
-# The pattern is split, so the killing shell's own command line does not match it (the first try killed itself).
-k -n newstore exec "$tools" -- sh -c 'p=Producer; q=Performance; for d in /proc/[0-9]*; do [ "${d#/proc/}" = "$$" ] && continue; case "$(tr "\0" " " < "$d/cmdline" 2> /dev/null)" in *"org.apache.kafka.tools.$p$q"*) kill -9 "${d#/proc/}" && echo "killed the producer tool, pid ${d#/proc/}";; esac; done' || true
-echo "throwaway: $(date -u +%T) the producer tool was killed mid-round"
-for _ in $(seq 1 9); do
-    sleep 10
-    echo "throwaway: $(date -u +%T) the group's lag $(lag); $(hpa_lines | grep '^keda-hpa')"
-done
-fail "throwaway: a deliberate failure with the round's transaction killed, to watch cleanup clear it (#292 fix round 1)"
 while [[ "$(wants delivery)" -lt 3 || "$(ready delivery)" -lt 3 ]]; do
     (( SECONDS - backlog_started < wait_limit )) || { hpa_lines; fail "delivery did not reach 3 ready copies within ${wait_limit} s of the backlog"; }
     sleep 5
