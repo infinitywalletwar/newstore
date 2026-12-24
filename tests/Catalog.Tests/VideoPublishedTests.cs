@@ -4,6 +4,7 @@ using Confluent.Kafka;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Videos;
@@ -144,6 +145,8 @@ public class VideoPublishedTests(OwnKafkaCatalogAppFactory factory) : IClassFixt
     public async Task VideoPublished_for_an_unknown_video_is_dead_lettered()
     {
         var unknown = Event(Guid.NewGuid());
+        // The topic creator makes media.videos.dlt in the background (#294), and Consume throws on a topic that does not exist yet.
+        await factory.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
         using var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
         {
             BootstrapServers = factory.Kafka.BootstrapServers,
