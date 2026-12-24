@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below). Amended on 2026-12-23: kind's burst is 250 buyers, the bounds unchanged ("kind's burst is 250 buyers", below). Amended again the same day: on kind the burst's p99 is printed and warns, and no longer fails the run ("kind's burst p99 is a warning", below); and on the slowest CPU model compose-smoke's latency bounds warn too ("The slowest runner warns", below).
+Accepted (the owner, 2026-12-21), and amended the same day: kind's latency gate runs from k6 on the runner through the front door, and the in-cluster Job gates correctness only ("The split", below). The Intel Xeon 6975P-C runners turned out to be GitHub's AWS-hosted ones; the stall there is #261. Amended again the same day: on an AWS-hosted runner the Job does not block ("The Job on AWS-hosted runners", below). Amended on 2026-12-23: kind's burst is 250 buyers, the bounds unchanged ("kind's burst is 250 buyers", below). Amended again the same day: on kind the burst's p99 is printed and warns, and no longer fails the run ("kind's burst p99 is a warning", below); and on the slowest CPU model compose-smoke's latency bounds warn too ("The slowest runner warns", below). Amended on 2026-12-24: the same rule on kind's front door ("The same rule on kind", below).
 
 ## Date
 
@@ -203,8 +203,8 @@ On kind the 7763's steady load passed (run 51368605127 attempt 2: steady p99 2.4
 - **On the CPU model AMD EPYC 7763, compose-smoke's latency gates warn.** The steady bound (`P99_MS=3500`), the burst's (`BURST_P99_MS=8000`) and `dropped_iterations` are printed and do not fail the job; when one is over, a GitHub Actions warning names the CPU, the values and the bounds. Correctness gates there as everywhere: exactly 10 sold, every copy number once, every other buyer sold out, no server error, no failed request.
 - **On every other model nothing changes,** and **an unknown or unreadable model gates:** the rule fails closed, as `job_blocks` does.
 - **The list is one named place:** `slow_cpu_models` in `tests/load/lib.sh`, one model a line next to its reason and its run, so adding or removing a model is one line.
-- **How:** compose-smoke reads the model once (`runner_cpu_model`: the first `Model name:` line of `lscpu`, because a host with several sockets or kinds of core prints one a model) into `RUNNER_CPU_MODEL`. `compose_latency_bounds` turns it into `LATENCY_BOUNDS`: `report` for a listed model, `on` otherwise. With `report`, `last-copy.js` gives all three latency thresholds expressions that cannot fail (`p(99)>=0`, `count>=0`) so k6 still measures them, and `report_latency` prints them from k6's summary export against the bounds. The step ends with k6's exit code.
-- **kind does not change further:** its burst already only warns everywhere (the section above), and its steady bound and drops keep gating on every model, because the one 7763 run on kind met them.
+- **How:** compose-smoke reads the model once (`runner_cpu_model`: the first `Model name:` line of `lscpu`, because a host with several sockets or kinds of core prints one a model) into `RUNNER_CPU_MODEL`. `compose_latency_bounds` (since 2026-12-24 `latency_bounds <model> on`) turns it into `LATENCY_BOUNDS`: `report` for a listed model, `on` otherwise. With `report`, `last-copy.js` gives all three latency thresholds expressions that cannot fail (`p(99)>=0`, `count>=0`) so k6 still measures them, and `report_latency` prints them from k6's summary export against the bounds. The step ends with k6's exit code.
+- **kind did not change then:** its burst already only warned everywhere (the section above), and its steady bound and drops kept gating on every model, because the one 7763 run on kind met them. (Superseded on 2026-12-24: "The same rule on kind", below.)
 - `tests/load/check-thresholds.sh` proves each side: the model a runner gets (listed, others, a partial name, an empty one), the thresholds k6 reads with `LATENCY_BOUNDS=report` (the same load and correctness thresholds, latency that cannot fail), the first model of several `Model name:` lines, an unreadable `lscpu` gating, and `report_latency` warning with the CPU and the values and never failing.
 
 **Why.** On the 7763 the gate measured the runner: unchanged code was red in the one 7763 run of six, and a red that turns green on a rerun teaches everyone to rerun it. The other runners keep the hard gate, and the 7763's numbers stay in front of the reader as a warning.
@@ -220,3 +220,35 @@ On kind the 7763's steady load passed (run 51368605127 attempt 2: steady p99 2.4
 - Correctness still gates on the 7763, so a lost or doubled copy fails there as everywhere.
 - The list needs keeping: a model goes on it or off it only with runs that show it.
 - The interview question this answers: "Some of your CI runners are too slow for your latency gate. How do you keep the gate without making it a coin toss?"
+
+## The same rule on kind (the owner, 2026-12-24)
+
+### Context
+
+Two `kind-smoke` runs of other pull requests, on `main`'s version of the test and both on Azure's AMD EPYC 7763, failed the front-door step on the steady bound and the drops with every copy sold right:
+
+| Run | Steady p99 (bound 3.5 s) | Dropped | Burst p99 | Correctness |
+|---|---|---|---|---|
+| 51467116497 attempt 1 | 5.15 s | 302 | 6.88 s | 10 confirmed, 240 sold out, 0 of 2,779 failed |
+| 51469688462 attempt 1 | 3.49 s | 29 | 4.07 s | 10 confirmed, 240 sold out, 0 of 3,045 failed |
+
+The first round's 7763 run on kind (51368605127 attempt 2: 2.48 s, 0 dropped) and this change's own (51464407029: 2.96 s, 0 dropped, with the warm-up) were inside the bound. So on kind this model is at the edge, not always over.
+
+### Decision
+
+- **On a listed slow CPU model, kind's front-door step warns on the steady bound and the drops too.** It runs `last-copy.js` with `LATENCY_BOUNDS=report` and prints the steady p99, the burst's p99 and the drops against `P99_MS=3500`, `BURST_P99_MS=8000` and 0 through `report_latency`, with a warning that names the runner's cloud, its CPU and the values. Correctness gates there as everywhere.
+- **On every other model nothing changes:** `LATENCY_BOUNDS=steady`, so the steady bound and the drops gate, and the burst warns (decision 1). An unknown or unreadable model gates: the rule fails closed.
+- **One list and one reading for both stacks:** `slow_cpu_models` and `runner_cpu_model` in `tests/load/lib.sh`. `latency_bounds <model> <the step's bounds elsewhere>` gives `report` for a listed model and the step's own bounds otherwise: `on` in compose-smoke, `steady` on kind's front door.
+- **The in-cluster Job is unchanged** (`LATENCY_BOUNDS=off`, `job_blocks`, #261).
+- `tests/load/check-thresholds.sh` proves each side for kind: on the listed model `report` (the front door's load and correctness thresholds, latency that cannot fail); on another model or an unknown one `steady`, with its gating steady bound and drops.
+
+**Why.** On the 7763 kind's steady load is at the edge of its bound, so the gate there says more about the runner than about the change. The same list keeps one rule for both stacks.
+
+### Alternatives considered
+
+- **Leave kind's bound gating on every runner and rerun.** Nothing changes, and a 7763 on kind can be red on correct code; a gate that turns green on a rerun stops being read.
+
+### Consequences
+
+- **What is lost:** on kind a slowdown of the steady load that lands on a 7763 passes with a warning; the next run on another runner catches it, and `compose-smoke` gates it on every model but the listed one.
+- The list now decides for both stacks: adding a model relaxes both, so it still needs runs that show it.
