@@ -116,7 +116,8 @@ Requirements are written as user stories with acceptance criteria. They are the 
 
 ### Editions
 
-- **E-1** As a creator, I can create an edition for my video, with a format, a price and a number of copies (1 to 10,000).
+- **E-1** As a creator, I can create an edition for my video, with a format, a price above zero and a number of copies (1 to 10,000).
+  - An edition is never free: every copy is paid for, and Payments refuses an amount of 0.
   - In the web app this is the video's own page in the studio, `/studio/videos/{id}`: its editions with their price, state and copies, and New edition. A draft's page says what the draft still waits for.
 - **E-2** As a creator, I can't change an edition's price or number of copies once its first copy is reserved. I can end the sale early, and the unsold copies are withdrawn.
   - The page offers Edit only until then and says since when the two are fixed. End sale asks first and says how many copies are withdrawn.
