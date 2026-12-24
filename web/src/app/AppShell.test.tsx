@@ -25,6 +25,16 @@ function answerSourdough(fake: FakeApi): void {
   fake.on('GET /api/videos/v1/editions', json([]));
 }
 
+const SUBSCRIPTIONS = 'GET /api/me/subscriptions';
+
+/** A channel of `GET /api/me/subscriptions`. */
+const following = (channelId: string, name: string) => ({
+  channelId,
+  slug: name.toLowerCase().replace(/ /g, '-'),
+  name,
+  avatarPath: null,
+});
+
 /** The API as the home page and the shell need it; `user` is what /auth/user answers. */
 function api(user: object): FakeApi {
   const fake = fakeApi();
@@ -170,23 +180,23 @@ describe('app shell', () => {
     expect(screen.getByRole('link', { name: 'newstore' })).toHaveAttribute('href', '/');
   });
 
-  it('Videos_is_the_current_link_on_the_home_page_and_on_a_video', async () => {
+  it('Home_is_the_current_link_on_the_home_page_and_on_a_video', async () => {
     answerSourdough(api(ann));
     const { router } = renderApp('/');
-    expect(await screen.findByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByTestId('nav-home')).toHaveAttribute('aria-current', 'page');
 
     // A video is one of the videos: the link stays current there.
     await router.navigate('/videos/v1');
     await screen.findByRole('heading', { level: 1, name: 'Sourdough' });
-    expect(screen.getByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('nav-home')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('studio-link')).not.toHaveAttribute('aria-current');
 
     await router.navigate('/nowhere');
     await screen.findByText('There is no such page.');
-    expect(screen.getByRole('link', { name: 'Videos' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('nav-home')).not.toHaveAttribute('aria-current');
   });
 
-  it('Studio_stays_current_on_a_videos_management_page_and_Videos_on_a_channel', async () => {
+  it('Studio_stays_current_on_a_videos_management_page_and_Home_on_a_channel', async () => {
     const fake = api(ann);
     // Whatever the two pages read: the test is about the shell's links, so every read gets an empty answer.
     fake.on('GET /api/me/videos', json([]));
@@ -201,17 +211,120 @@ describe('app shell', () => {
         videos: { items: [], page: 1, pageSize: 20, total: 0 },
       }),
     );
-    // Only the shell's own links: a page may have a link of the same name (a way back to the videos).
-    const nav = () => within(screen.getByRole('navigation', { name: 'Main' }));
     const { router } = renderApp('/studio/videos/v1');
 
-    await waitFor(() => expect(nav().getByTestId('studio-link')).toHaveAttribute('aria-current', 'page'));
-    expect(nav().getByRole('link', { name: 'Videos' })).not.toHaveAttribute('aria-current');
+    // The top bar's link and the menu's entry agree.
+    await waitFor(() => expect(screen.getByTestId('studio-link')).toHaveAttribute('aria-current', 'page'));
+    expect(screen.getByTestId('nav-studio')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('nav-home')).not.toHaveAttribute('aria-current');
 
-    // A channel is a list of videos: the Videos link is the current one there.
+    // A channel nobody follows here is a list of videos: Home is the current link there.
     await router.navigate('/channels/bakery');
-    await waitFor(() => expect(nav().getByRole('link', { name: 'Videos' })).toHaveAttribute('aria-current', 'page'));
-    expect(nav().getByTestId('studio-link')).not.toHaveAttribute('aria-current');
+    await waitFor(() => expect(screen.getByTestId('nav-home')).toHaveAttribute('aria-current', 'page'));
+    expect(screen.getByTestId('nav-studio')).not.toHaveAttribute('aria-current');
+  });
+
+  it('The_top_bar_keeps_studio_link_and_my_copies_link_on_a_desktop', async () => {
+    api(ann);
+    renderApp('/');
+
+    // tests/e2e clicks these by id at 1280 px: links in the top bar, each id once, never inside a menu.
+    const topBar = within(screen.getByRole('banner'));
+    expect(await topBar.findByTestId('user-name')).toHaveTextContent('Ann Lee');
+    expect(topBar.getByTestId('studio-link')).toHaveAttribute('href', '/studio');
+    expect(topBar.getByTestId('my-copies-link')).toHaveAttribute('href', '/me/copies');
+    expect(topBar.getByTestId('upload-link')).toHaveAttribute('href', '/studio');
+    expect(topBar.getByTestId('search')).toHaveAttribute('role', 'combobox');
+    expect(within(screen.getByRole('navigation', { name: 'Main' })).queryByTestId('studio-link')).toBeNull();
+  });
+
+  it('The_left_menu_has_its_own_ids_for_the_same_pages', async () => {
+    api(ann);
+    renderApp('/');
+
+    const menu = within(screen.getByRole('navigation', { name: 'Main' }));
+    expect(await menu.findByTestId('nav-studio')).toHaveAttribute('href', '/studio');
+    expect(menu.getByTestId('nav-home')).toHaveAttribute('href', '/');
+    expect(menu.getByTestId('nav-subscriptions')).toHaveAttribute('href', '/feed/subscriptions');
+    expect(menu.getByTestId('nav-my-copies')).toHaveAttribute('href', '/me/copies');
+  });
+
+  it('A_signed_out_viewer_sees_only_home_in_the_menu', async () => {
+    const fake = api({ isAuthenticated: false });
+    renderApp('/');
+
+    await screen.findByTestId('sign-in');
+    const menu = within(screen.getByRole('navigation', { name: 'Main' }));
+    expect(menu.getAllByRole('link')).toEqual([screen.getByTestId('nav-home')]);
+    expect(screen.queryByTestId('upload-link')).toBeNull();
+    // Nobody to ask about: the followed channels are a signed-in viewer's.
+    expect(fake.calls(SUBSCRIPTIONS)).toHaveLength(0);
+  });
+
+  it('Followed_channels_show_in_the_menu', async () => {
+    const fake = api(ann);
+    fake.on(SUBSCRIPTIONS, json({ items: [following('c2', 'North Window'), following('c3', 'Orbital Kitchen')] }));
+    const { router } = renderApp('/');
+
+    const channels = await screen.findAllByTestId('nav-channel');
+    // Named by the channel alone: the avatar's initials are decoration.
+    expect(channels[0]).toHaveAccessibleName('North Window');
+    expect(channels[1]).toHaveAccessibleName('Orbital Kitchen');
+    expect(channels[1]).toHaveAttribute('href', '/channels/orbital-kitchen');
+
+    // On a followed channel's page its entry is the current one, not Home.
+    fake.on(
+      'GET /api/channels/orbital-kitchen',
+      json({
+        id: 'c3',
+        name: 'Orbital Kitchen',
+        slug: 'orbital-kitchen',
+        description: '',
+        subscribers: 0,
+        videos: { items: [], page: 1, pageSize: 20, total: 0 },
+      }),
+    );
+    await router.navigate('/channels/orbital-kitchen');
+    await waitFor(() => expect(screen.getAllByTestId('nav-channel')[1]).toHaveAttribute('aria-current', 'page'));
+    expect(screen.getByTestId('nav-home')).not.toHaveAttribute('aria-current');
+  });
+
+  it('Community_down_hides_the_followed_channels_and_nothing_else', async () => {
+    const fake = api(ann);
+    fake.on(SUBSCRIPTIONS, problem(503, { title: 'The service is not available. Try again in a moment.' }));
+    renderApp('/');
+
+    await waitFor(() => expect(fake.calls(SUBSCRIPTIONS)).toHaveLength(1));
+    await screen.findByTestId('user-name');
+    expect(screen.queryByTestId('nav-channel')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    for (const id of ['nav-home', 'nav-subscriptions', 'nav-my-copies', 'nav-studio', 'studio-link', 'search']) {
+      expect(screen.getByTestId(id), id).toBeInTheDocument();
+    }
+  });
+
+  it('The_menu_folds_to_icons', async () => {
+    const fake = api(ann);
+    fake.on(SUBSCRIPTIONS, json({ items: [following('c2', 'North Window')] }));
+    const { user } = renderApp('/');
+    await screen.findByTestId('nav-channel');
+
+    const toggle = screen.getByTestId('menu-toggle');
+    const menu = screen.getByRole('navigation', { name: 'Main' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', menu.id);
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(menu).toHaveAttribute('data-folded');
+    // Icons only, each still named for a screen reader; the followed channels wait for the menu to open again.
+    expect(within(menu).getByRole('link', { name: 'Subscriptions' })).toBe(screen.getByTestId('nav-subscriptions'));
+    expect(screen.queryByTestId('nav-channel')).toBeNull();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByTestId('nav-channel')).toBeInTheDocument();
   });
 
   it('An_unknown_address_says_so', async () => {

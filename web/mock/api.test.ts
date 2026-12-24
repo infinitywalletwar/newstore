@@ -4,7 +4,9 @@ import type {
   CreatorEdition,
   Edition,
   EditionCopy,
+  FeedPage,
   MyEditions,
+  MySubscriptions,
   MyVideo,
   Order,
   PagedResult,
@@ -12,8 +14,9 @@ import type {
   UploadState,
   VideoSummary,
 } from '../src/api/models';
+import { VIDEO_CATEGORIES } from '../src/api/models.ts';
 import { respond, type Flag, type MockResponse } from './api.ts';
-import { createWorld } from './world.ts';
+import { createWorld, type MockCard } from './world.ts';
 
 function setup() {
   let now = Date.parse('2026-12-22T12:00:00Z');
@@ -676,5 +679,172 @@ describe('mock api', () => {
     expect((call(`GET /api/orders/${order.id}`).body as Order).status).toBe('Completed');
     expect(read('s-published-digital')).toMatchObject({ copiesHeld: 0, copiesSold: 1, revenue: 4.99 });
     expect(mine().totals).toEqual({ copiesSold: 60, revenue: 1264.62 });
+  });
+
+  // --- Phase 8a: Catalog's richer card and lists, and Community's calls ---
+
+  it('The_mock_answers_every_call_of_8a', () => {
+    const { call } = setup();
+    const list = (query: string) => (call(`GET /api/videos?${query}`).body as PagedResult<MockCard>).items;
+    const card = (id: string) => list(`ids=${id}`)[0]!;
+
+    // The card: v1 sells Digital at 4.99 (962 left), DVD at 19.99 and a sold-out USB run; v4 sells nothing.
+    expect(card('v1')).toMatchObject({
+      category: 'Food',
+      cheapestEdition: { format: 'Digital', price: 4.99, copiesLeft: 962 },
+      views: expect.any(Number),
+      likes: expect.any(Number),
+      rating: null,
+      ratingCount: 0,
+    });
+    expect(card('v4').cheapestEdition).toBeNull();
+    expect(card('v1')).not.toHaveProperty('tags');
+    expect(call('GET /api/videos/v1').body).toMatchObject({
+      tags: expect.any(Array),
+      channel: { slug: 'orbital-kitchen', subscribers: expect.any(Number) },
+    });
+
+    // The list's filters: ids in the order asked without what is not public, a category, on sale, a format.
+    expect(list('ids=v3,nope,v1,s-draft').map((v) => v.id)).toEqual(['v3', 'v1']);
+    expect(list('category=Food&pageSize=100').every((v) => v.category === 'Food')).toBe(true);
+    const onSale = list('onSale=true&pageSize=100');
+    expect(onSale.every((v) => v.cheapestEdition !== null)).toBe(true);
+    expect(onSale.map((v) => v.id)).not.toContain('v4');
+    const dvds = list('format=Dvd&pageSize=100').map((v) => v.id);
+    expect(dvds).toContain('v2');
+    expect(dvds).not.toContain('v3');
+    expect(list('pageSize=12')).toHaveLength(12);
+    // Catalog's ten categories, from the one list the app has (src/api/models.ts): each is a filter, anything else a 400.
+    for (const category of VIDEO_CATEGORIES) {
+      expect(call(`GET /api/videos?category=${encodeURIComponent(category)}`).status, category).toBe(200);
+    }
+    for (const query of ['category=Nope', 'format=Usb', 'sort=cheap', 'pageSize=101']) {
+      expect(call(`GET /api/videos?${query}`).status, query).toBe(400);
+    }
+
+    // The sorts: popular by views; scarce is on sale, the fewest copies left first (v2's last 2 DVDs); new by date.
+    const views = list('sort=popular&pageSize=100').map((v) => v.views);
+    expect(views).toEqual([...views].sort((a, b) => b - a));
+    const scarce = list('sort=scarce&pageSize=100');
+    expect(scarce[0]?.id).toBe('v2');
+    expect(scarce.every((v) => v.cheapestEdition !== null)).toBe(true);
+    const dates = list('sort=new').map((v) => Date.parse(v.publishedAt));
+    expect(dates).toEqual([...dates].sort((a, b) => b - a));
+
+    // A channel's page: its subscribers, and the on-sale filter.
+    const kitchen = call('GET /api/channels/orbital-kitchen?onSale=true').body as Required<ChannelPage>;
+    expect(kitchen.subscribers).toBeGreaterThan(0);
+    expect(kitchen.videos.items.length).toBeGreaterThan(0);
+    expect(kitchen.videos.items.every((v) => v.cheapestEdition !== null)).toBe(true);
+
+    // Related: the same channel first, never the video itself, at most 12; suggestions: titles that start with the text.
+    const related = call('GET /api/videos/v1/related').body as MockCard[];
+    expect(related.length).toBeGreaterThan(0);
+    expect(related.length).toBeLessThanOrEqual(12);
+    expect(related[0]?.channel.slug).toBe('orbital-kitchen');
+    expect(related.map((v) => v.id)).not.toContain('v1');
+    expect(call('GET /api/videos/nope/related').status).toBe(404);
+    expect(call('GET /api/search/suggest?q=SO').body).toEqual([
+      'Sourdough in Zero Gravity',
+      'Soldering Under a Microscope',
+    ]);
+    expect(call('GET /api/search/suggest?q=lo').body).toHaveLength(8);
+    expect(call('GET /api/search/suggest?q=s').body).toEqual([]);
+
+    // Community: the visitor follows three channels, v1's among them, and has no reaction yet.
+    expect(call('GET /api/videos/v1/me').body).toEqual({ reaction: null, subscribed: true });
+    const likes = card('v1').likes;
+    expect(call('PUT /api/videos/v1/reaction', { body: { value: 'like' } }).status).toBe(204);
+    expect(call('GET /api/videos/v1/me').body).toMatchObject({ reaction: 'like' });
+    expect(card('v1').likes).toBe(likes + 1);
+    expect(call('PUT /api/videos/v1/reaction', { body: { value: 'dislike' } }).status).toBe(204);
+    expect(card('v1').likes).toBe(likes);
+    expect(call('DELETE /api/videos/v1/reaction').status).toBe(204);
+    expect(call('GET /api/videos/v1/me').body).toMatchObject({ reaction: null });
+    expect(call('PUT /api/videos/v1/reaction', { body: { value: 'love' } }).status).toBe(400);
+    expect(call('PUT /api/videos/s-draft/reaction', { body: { value: 'like' } }).body).toMatchObject({
+      status: 404,
+      type: 'urn:newstore:problem:video-not-public',
+    });
+
+    // Subscriptions, by name; Tape Garden is followed and its count goes up; the own channel is refused.
+    const following = () => (call('GET /api/me/subscriptions').body as MySubscriptions).items;
+    expect(following().map((c) => c.name)).toEqual(['Long Take Archive', 'North Window', 'Orbital Kitchen']);
+    expect(following()[0]).toEqual({
+      channelId: 'c-long',
+      slug: 'long-take',
+      name: 'Long Take Archive',
+      avatarPath: null,
+    });
+    const subscribers = () => (call('GET /api/channels/tape-garden').body as Required<ChannelPage>).subscribers;
+    const before = subscribers();
+    expect(call('PUT /api/channels/c-tape/subscription').status).toBe(204);
+    expect(following().map((c) => c.slug)).toContain('tape-garden');
+    expect(subscribers()).toBe(before + 1);
+    expect(call('DELETE /api/channels/c-tape/subscription').status).toBe(204);
+    expect(subscribers()).toBe(before);
+    expect(call('PUT /api/channels/c-ada/subscription').body).toMatchObject({
+      status: 409,
+      type: 'urn:newstore:problem:own-channel',
+    });
+    expect(call('PUT /api/channels/nope/subscription').status).toBe(404);
+
+    // The feed: ids of the followed channels' videos, newest first, page by page until the cursor is null.
+    const ids: string[] = [];
+    let cursor: string | null = '';
+    do {
+      const page = call(`GET /api/me/feed?limit=20${cursor ? `&cursor=${cursor}` : ''}`).body as FeedPage;
+      expect(page.items.length).toBeLessThanOrEqual(20);
+      ids.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    const followed = new Set(['orbital-kitchen', 'north-window', 'long-take']);
+    expect(ids).toEqual(
+      list('pageSize=100')
+        .filter((v) => followed.has(v.channel.slug))
+        .map((v) => v.id),
+    );
+    expect(call('GET /api/me/feed?cursor=made-up').status).toBe(400);
+
+    // A view counts once per call here (the mock has no 30-minute window), signed out too.
+    const viewsBefore = card('v1').views;
+    expect(call('POST /api/videos/v1/views', { flags: ['signed-out'] }).status).toBe(202);
+    expect(card('v1').views).toBe(viewsBefore + 1);
+
+    // Everything but the view needs a session.
+    for (const route of ['GET /api/videos/v1/me', 'GET /api/me/subscriptions', 'GET /api/me/feed']) {
+      expect(call(route, { flags: ['signed-out'] }).status, route).toBe(401);
+    }
+  });
+
+  it('Community_down_fails_only_the_social_calls', () => {
+    const { call } = setup();
+    const down = (route: string, body?: unknown) => call(route, { flags: ['community-down'], body });
+
+    for (const route of [
+      'GET /api/videos/v1/me',
+      'PUT /api/videos/v1/reaction',
+      'DELETE /api/videos/v1/reaction',
+      'PUT /api/channels/c-tape/subscription',
+      'DELETE /api/channels/c-tape/subscription',
+      'GET /api/me/subscriptions',
+      'GET /api/me/feed',
+      'POST /api/videos/v1/views',
+    ]) {
+      expect(down(route, { value: 'like' }), route).toMatchObject({ status: 503, body: { status: 503 } });
+    }
+    // Catalog, the session and the rest of the visitor's own pages still answer.
+    for (const route of [
+      'GET /auth/user',
+      'GET /api/videos?q=&page=1',
+      'GET /api/videos/v1',
+      'GET /api/videos/v1/editions',
+      'GET /api/videos/v1/related',
+      'GET /api/search/suggest?q=so',
+      'GET /api/channels/orbital-kitchen?page=1',
+      'GET /api/me/copies',
+    ]) {
+      expect(down(route).status, route).toBe(200);
+    }
   });
 });

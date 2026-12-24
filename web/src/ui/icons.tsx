@@ -72,6 +72,15 @@ export const DiscIcon = icon(
     <path d="M12 6.5a5.5 5.5 0 0 1 5.5 5.5" />
   </>,
 );
+/** Three lines: the button that folds the menu. */
+export const MenuIcon = icon(<path d="M4 7h16M4 12h16M4 17h16" />);
+/** Stacked frames with a play mark: the subscriptions feed. */
+export const SubscriptionsIcon = icon(
+  <>
+    <rect x="3" y="8" width="18" height="12.5" rx="2.5" />
+    <path d="M6 5h12M8.5 2.25h7M10.5 11.5l4 2.75-4 2.75z" />
+  </>,
+);
 export const UploadIcon = icon(
   <path d="M12 16V4M7 9l5-5 5 5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />,
 );

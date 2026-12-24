@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
 import type { Edition, Order, VideoDetails } from '../../api/models';
+import { CARD_DEFAULTS } from '../../test/card-defaults';
 import { session } from '../../auth/session';
 import type { DeliveryFormProps } from '../../delivery/DeliveryForm';
 import { fakeApi, json, problem, type FakeApi } from '../../test/fake-api';
@@ -35,9 +36,11 @@ const video = (over: Partial<VideoDetails> = {}): VideoDetails => ({
   description: 'Bread',
   durationSeconds: 60,
   publishedAt: '2026-01-01T00:00:00Z',
-  channel: { id: 'c1', name: 'Bakery', slug: 'bakery' },
+  channel: { id: 'c1', name: 'Bakery', slug: 'bakery', subscribers: 0 },
   thumbnailUrl: null,
   playbackUrl: null,
+  tags: [],
+  ...CARD_DEFAULTS,
   ...over,
 });
 const edition = (over: Partial<Edition> = {}): Edition => ({
