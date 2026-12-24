@@ -129,6 +129,91 @@ public class EditionTests(ConditionalUpdateFixture fixture) : IClassFixture<Cond
         Assert.Equal(edition, await client.GetEditionAsync(edition.Id));
     }
 
+    /// <summary>
+    /// The prices of an edition nobody could pay for: Payments refuses an amount that is not positive. An edition is never
+    /// free (the owner's decision, 2026-12-24).
+    /// </summary>
+    public static TheoryData<string> PricesNotAboveZero => ["0", "-0.01"];
+
+    [Theory]
+    [MemberData(nameof(PricesNotAboveZero))]
+    public async Task Create_edition_with_a_price_not_above_0_returns_400(string price)
+    {
+        using var client = fixture.CreateClient();
+        var creator = Guid.NewGuid();
+        var video = Guid.NewGuid();
+        FakeCatalog.SetOwner(video, creator);
+
+        var response = await client.SendAsUserAsync(creator, HttpMethod.Post, "/editions", new
+        {
+            videoId = video,
+            format = "Digital",
+            price = decimal.Parse(price, CultureInfo.InvariantCulture),
+            copies = 5,
+        });
+
+        await AssertPriceRefusedAsync(response, "price must be greater than 0.");
+    }
+
+    [Fact]
+    public async Task Create_edition_with_the_smallest_price_returns_201()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.CreateClient();
+        var creator = Guid.NewGuid();
+        var video = Guid.NewGuid();
+        FakeCatalog.SetOwner(video, creator);
+
+        var response = await client.SendAsUserAsync(creator, HttpMethod.Post, "/editions", new
+        {
+            videoId = video,
+            format = "Digital",
+            price = 0.01m,
+            copies = 5,
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<EditionDto>(ct))!;
+        Assert.Equal(0.01m, (await client.GetEditionAsync(created.Id)).Price);
+    }
+
+    [Theory]
+    [MemberData(nameof(PricesNotAboveZero))]
+    public async Task Edit_with_a_price_not_above_0_returns_400(string price)
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync();
+
+        var response = await client.UpdateEditionAsync(edition.Id, price: decimal.Parse(price, CultureInfo.InvariantCulture));
+
+        await AssertPriceRefusedAsync(response, "price must be greater than 0.");
+        Assert.Equal(edition, await client.GetEditionAsync(edition.Id));
+    }
+
+    [Fact]
+    public async Task Edit_to_the_smallest_price_returns_200()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync();
+
+        var response = await client.UpdateEditionAsync(edition.Id, price: 0.01m);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(0.01m, (await response.Content.ReadFromJsonAsync<EditionDto>(ct))!.Price);
+        Assert.Equal(0.01m, (await client.GetEditionAsync(edition.Id)).Price);
+    }
+
+    /// <summary>A 400 validation problem whose one message at <c>price</c> is <paramref name="message"/>.</summary>
+    private static async Task AssertPriceRefusedAsync(HttpResponseMessage response, string message)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:validation", (await response.ReadProblemAsync()).Type);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        var errors = body.RootElement.GetProperty("errors").GetProperty("price").EnumerateArray().Select(e => e.GetString());
+        Assert.Equal([message], errors);
+    }
+
     [Fact]
     public async Task Unknown_edition_returns_404_problem()
     {
