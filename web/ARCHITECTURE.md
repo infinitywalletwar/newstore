@@ -205,6 +205,8 @@ The home page (`src/pages/home/`) is the reference for how a page is put togethe
 | Busy       | While an action is on its way its button is `loading` (disabled), so it cannot be sent twice.                                                         |
 | Stale      | While newer data loads behind what is shown, keep showing it (`placeholderData: keepPreviousData`) and dim it; never fall back to skeletons.          |
 
+An optimistic control (a like, Subscribe) is the exception to Busy: it stays enabled and shows the click at once, and its calls go out one at a time ("The data layer", Writes).
+
 ## Accessibility
 
 - **Keyboard:** everything works without a mouse, in the order it reads. Use `<button>` for an action and `<a>`/`<Link>` for a place; never a clickable `<div>`.
@@ -296,7 +298,7 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 | `wide-toggle`        | the wide mode button, in the player's bar                        | `aria-pressed`. From `lg` up: the player over both columns.                                                                    |
 | `next-countdown`     | "Up next in 5", over the player when it ends                     | Only when "Up next" has a card: opens the first one after 5 s. `role="status"`.                                                |
 | `next-cancel`        | Cancel, under the countdown                                      | Playing the video again cancels it too.                                                                                        |
-| `channel-link`       | the channel's name under the title: a link to `/channels/{slug}` |                                                                                                                                |
+| `channel-link`       | the channel's name under the title: a link to `/channels/{slug}` | Once in the channel row and once per "Up next" card: not unique on this page.                                                  |
 | `subscriber-count`   | "1.2K subscribers" under the channel's name                      | `channel.subscribers` of `GET /api/videos/{id}`; absent when Catalog does not send it.                                         |
 | `subscribe`          | Subscribe / Subscribed                                           | Optimistic. Absent on the viewer's own channel (`GET /api/me/channel`).                                                        |
 | `like`, `dislike`    | the two halves of the reaction pill                              | `aria-pressed`. Optimistic; pressing the pressed one takes it back.                                                            |
