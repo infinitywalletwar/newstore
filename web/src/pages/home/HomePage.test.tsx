@@ -270,7 +270,8 @@ describe('home page', () => {
     const asked = () => api.calls('GET /api/videos').filter((request) => request.search.has('sort'));
     expect(asked().map((request) => Object.fromEntries(request.search))).toEqual(
       expect.arrayContaining([
-        { onSale: 'true', sort: 'scarce', pageSize: '12' },
+        // "Almost sold out": an edition on sale with fewer than 10 copies left (the owner's decision, 2026-12-24).
+        { onSale: 'true', sort: 'scarce', copiesLeftUnder: '10', pageSize: '12' },
         { onSale: 'true', sort: 'new', pageSize: '12' },
         { sort: 'popular', pageSize: '12' },
       ]),
@@ -283,6 +284,25 @@ describe('home page', () => {
     await waitFor(() => expect(gridCalls(api).at(-1)?.search.get('q')).toBe('bread'));
     expect(screen.queryByTestId('shelf')).toBeNull();
     expect(asked()).toHaveLength(3);
+  });
+
+  it('Almost_sold_out_names_the_scarcest_edition_and_every_other_card_the_cheapest', async () => {
+    // One video, everywhere: Digital at 4.99 with 962 left, and its last 2 DVDs at 29.
+    const both = video('v1', {
+      cheapestEdition: { format: 'Digital', price: 4.99, copiesLeft: 962 },
+      scarcestEdition: { format: 'Dvd', price: 29, copiesLeft: 2 },
+    });
+    fakeApi().on('GET /api/videos', json(page([both])));
+    renderPage(<HomePage />);
+    await allThreeShelves();
+
+    const shelf = (id: string) => screen.getAllByTestId('shelf').find((s) => s.dataset.shelf === id)!;
+    const shopLine = (card: HTMLElement) =>
+      `${within(card).getByTestId('card-price').textContent} · ${within(card).getByTestId('card-copies-left').textContent}`;
+    expect(shopLine(within(shelf('scarce')).getByTestId('shelf-card'))).toBe('DVD 29.00 · 2 left');
+    expect(shopLine(within(shelf('new-editions')).getByTestId('shelf-card'))).toBe('Digital from 4.99 · 962 left');
+    expect(shopLine(within(shelf('popular')).getByTestId('shelf-card'))).toBe('Digital from 4.99 · 962 left');
+    expect(shopLine(screen.getByTestId('video-card'))).toBe('Digital from 4.99 · 962 left');
   });
 
   it('A_video_on_a_shelf_and_in_the_grid_is_one_video_card', async () => {

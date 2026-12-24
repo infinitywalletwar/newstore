@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 import type { VideoListParams } from '../../api/models';
 import { queries } from '../../api/queries';
-import { VideoCard } from '../../ui/VideoCard';
+import { VideoCard, type VideoCardEdition } from '../../ui/VideoCard';
 
 export interface ShelfSpec {
   /** `data-shelf`. */
@@ -10,11 +10,19 @@ export interface ShelfSpec {
   title: string;
   /** Which of Catalog's lists fills it. */
   params: VideoListParams;
+  /** Which edition its cards name: the cheapest unless given. */
+  edition?: VideoCardEdition;
 }
 
 /** The home page's shelves, in their order. */
 export const SHELVES = [
-  { id: 'scarce', title: 'Almost sold out', params: { onSale: true, sort: 'scarce' } },
+  // Fewer than 10 copies left, and the card names that scarcest edition (the owner's decision, 2026-12-24).
+  {
+    id: 'scarce',
+    title: 'Almost sold out',
+    params: { onSale: true, sort: 'scarce', copiesLeftUnder: 10 },
+    edition: 'scarcest',
+  },
   { id: 'new-editions', title: 'New editions', params: { onSale: true, sort: 'new' } },
   { id: 'popular', title: 'Popular this week', params: { sort: 'popular' } },
 ] as const satisfies readonly ShelfSpec[];
@@ -47,7 +55,7 @@ export function Shelf({ shelf }: { shelf: ShelfSpec }) {
           scroll padding as wide snaps a card to the heading's edge, not to the padding's. */}
       <ul className="-m-2 grid snap-x scroll-px-2 auto-cols-[16rem] grid-flow-col gap-x-5 overflow-x-auto p-2 sm:auto-cols-[18rem] *:snap-start">
         {data.items.map((video) => (
-          <VideoCard key={video.id} video={video} data-testid="shelf-card" />
+          <VideoCard key={video.id} video={video} edition={shelf.edition} data-testid="shelf-card" />
         ))}
       </ul>
     </section>

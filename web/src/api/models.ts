@@ -125,7 +125,10 @@ export const VIDEO_CATEGORIES = [
 ] as const;
 export type VideoCategory = (typeof VIDEO_CATEGORIES)[number];
 
-/** How Catalog orders `GET /api/videos` when asked: newest, most viewed in the last 7 days, fewest copies left. */
+/**
+ * How `GET /api/videos` can be asked to order: newest, most viewed in the last 7 days, fewest copies left. Catalog
+ * refuses `popular` with a 400 at `sort` until it has the views (A8).
+ */
 export type VideoSort = 'new' | 'popular' | 'scarce';
 
 /**
@@ -139,6 +142,8 @@ export type VideoListParams = {
   category?: string;
   onSale?: boolean;
   format?: EditionFormat;
+  /** Only videos with an edition on sale that has fewer copies left than this, 1 to 10,000: so the scarcest has fewer. */
+  copiesLeftUnder?: number;
   ids?: string[];
   sort?: VideoSort;
 };

@@ -78,6 +78,29 @@ describe('video card', () => {
     expect(within(card).getByTestId('card-copies-left')).toHaveTextContent('3 left');
   });
 
+  it('A_card_names_its_scarcest_edition_when_asked', () => {
+    // v1 sells Digital at 4.99 with 962 left and its last 2 DVDs at 29: the cheapest and the scarcest differ.
+    const both: VideoSummary = {
+      ...video,
+      cheapestEdition: { format: 'Digital', price: 4.99, copiesLeft: 962 },
+      scarcestEdition: { format: 'Dvd', price: 29, copiesLeft: 2 },
+    };
+    renderPage(
+      <ul>
+        <VideoCard video={both} />
+        <VideoCard video={{ ...both, id: 'v2' }} edition="scarcest" data-testid="shelf-card" />
+      </ul>,
+    );
+
+    const cheapest = screen.getByTestId('video-card');
+    expect(within(cheapest).getByTestId('card-price')).toHaveTextContent('Digital from 4.99');
+    expect(within(cheapest).getByTestId('card-copies-left')).toHaveTextContent('962 left');
+    // One edition, not the start of a range of prices: no "from".
+    const scarcest = screen.getByTestId('shelf-card');
+    expect(within(scarcest).getByTestId('card-price')).toHaveTextContent(/^DVD 29\.00$/);
+    expect(within(scarcest).getByTestId('card-copies-left')).toHaveTextContent('2 left');
+  });
+
   it('A_card_without_an_edition_shows_no_price', () => {
     const card = renderCard({ ...video, views: 1, cheapestEdition: null });
 
