@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using NewStore.Delivery.Shipments;
 
@@ -14,10 +15,9 @@ public sealed class DeliveryStartupTests(DeliveryFixture delivery, OtherWarehous
     {
         using var client = delivery.CreateClient();
 
-        var ready = await client.GetAsync("/health/ready", Ct);
+        // Waits, because the topics check is Unhealthy until the topic creator has made the topics in the background (#294).
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
 
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
-        Assert.Equal("Healthy", await ready.Content.ReadAsStringAsync(Ct));
         var tables = await delivery.QueryAsync(db => db.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public'")
             .ToListAsync(Ct));

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 
 using NewStore.Delivery.Courier;
@@ -158,10 +159,11 @@ public sealed class RunningCourierTests(RunningCourierFixture courier) : IClassF
     public async Task Courier_role_serves_no_api()
     {
         var shipments = await courier.BuyerClient(Guid.NewGuid()).GetAsync(new Uri("/me/shipments", UriKind.Relative), TestContext.Current.CancellationToken);
-        var ready = await courier.CreateClient().GetAsync(new Uri("/health/ready", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, shipments.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        // No API, but a ready pod. It waits, because the topics check is Unhealthy until the topics exist (#294).
+        using var client = courier.CreateClient();
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
     }
 }
 

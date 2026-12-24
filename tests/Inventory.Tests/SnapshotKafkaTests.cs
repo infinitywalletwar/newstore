@@ -3,6 +3,8 @@ using System.Text;
 
 using Confluent.Kafka;
 
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 using NewStore.Contracts.Inventory;
 using NewStore.Messaging.Kafka;
 
@@ -19,6 +21,8 @@ public sealed class SnapshotKafkaTests(ConditionalUpdateFixture fixture, KafkaSe
     [Fact]
     public async Task Snapshot_reaches_Kafka()
     {
+        // The topic creator makes inventory.editions in the background (#294), and Consume throws on a topic that does not exist yet.
+        await fixture.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
         using var client = fixture.CreateClient();
         var edition = await client.CreateEditionAsync();
 

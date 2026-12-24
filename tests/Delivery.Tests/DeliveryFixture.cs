@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -76,7 +77,12 @@ public class DeliveryFixture(PostgresServer postgres, KafkaServer kafka) : NewSt
             MigrateBeforeStart<DeliveryDbContext>();
         }
 
-        _ = Services; // starts the app now, so its topics exist and its consumer has joined before a test publishes
+        _ = Services; // starts the app now
+
+        // The topic creator makes the topics in the background (#294), and tests read delivery.positions directly, which fails on a
+        // topic that does not exist yet. Its check turns Healthy once it has made them. The consumers subscribe after that and start a
+        // new group at the earliest offset, so a message a test publishes before they have joined is still read.
+        await Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
