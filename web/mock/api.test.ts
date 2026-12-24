@@ -868,4 +868,36 @@ describe('mock api', () => {
       expect(down(route).status, route).toBe(200);
     }
   });
+
+  // --- Catalog as A9 built it (src/Services/Catalog/Videos/) ---
+
+  it('A_card_carries_its_cheapest_and_its_scarcest_edition_and_a_videos_details_neither', () => {
+    const { call, world } = setup();
+    const list = (query: string) => (call(`GET /api/videos?${query}`).body as PagedResult<MockCard>).items;
+    const card = (id: string) => list(`ids=${id}`)[0]!;
+
+    // Of the editions on sale, the lowest price and the fewest copies left. v1 sells Digital at 4.99 (962 left), DVD at
+    // 19.99 (37 left) and a sold-out USB run; v2 sells Digital at 4.99 (1,000 left) and the last 2 DVDs at 29.
+    expect(card('v1')).toMatchObject({
+      cheapestEdition: { format: 'Digital', price: 4.99, copiesLeft: 962 },
+      scarcestEdition: { format: 'Dvd', price: 19.99, copiesLeft: 37 },
+    });
+    expect(card('v2').scarcestEdition).toEqual({ format: 'Dvd', price: 29, copiesLeft: 2 });
+    // Nothing on sale: both are null, on every card, never absent.
+    expect(card('v4')).toMatchObject({ cheapestEdition: null, scarcestEdition: null });
+    expect(list('pageSize=100').every((v) => v.scarcestEdition !== undefined)).toBe(true);
+    // Among equally scarce editions, the cheaper (VideoQueries.WithEditionsAsync).
+    const onSale = { copiesTotal: 10, copiesLeft: 5, onSale: true };
+    world.editions.set('v3', [
+      { id: 'v3-digital', format: 'Digital', price: 6.5, ...onSale },
+      { id: 'v3-dvd', format: 'Dvd', price: 9, ...onSale },
+    ]);
+    expect(card('v3').scarcestEdition).toEqual({ format: 'Digital', price: 6.5, copiesLeft: 5 });
+
+    // A video's details carry no edition (Catalog's `VideoDetails`): its page reads them from `/editions`.
+    const details = call('GET /api/videos/v1').body;
+    expect(details).toMatchObject({ category: 'Food', tags: ['cooking', 'space'] });
+    expect(details).not.toHaveProperty('cheapestEdition');
+    expect(details).not.toHaveProperty('scarcestEdition');
+  });
 });

@@ -86,15 +86,14 @@ describe('video card', () => {
     expect(within(card).queryByTestId('card-copies-left')).toBeNull();
   });
 
-  it('A_card_from_a_catalog_before_phase_8a_shows_no_count_and_no_price', () => {
-    // Until A9 and A8 reach the running Catalog its cards come without them (optional in models.ts): the card must not
+  it('A_card_without_the_counts_shows_no_count', () => {
+    // Until A8 reaches the running Catalog its cards come without the counts (optional in models.ts): the card must not
     // break, nor show a made-up zero.
-    const { category: _c, cheapestEdition: _e, views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
+    const { views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
     const card = renderCard(older);
 
     expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
     expect(within(card).queryByTestId('card-views')).toBeNull();
-    expect(within(card).queryByTestId('card-price')).toBeNull();
   });
 });
 

@@ -44,7 +44,7 @@ export function VideoCard({
   channelLink = true,
   'data-testid': testId = 'video-card',
 }: VideoCardProps) {
-  // Absent until Catalog sends Phase 8a's fields (models.ts): no count and no price then, never a zero that was not sent.
+  // `views` is absent until Catalog sends the counts (models.ts): no count then, never a zero that was not sent.
   const { views, cheapestEdition: edition } = video;
   // One structure for both layouts (ARCHITECTURE.md, "Responsive"): the side layout restyles it from `lg` up.
   const side = layout === 'side';

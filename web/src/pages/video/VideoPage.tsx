@@ -253,11 +253,14 @@ function About({ video, own, social }: { video: VideoDetails; own: boolean | und
  */
 const FOLD_AFTER = { characters: 240, lines: 3 };
 
-/** The views, the date, the category and the tags (each when Catalog sends it), then the description. */
+/** The views (when Catalog sends them), the date, the category and the tags, then the description. */
 function Description({ video }: { video: VideoDetails }) {
   const [open, setOpen] = useState(false);
   const textId = useId();
-  const { views, category, tags = [], description } = video;
+  const { views, category, description } = video;
+  // Catalog caches a video's details for up to 60 s, so just after a deployment an answer can come from an entry
+  // written before the field existed, with `"tags": null`. A default in the destructuring would let null through.
+  const tags = video.tags ?? [];
   const long = description.length > FOLD_AFTER.characters || description.split('\n').length > FOLD_AFTER.lines;
   return (
     <Card className="mt-6">

@@ -19,10 +19,11 @@ import {
   shipmentSummary,
   shipments,
   uploadSummary,
+  videoDetails,
   videoSummary,
+  type CatalogVideo,
   type MockEdition,
   type MockOrder,
-  type MockVideoDetails,
   type World,
 } from './world.ts';
 
@@ -153,7 +154,7 @@ const MAX_SUBSCRIPTIONS = 1_000;
  * Catalog's `GET /videos` (Phase 8a): the videos that pass every filter given, in the order asked, or the validation
  * problem's messages. `ids` answers those cards in the order asked, as one page, without `page` and `sort`.
  */
-function listVideos(world: World, query: URLSearchParams): MockVideoDetails[] | { errors: Record<string, string[]> } {
+function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { errors: Record<string, string[]> } {
   const errors: Record<string, string[]> = {};
   const category = query.get('category');
   const format = query.get('format');
@@ -198,7 +199,7 @@ function listVideos(world: World, query: URLSearchParams): MockVideoDetails[] | 
 }
 
 /** Catalog's `GET /videos/{id}/related`: the same channel, newest first, then the same category by views; 12 at most. */
-function relatedVideos(world: World, video: MockVideoDetails): MockVideoDetails[] {
+function relatedVideos(world: World, video: CatalogVideo): CatalogVideo[] {
   const others = catalogVideos(world).filter((v) => v.id !== video.id);
   const sameChannel = others.filter((v) => v.channel.id === video.channel.id);
   const sameCategory = others
@@ -460,7 +461,7 @@ const ROUTES: [string, Handler][] = [
     'GET /api/videos/:id',
     (_request, [id], world) => {
       const video = catalogVideos(world).find((v) => v.id === id);
-      return video ? json(video) : notFound('Video not found.');
+      return video ? json(videoDetails(video)) : notFound('Video not found.');
     },
   ],
   [

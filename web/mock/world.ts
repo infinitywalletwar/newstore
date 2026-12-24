@@ -1,10 +1,10 @@
 import type {
   Channel,
-  CheapestEdition,
   CreatorEdition,
   Edition,
   EditionCopy,
   EditionFormat,
+  EditionOnSale,
   MyCopy,
   MyEdition,
   MyEditions,
@@ -183,21 +183,24 @@ export interface MockEdition extends CreatorEdition {
   createdAt: string;
 }
 
-/** The fields Phase 8a adds to a card, optional in src/api/models.ts until the running Catalog sends them. */
-type Phase8aFields = 'category' | 'cheapestEdition' | 'views' | 'likes' | 'rating' | 'ratingCount';
+/** Phase 8a's counts, optional in src/api/models.ts until the running Catalog sends them (A8 part 2). */
+type CountFields = 'views' | 'likes' | 'rating' | 'ratingCount';
 
-/** A card as the mock sends it. The mock plays Catalog after Phase 8a's A9 and A8, so every Phase 8a field is there. */
-export type MockCard = VideoSummary & Required<Pick<VideoSummary, Phase8aFields>>;
+/** A card as the mock sends it. The mock plays Catalog after Phase 8a's A8 too, so the counts are there. */
+export type MockCard = VideoSummary & Required<Pick<VideoSummary, CountFields>>;
 
-/** A video's page as the mock sends it: the card's fields, the tags and the channel's subscribers, all there. */
+/** A video's page as the mock sends it: the counts and the channel's subscribers too, and no edition. */
 export type MockVideoDetails = VideoDetails &
-  Required<Pick<VideoDetails, Phase8aFields | 'tags'>> & { channel: { subscribers: number } };
+  Required<Pick<VideoDetails, CountFields>> & { channel: { subscribers: number } };
+
+/** A published video as Catalog reads it to answer: its page, and the two editions its card names. */
+export type CatalogVideo = MockVideoDetails & Pick<VideoSummary, 'cheapestEdition' | 'scarcestEdition'>;
 
 /**
  * A published video of another creator as the mock keeps it. What changes while the mock runs is worked out when it
- * is read (`catalogVideos`): its channel's name and subscribers, its cheapest edition on sale and its counts.
+ * is read (`catalogVideos`): its channel's name and subscribers, its editions on sale and its counts.
  */
-export interface MockVideo extends Omit<MockVideoDetails, 'channel' | Exclude<Phase8aFields, 'category'>> {
+export interface MockVideo extends Omit<MockVideoDetails, 'channel' | CountFields> {
   channel: Channel;
 }
 
@@ -492,7 +495,7 @@ export function createWorld(now: () => number = Date.now): World {
 // --- Catalog: the public side. What the visitor published in the studio is part of it. ---
 
 /** Every published video, newest first: the other creators' and the visitor's own published ones. */
-export function catalogVideos(world: World): MockVideoDetails[] {
+export function catalogVideos(world: World): CatalogVideo[] {
   const own = world.myVideos.flatMap((video): MockVideo[] =>
     video.status === 'Published' && video.publishedAt
       ? [
@@ -515,14 +518,17 @@ export function catalogVideos(world: World): MockVideoDetails[] {
     .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
 }
 
-/** A video as Catalog answers it now: its channel as it is (Edit channel can rename Ada's), its edition, its counts. */
-function catalogVideo(world: World, video: MockVideo): MockVideoDetails {
+/** A video as Catalog answers it now: its channel as it is (Edit channel can rename Ada's), its editions, its counts. */
+function catalogVideo(world: World, video: MockVideo): CatalogVideo {
   const channel = world.channels.find((c) => c.id === video.channel.id) ?? video.channel;
   const { views, likes } = world.stats.get(video.id) ?? { views: 0, likes: 0 };
+  const onSale = editionsOnSale(world, video.id);
   return {
     ...video,
     channel: { ...channelRef(channel), subscribers: world.subscribers.get(channel.id) ?? 0 },
-    cheapestEdition: cheapestEdition(world, video.id),
+    cheapestEdition: onSale[0] ?? null,
+    // The fewest copies left, then the cheaper (Catalog's `VideoQueries.WithEditionsAsync`).
+    scarcestEdition: [...onSale].sort((a, b) => a.copiesLeft - b.copiesLeft || a.price - b.price)[0] ?? null,
     views,
     likes,
     // No reviews before Phase 8b.
@@ -538,19 +544,23 @@ export const videoSummary = ({
   tags: _tags,
   channel,
   ...summary
-}: MockVideoDetails): MockCard => ({ ...summary, channel: channelRef(channel) });
+}: CatalogVideo): MockCard => ({ ...summary, channel: channelRef(channel) });
+
+/** A video's page: no edition, which the page reads from `/editions` (Catalog's `VideoDetails`). */
+export const videoDetails = ({
+  cheapestEdition: _cheapest,
+  scarcestEdition: _scarcest,
+  ...details
+}: CatalogVideo): MockVideoDetails => details;
 
 const isEditionFormat = (format: string): format is EditionFormat =>
   (EDITION_FORMATS as readonly string[]).includes(format);
 
-/** The on-sale edition with the lowest price, among the formats Inventory sells, or null. */
-function cheapestEdition(world: World, videoId: string): CheapestEdition | null {
-  for (const { onSale, format, price, copiesLeft } of editionsOf(world, videoId)) {
-    if (onSale && isEditionFormat(format)) {
-      return { format, price, copiesLeft };
-    }
-  }
-  return null;
+/** A video's editions on sale as a card names them, among the formats Inventory sells, cheapest first. */
+function editionsOnSale(world: World, videoId: string): EditionOnSale[] {
+  return editionsOf(world, videoId).flatMap(({ onSale, format, price, copiesLeft }) =>
+    onSale && isEditionFormat(format) ? [{ format, price, copiesLeft }] : [],
+  );
 }
 
 /** Catalog's copy of an Inventory edition (`EditionView`): on sale while the sale has not ended and a copy is left. */
