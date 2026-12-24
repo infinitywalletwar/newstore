@@ -111,6 +111,8 @@ public sealed class CategoryTests(SeededCatalogAppFactory factory, PostgresServe
         var channelId = Guid.NewGuid();
         var oldVideo = Guid.NewGuid();
         var oldCodesVideo = Guid.NewGuid();
+        // One of the sample catalog's fixed ids (Pixel Forge's first video): the migration gives a seeded stack its categories.
+        var sampleVideo = Guid.Parse("00000000-0000-7000-8001-000000000031");
 
         // The database as A3 left it, with a video in it.
         await migrator.MigrateAsync("20261223230429_Snapshots", Ct);
@@ -119,7 +121,8 @@ public sealed class CategoryTests(SeededCatalogAppFactory factory, PostgresServe
             INSERT INTO channels (id, creator_id, name, slug, description, created_at)
             VALUES ({channelId}, {Guid.NewGuid()}, 'Old', 'old-channel', '', now());
             INSERT INTO videos (id, channel_id, title, description, duration_seconds, status, created_at, published_at)
-            VALUES ({oldVideo}, {channelId}, 'Lighthouse keeping', '', 60, 'Published', now(), now());
+            VALUES ({oldVideo}, {channelId}, 'Lighthouse keeping', '', 60, 'Published', now(), now()),
+                   ({sampleVideo}, {channelId}, 'Lighthouse tilemaps', '', 60, 'Published', now(), now());
             """, Ct);
 
         await migrator.MigrateAsync(null, Ct);
@@ -135,8 +138,9 @@ public sealed class CategoryTests(SeededCatalogAppFactory factory, PostgresServe
             .OrderBy(v => v.Title)
             .Select(v => new { v.Id, v.Category, v.Tags, Found = v.SearchVector.Matches(EF.Functions.WebSearchToTsQuery("simple", "lighthouse")) })
             .ToListAsync(Ct);
-        Assert.Equal([oldVideo, oldCodesVideo], rows.Select(r => r.Id));
-        Assert.All(rows, r => Assert.Equal((VideoCategories.Other, 0, true), (r.Category, r.Tags.Count, r.Found)));
+        Assert.Equal([oldVideo, oldCodesVideo, sampleVideo], rows.Select(r => r.Id));
+        Assert.Equal([VideoCategories.Other, VideoCategories.Other, "Gaming"], rows.Select(r => r.Category));
+        Assert.All(rows, r => Assert.Equal((0, true), (r.Tags.Count, r.Found)));
     }
 
     private static async Task<PagedResult<VideoSummary>> SearchAsync(HttpClient client, string q) =>
