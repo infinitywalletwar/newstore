@@ -6,7 +6,8 @@ import { session } from '../../auth/session';
 import { formatCount } from '../../ui/format';
 import { Notice } from '../../ui/Notice';
 import { ThumbDownIcon, ThumbUpIcon } from './icons';
-import { useOptimisticWrite, type Social } from './social';
+import { useOptimisticWrite, writeScope } from '../../social/use-optimistic-write';
+import type { Social } from './social';
 
 const likeOf = (reaction: Reaction | null) => (reaction === 'like' ? 1 : 0);
 
@@ -27,7 +28,7 @@ const HALF =
 export function Reactions({ videoId, likes, social }: { videoId: string; likes: number | undefined; social: Social }) {
   const queryClient = useQueryClient();
   const write = useOptimisticWrite<Reaction | null>({
-    scope: `reaction:${videoId}`,
+    scope: writeScope.reaction(videoId),
     send: (to) => (to ? api.videos.setReaction(videoId, to) : api.videos.removeReaction(videoId)),
     confirm: (to) => {
       // Catalog's count includes the reaction the server held before, which is the one in `me`.

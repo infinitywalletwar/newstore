@@ -9,7 +9,8 @@ import { Button } from '../../ui/Button';
 import { formatCount } from '../../ui/format';
 import { CheckIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
-import { useOptimisticWrite, type Social } from './social';
+import { useOptimisticWrite, writeScope } from '../../social/use-optimistic-write';
+import type { Social } from './social';
 
 export interface ChannelRowProps {
   videoId: string;
@@ -28,7 +29,7 @@ export interface ChannelRowProps {
 export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
   const queryClient = useQueryClient();
   const write = useOptimisticWrite<boolean>({
-    scope: `subscription:${channel.id}`,
+    scope: writeScope.subscription(channel.id),
     send: (to) => (to ? api.channels.subscribe(channel.id) : api.channels.unsubscribe(channel.id)),
     confirm: (to) =>
       queryClient.setQueryData(queries.videoMe(videoId).queryKey, (me) => me && { ...me, subscribed: to }),
