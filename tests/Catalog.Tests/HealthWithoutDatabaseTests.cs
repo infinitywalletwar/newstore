@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Sockets;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using OpenTelemetry.Trace;
 
@@ -27,6 +28,9 @@ public class HealthWithoutDatabaseTests(KafkaServer kafka)
         var ct = TestContext.Current.CancellationToken;
         await using var factory = FactoryFor(RefusedDatabase);
         using var client = factory.CreateClient();
+        // Readiness is also Unhealthy until the topics exist (#294). Kafka is up, so wait for that check first: the 503 below is then
+        // not the topics'.
+        await factory.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
 
         var response = await client.GetAsync("/health/ready", ct);
 
@@ -61,6 +65,8 @@ public class HealthWithoutDatabaseTests(KafkaServer kafka)
         await using var factory = FactoryFor(
             $"Host=127.0.0.1;Port={port};Database=catalog;Username=catalog;Password=catalog;Timeout=30;SSL Mode=Disable");
         using var client = factory.CreateClient();
+        // As above: the topics first, so the 503 is the hanging database's (#294). This runs the topics check alone, not the database's.
+        await factory.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
 
         var stopwatch = Stopwatch.StartNew();
         var response = await client.GetAsync("/health/ready", ct);

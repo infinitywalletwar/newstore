@@ -1,5 +1,7 @@
 using System.Net;
 
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 namespace NewStore.Orders.Tests;
 
 /// <summary>Orders' real warm-up (JwtBearer metadata, the service token, one call to Inventory) against the stubs.</summary>
@@ -20,13 +22,15 @@ public class OrdersWarmUpTests(PostgresServer postgres, KafkaServer kafka)
         });
         await app.InitializeAsync();
         using var client = app.CreateClient();
+        // Readiness is also Unhealthy until the topics exist (#294). Kafka is up, so wait for that check first: the 503 below is then
+        // the warm-up's.
+        await app.Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/health/ready", ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live", ct)).StatusCode);
 
         release.Set();
-        await OrdersFixture.WaitAsync(
-            async () => (await client.GetAsync("/health/ready", ct)).StatusCode == HttpStatusCode.OK, "readiness after the warm-up");
+        await client.WaitForReadinessAsync(HealthStatus.Healthy);
 
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live", ct)).StatusCode);
         Assert.Single(app.Inventory.Handler.Requests, r => r.RequestUri!.AbsolutePath == "/health/live");
