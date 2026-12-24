@@ -10,6 +10,7 @@ import { check, sleep } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
 import { BUYER_PASSWORD, createUsers, ensureK6Client, getPasswordPolicy, passwordToken, setPasswordPolicy } from './keycloak.js';
+import { expectStatus, logUnexpected } from './unexpected.js';
 
 // Compose passes the container URLs (compose.load.yaml); the defaults are the Mac's published ports.
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8100';
@@ -227,12 +228,14 @@ function call(method, path, body, name, token) {
   const res = http.request(method, `${BASE_URL}${path}`, body === null ? null : JSON.stringify(body), { headers, tags: { name } });
   if (res.status >= 500) {
     serverErrors.add(1);
+    logUnexpected(res, name);
   }
   return res;
 }
 
 function createEdition(creatorToken, copies = COPIES) {
   const res = call('POST', '/api/editions', { videoId: VIDEO_ID, format: 'Digital', price: 9.99, copies }, 'create-edition', creatorToken);
+  expectStatus(res, 'create-edition', 201);
   check(res, { 'edition created': (r) => r.status === 201 });
   return res.json('id');
 }
@@ -285,12 +288,14 @@ function pay(orderId, token) {
 // A winner's way: pay at FakePay's test endpoint, then poll until Completed. Returns the copy number, or null.
 function payAndWait(orderId, token) {
   const paid = pay(orderId, token);
+  expectStatus(paid, 'pay', 200);
   check(paid, { 'pay is 200': (r) => r.status === 200 });
   if (paid.status !== 200) {
     return null;
   }
   const sessionId = paid.json('checkoutUrl').split('/').pop();
   const card = http.post(`${FAKEPAY_URL}/test/sessions/${sessionId}/pay`, null, { tags: { name: 'fakepay-pay' } });
+  expectStatus(card, 'fakepay-pay', 204);
   check(card, { 'fakepay pay is 204': (r) => r.status === 204 });
 
   // Every 500 ms for up to 60 s.
@@ -321,6 +326,7 @@ export function lastCopy(data) {
   } else if (order.status === 409 && order.json('type') === 'urn:newstore:problem:sold-out') {
     soldOut.add(1);
   } else {
+    logUnexpected(order, 'reserve');
     check(order, { 'order is 201 or 409 sold-out': () => false });
   }
 }
@@ -334,12 +340,14 @@ export function expiry(data) {
   // The holder never pays. Its order stays Reserved with a past reservedUntil until a Pay heals it (ADR 0017), so the proof
   // that the copy is back on sale is the new buyer's 201 and the numbers 1..10 in teardown, not the old order's status.
   const held = buy(data.second, holderToken);
+  expectStatus(held, 'reserve', 201);
   check(held, { 'expiry: the hold is 201': (r) => r.status === 201 });
 
   // TTL + sweep + margin.
   sleep(EXPIRY_WAIT_SECONDS);
 
   const again = buy(data.second, buyerToken);
+  expectStatus(again, 'reserve', 201);
   check(again, { 'expiry: a new buyer after expiry gets 201': (r) => r.status === 201 });
   if (again.status === 201) {
     const number = payAndWait(again.json('id'), buyerToken);
@@ -364,6 +372,7 @@ export function steady(data) {
   const edition = data.steady[(exec.vu.idInTest + steadyTurn++) % STEADY_EDITIONS];
   steadyVuTurns.add(steadyTurn);
   const order = call('POST', '/api/orders', { editionId: edition }, 'reserve-steady', steadyToken);
+  expectStatus(order, 'reserve-steady', 201);
   check(order, { 'steady: the buy is 201': (r) => r.status === 201 });
 }
 
