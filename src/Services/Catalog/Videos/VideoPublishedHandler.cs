@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 
+using NewStore.Catalog.Snapshots;
 using NewStore.Contracts.Media;
 using NewStore.Messaging;
 
@@ -9,10 +10,11 @@ namespace NewStore.Catalog.Videos;
 /// <summary>
 /// Turns a draft into a published video when Media says its files are ready (ADR 0019). One UPDATE, guarded by the
 /// status: it changes a draft and nothing else, so a second <see cref="VideoPublished"/> for the same video (a new
-/// message id, which the inbox lets through) cannot move a published video to other files or another time.
+/// message id, which the inbox lets through) cannot move a published video to other files or another time, and enqueues no
+/// snapshot.
 /// </summary>
 public sealed partial class VideoPublishedHandler(
-    CatalogDbContext db, HybridCache cache, ILogger<VideoPublishedHandler> logger)
+    CatalogDbContext db, IOutbox outbox, HybridCache cache, TimeProvider time, ILogger<VideoPublishedHandler> logger)
     : IIntegrationEventHandler<VideoPublished>
 {
     public async Task HandleAsync(VideoPublished integrationEvent, CancellationToken cancellationToken)
@@ -29,7 +31,8 @@ public sealed partial class VideoPublishedHandler(
                 published_at = {integrationEvent.OccurredAt.ToUniversalTime()},
                 duration_seconds = {integrationEvent.DurationSeconds},
                 playlist_path = {integrationEvent.PlaylistPath},
-                thumbnail_path = {integrationEvent.ThumbnailPath}
+                thumbnail_path = {integrationEvent.ThumbnailPath},
+                version = version + 1
             WHERE id = {integrationEvent.VideoId} AND status = 'Draft'
             """,
             cancellationToken);
@@ -46,6 +49,9 @@ public sealed partial class VideoPublishedHandler(
             AlreadyPublished(logger, integrationEvent.VideoId, integrationEvent.UploadId);
             return;
         }
+
+        // The dispatcher's SaveChangesAsync writes the outbox row, and its commit makes it visible with the inbox row (ADR 0042).
+        await CatalogSnapshots.EnqueueVideoAsync(db, outbox, integrationEvent.VideoId, time.GetUtcNowToMicrosecond(), cancellationToken);
 
         // The video page and its channel's pages may hold the draft's answer (a 404 is removed at once, a channel
         // page is not). Tags drop them; one cached in the race between this and the commit expires within 60 seconds (ADR 0009).
