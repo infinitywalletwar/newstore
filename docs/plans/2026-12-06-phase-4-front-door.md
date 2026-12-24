@@ -686,7 +686,7 @@ Branch `phase-4/rate-limiting`. No Compose stack. Read: topic 02 (rate limiting)
 
 `RateLimitingTests`, on `GatewayHarness`. Each test sets small limits and a period of one hour, so nothing comes back during the test, unless it says otherwise.
 - `Request_over_the_limit_is_a_429_problem_with_retry_after`: `General:TokenLimit = 3`. The fourth `GET /api/videos` is 429, `application/problem+json`, type `urn:newstore:problem:too-many-requests`, with a `Retry-After` of at least 1; the stub received three requests.
-- `Tokens_come_back`: `TokenLimit = 1`, `TokensPerPeriod = 1`, `ReplenishmentPeriod = 00:00:01`. A second call at once is 429; after 1.5 s a call passes.
+- `Tokens_come_back`: `TokenLimit = 1`, `TokensPerPeriod = 1`, `ReplenishmentPeriod = 00:00:05`. A second call at once is 429; a poll then finds a call that passes, no sooner than 5 s after the first. (The period was `00:00:01` until #220: a slow CI runner took longer than that between the first two calls.)
 - `Two_users_have_separate_limits`.
 - `Signed_in_user_is_limited_by_sub_whatever_the_address` (Review Focus 3): one user's requests from two forwarded addresses share one bucket.
 - `Anonymous_requests_are_limited_by_the_forwarded_address`: two addresses behind the trusted proxy have a bucket each; one address shares its bucket.

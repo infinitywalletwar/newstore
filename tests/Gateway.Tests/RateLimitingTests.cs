@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -43,27 +44,34 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     [Fact]
     public async Task Tokens_come_back()
     {
+        // One token, which comes back one period after the first request takes it. The limiters read the real clock and take no
+        // TimeProvider, so the period must be long enough that the first two requests cannot straddle a refill on a slow runner.
+        // They took over 1 s once in CI, when the period was 1 s (#220); 5 s leaves five times that room.
+        var period = TimeSpan.FromSeconds(5);
         await using var gateway = await GatewayHarness.StartAsync(keycloak, app =>
         {
             app.Settings["Gateway:RateLimiting:General:TokenLimit"] = "1";
             app.Settings["Gateway:RateLimiting:General:TokensPerPeriod"] = "1";
-            app.Settings["Gateway:RateLimiting:General:ReplenishmentPeriod"] = "00:00:01";
+            app.Settings["Gateway:RateLimiting:General:ReplenishmentPeriod"] = $"{period}";
             app.Stub.On(HttpMethod.Get, "/videos", _ => new HttpResponseMessage(HttpStatusCode.OK));
         });
 
+        var sinceFirst = Stopwatch.StartNew();
         Assert.Equal(HttpStatusCode.OK, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await gateway.Browser.GetAsync("/api/videos")).StatusCode);
 
-        // A poll with a deadline, not one fixed sleep: the refill timer fires about once a second, and a slow runner may be late.
-        var deadline = DateTime.UtcNow.AddSeconds(15);
+        // A poll with a generous deadline, not one fixed sleep: a slow runner may see the token late, never early.
         var status = HttpStatusCode.TooManyRequests;
-        while (status == HttpStatusCode.TooManyRequests && DateTime.UtcNow < deadline)
+        while (status == HttpStatusCode.TooManyRequests && sinceFirst.Elapsed < period + TimeSpan.FromSeconds(15))
         {
             await Task.Delay(100, Ct);
             status = (await gateway.Browser.GetAsync("/api/videos")).StatusCode;
         }
 
         Assert.Equal(HttpStatusCode.OK, status);
+        // Only a lower bound, which a slow runner cannot break: the first request makes the bucket after this stopwatch started,
+        // so its token cannot be back sooner than one period on it.
+        Assert.True(sinceFirst.Elapsed >= period, $"The token came back {sinceFirst.Elapsed} after the first request, inside the period.");
     }
 
     [Fact]
