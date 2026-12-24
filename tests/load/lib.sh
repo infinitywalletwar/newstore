@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # Shared by CI's load-test steps on both stacks: compose-smoke sources it, and so does deploy/kind/lib.sh, for kind-smoke
 # and tests/load/check-thresholds.sh. Source it; it does nothing on its own. It reads the runner (its cloud and its CPU
-# model), decides what the load test's latency gates on (slow_cpu_models, latency_bounds; ADR 0036) and reports a latency
-# that does not gate (report_latency). Written for bash 3.2 (the Mac's /bin/bash) as well as CI's bash 5.
+# model), decides what the load test's latency gates on (slow_cpu_models, latency_bounds; ADR 0036), reports a latency
+# that does not gate (report_latency) and the steady VUs' sign-ins (report_signins). Written for bash 3.2 (the Mac's
+# /bin/bash) as well as CI's bash 5.
 
 # The cloud a GitHub-hosted runner runs in, as the job log's set-up step prints it ("Cloud: AWS"): the runner prints each
 # group of the file .setup_info in its root directory, the parent of the directory that holds Runner.Worker
@@ -88,5 +89,24 @@ report_latency() { # <summary export> <runner> <what it does not fail> <bound>..
     fi
     if [ -n "$missing" ]; then
         echo "::warning title=A latency could not be read (ADR 0036)::$runner: no value for ${missing#, } in $summary, so it went unreported. $consequence"
+    fi
+}
+# Prints the steady VUs' sign-ins from k6's summary export: how many signed in in the warm-up and how many inside the
+# measured window (steady_late_signins; tests/load/README.md, "The sign-in warm-up"), and a GitHub Actions warning when any
+# did late or the summary cannot be read. Printing only, no threshold, and it never fails: the warm-up reaches every VU
+# only because k6 2.4.0 hands arrivals to its VUs in turn, which k6 does not promise, so a k6 upgrade that changes it
+# shows here under its own name. A counter k6 never added to prints no line in k6's end-of-test summary; one missing from
+# the export counts 0 here.
+report_signins() { # <summary export> <runner>
+    local summary="$1" runner="$2" counts warmup late
+    if ! counts="$(jq -er '.metrics | objects
+            | "\(.steady_warmup_signins.count // 0) \(.steady_late_signins.count // 0)"' "$summary" 2> /dev/null)"; then
+        echo "::warning title=The steady sign-ins could not be read::$runner: $summary has no k6 metrics, so steady_late_signins went unreported. It does not fail the run."
+        return 0
+    fi
+    read -r warmup late <<< "$counts"
+    echo "the steady VUs' sign-ins: $warmup in the warm-up, $late inside the measured window (steady_late_signins)"
+    if [ "$late" != 0 ]; then
+        echo "::warning title=Steady VUs signed in inside the measured window::$runner: steady_late_signins $late. The warm-up did not reach every steady VU, so their sign-ins weighed on the window the steady bound measures; k6 does not promise which VU runs an arrival. It does not fail the run."
     fi
 }
