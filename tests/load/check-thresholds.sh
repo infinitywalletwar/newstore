@@ -389,7 +389,7 @@ docker run --rm -v "$repo_root/tests/load:/scripts:ro" -v "$setup/k6:/t:ro" "$K6
     /t/unexpected-test.js > "$setup/unexpected.txt" 2>&1 || code=$?
 lines="$(grep -c 'unexpected response:' "$setup/unexpected.txt" || true)"
 want='unexpected response: scenario=default request=reserve status=502 X-Trace-Id=4bf92f3577b34da6a3ce929d0e0e4736'
-body="$(grep -o 'body=\\"x*\\"' "$setup/unexpected.txt" | head -n 1)"
+body="$(grep -o 'body=\\"x*\\"' "$setup/unexpected.txt" | head -n 1 || true)"
 if [ "$code" = 99 ] && [ "$lines" = 1 ] && grep -qF "$want" "$setup/unexpected.txt" && [ "${#body}" = $((300 + 9)) ] \
     && ! grep -q 'the second one' "$setup/unexpected.txt"; then
     echo "ok   one line for the first unexpected response, 300 characters of body, and k6 still exits 99 on the failed check"
