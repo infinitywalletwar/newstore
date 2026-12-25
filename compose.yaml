@@ -3,8 +3,9 @@ name: newstore
 services:
   postgres:
     image: postgres:19.0
-    # Connection budget: see ADR 0002.
-    command: ["postgres", "-c", "max_connections=200"]
+    # Connection budget: see ADR 0002. 250, as on the cluster: the ten containers with a database ask for up to 22 each
+    # (ADR 0039).
+    command: ["postgres", "-c", "max_connections=250"]
     environment:
       POSTGRES_PASSWORD: postgres
     ports: ["127.0.0.1:5432:5432"]
