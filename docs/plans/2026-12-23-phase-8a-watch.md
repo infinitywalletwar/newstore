@@ -112,11 +112,11 @@ Issue #274. Branch `phase-8/community-skeleton`. Lane M. Size M. It never touche
 - **`Program.cs`:** `AddServiceDefaults`, `AddNewStoreAuth()` (no client policy), `AddPostgresDatabase<CommunityDbContext>("Community")`, `AddMessaging<CommunityDbContext>(m => { })` with no topic yet, the Redis registration, `RunDatabaseCommandsAsync`, `MapDefaultEndpoints`. No endpoint of its own and no gateway change.
 - **Compose:** `community` has `init: true`, `depends_on` postgres, `community-migrate`, kafka, redis and keycloak, Catalog's health check, and **a memory limit the owner chooses in step 5**; until then the file holds `256m`, which fits under 12 GiB (11,872 + 256).
 
-- [ ] **Step 1: The first test is the measurement's baseline (design, "not proven" row 7)**
+- [x] **Step 1: The first test is the measurement's baseline (design, "not proven" row 7)**
 
 Before any code, with the owner's stack as it runs: `docker stats --no-stream` for the project `newstore`, and the sum of the memory limits of the services that keep running in `compose.yaml` (expected: 11,872 MiB). Keep both for step 5. If the owner's stack is not running, write that down and go on; do not start it.
 
-- [ ] **Step 2: Failing tests for the skeleton**
+- [x] **Step 2: Failing tests for the skeleton**
 
 `CommunityAppFactory` derives from `NewStoreAppFactory<Program>` with `PostgresServer`, `KafkaServer` and a Redis container, as `tests/Catalog.Tests/RedisCatalogAppFactory.cs` does.
 - `Health_live_and_ready_answer_200` and `Ready_is_unhealthy_without_the_database` (as Catalog's `HealthEndpointTests` and `HealthWithoutDatabaseTests`).
@@ -127,7 +127,7 @@ Before any code, with the owner's stack as it runs: `docker stats --no-stream` f
 
 Run `dotnet test --project tests/Community.Tests`. Expected: the project does not compile, then the tests fail.
 
-- [ ] **Step 3: The service, the migration, the solution**
+- [x] **Step 3: The service, the migration, the solution**
 
 `ASPNETCORE_ENVIRONMENT=Development dotnet ef migrations add Initial --project src/Services/Community`. Expected: `dotnet build NewStore.slnx` and `dotnet test --project tests/Community.Tests` pass; CI's solution check (`.github/workflows/ci.yml:22`) finds both projects. Commit: `feat(community): the service's skeleton with its database, outbox and inbox`.
 
