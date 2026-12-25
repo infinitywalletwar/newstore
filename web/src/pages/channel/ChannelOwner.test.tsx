@@ -99,7 +99,8 @@ describe('a channel and its owner', () => {
     fake.on(BAKERY, json(page({ name: 'Old Bakery', description: 'Old words.' })));
     fake.on(MY_CHANNEL, json(mine({ name: 'Night Bakery', description: 'New words.' })));
     await session.load();
-    renderPage(<ChannelPage />, { path: '/channels/:slug', route: '/channels/bakery' });
+    // The description is the About tab's.
+    renderPage(<ChannelPage />, { path: '/channels/:slug', route: '/channels/bakery?tab=about' });
 
     await waitFor(() => expect(screen.getByTestId('channel-title')).toHaveTextContent('Night Bakery'));
     expect(screen.getByTestId('channel-about')).toHaveTextContent('New words.');

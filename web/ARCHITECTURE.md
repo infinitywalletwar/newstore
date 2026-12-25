@@ -65,7 +65,7 @@ web/
     shipments/        shipment statuses: labels, steps (shared by tracking and my copies)
     editions/         an edition's state as its creator sees it (the management page; StatusChip's tones)
     delivery/         the delivery form (lazy; shown by the video page)
-    social/           the optimistic write of a reaction or a subscription (the watch page, the channel page)
+    social/           the optimistic write of a reaction or a subscription, and Subscribe (the watch page, the channel page)
     pages/<page>/     one folder per page: the page, its own components and hooks, its tests
     styles/index.css  the design tokens and the base styles
     test/             test setup and helpers
@@ -99,7 +99,7 @@ Rules:
 - No path may start with `api`, `auth` or `health`: the front door and the gateway send those to the services.
 - A page exports a named component (`export function VideoPage()`); the route's `lazy` imports it.
 - A page sets the document's title by rendering `<title>` (React moves it to `<head>`): `<title>{`${video.title} · newstore`}</title>`.
-- State that should survive a reload or be shareable goes in the address (`useSearchParams`), as the search box's `q` and the home page's `category` do.
+- State that should survive a reload or be shareable goes in the address (`useSearchParams`), as the search box's `q`, the home page's `category` and a channel's `tab` do.
 - The search box is the shell's, on every page (`app/SearchBox.tsx`). It owns `q` and nothing else: on `/` typing replaces `?q=` after a pause, elsewhere the pause opens `/?q=` as a new entry. A page reads `q` from the address and never keeps a copy of the box's text. The suggestions under the box close when a grid on screen shows its answer for the typed text (an active `videos` or `videosGrid` query with that `q`, `searchTextOf` in `api/queries.ts`), on Escape and on blur.
 - To leave the app (sign-in, sign-out, the checkout, a download) assign `browserLocation().href`, never `window.location` directly: tests replace `browserLocation()`.
 
@@ -189,7 +189,7 @@ Every component passes unknown props (`data-testid`, `aria-*`, `onClick`) to its
 
 `VideoCard`'s `layout="side"` is the same card below `lg` and, from `lg`, a row for the column beside a player (the watch page's "Up next"): a 168 px cover, then the title on two lines, the channel, "views · age" and the price. It only adds classes from `lg` up, so the grid card (the default) does not change with it; `VideoCardSkeleton` takes the same `layout`.
 
-Also shared: `editions/edition-state.ts` (`editionState`, `canEdit`, `canEndSale`, `EDITION_STATE_LABELS`: Inventory's `state` and `canChange` as the page shows them), `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles), `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`) and `social/use-optimistic-write.ts` (`useOptimisticWrite`, `writeScope`: the reaction's and the subscription's scope ids, `reaction:<videoId>` and `subscription:<channelId>`). Like `ui/` and `api/`, these folders are the base's: a page's task asks for a change there instead of making it.
+Also shared: `editions/edition-state.ts` (`editionState`, `canEdit`, `canEndSale`, `EDITION_STATE_LABELS`: Inventory's `state` and `canChange` as the page shows them), `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles), `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`) `social/use-optimistic-write.ts` (`useOptimisticWrite`, `writeScope`: the reaction's and the subscription's scope ids, `reaction:<videoId>` and `subscription:<channelId>`) and `social/SubscribeButton.tsx` (`useSubscribe`, the subscription's write and its press, with each page's own `confirm`; `SubscribeButton`). Like `ui/` and `api/`, these folders are the base's: a page's task asks for a change there instead of making it.
 
 The home page (`src/pages/home/`) is the reference for how a page is put together. `docs/creator-tools.md` is the design of the creator's pages (a video's editions, the studio's filters, a channel's page): their routes, their reads and writes, an edition's states and their `data-testid`s.
 
@@ -381,7 +381,16 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 `docs/creator-tools.md` has the ids of `/studio/videos/:id` (`src/pages/manage/`), of the studio's filters and links, and of `/channels/:slug` (`src/pages/channel/`), each with its element and notes. None of them is used by `tests/e2e`. Added when the pages moved to the creator's own endpoints: `manage-description`, `edition-revenue`, `sales-total-sold`, `sales-total-revenue`, `sales-revenue-note`, `editions-refresh-error`, the video's edit (`edit-video`, `edit-video-form`, `edit-video-title`, `edit-video-description`, `save-video`, `cancel-edit-video`, `edit-video-error`), and the channel's owner (`channel-owner`, `edit-channel`, `edit-channel-form`, `edit-channel-name`, `edit-channel-description`, `save-channel`, `cancel-edit-channel`, `edit-channel-error`); `edition-load-error` went with the read per edition it reported.
 
-The pages' own components stay in their folders: `src/pages/manage/` has the editions list and row, the form dialog shared by create and change (`EditionFormDialog`), `EndSaleDialog`, `SoldCopiesDialog`, `EditVideoDialog`, `DraftNotice` and `SignedOut`; `src/pages/studio/` has `StudioFilters`, `useStudioFilters` and the pure `filters.ts`; `src/pages/channel/` has `ChannelHeader`, `ChannelVideos`, `ChannelOwner` and `EditChannelDialog`.
+The pages' own components stay in their folders: `src/pages/manage/` has the editions list and row, the form dialog shared by create and change (`EditionFormDialog`), `EndSaleDialog`, `SoldCopiesDialog`, `EditVideoDialog`, `DraftNotice` and `SignedOut`; `src/pages/studio/` has `StudioFilters`, `useStudioFilters` and the pure `filters.ts`; `src/pages/channel/` has `ChannelHeader`, `ChannelTabs`, `ChannelVideos`, `ChannelAbout`, `ChannelOwner` and `EditChannelDialog`.
+
+What Phase 8a adds to a channel's page (`src/pages/channel/`):
+
+| Id                 | Element                                                 | Notes                                                                                                                                    |
+| ------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `channel-tab`      | each tab, with `data-tab`: `videos`, `on-sale`, `about` | A link to its address, `?tab=` (none for `videos`); the open one has `aria-current="true"`. An unknown `tab` is `videos`.                |
+| `subscriber-count` | "1.2K subscribers" beside the video count               | `subscribers` of `GET /api/channels/{slug}`; absent when Catalog does not send it. Moves with a click on Subscribe.                      |
+| `subscribe`        | Subscribe / Subscribed                                  | Optimistic. "Subscribed" when the channel is in `GET /api/me/subscriptions`. Absent on the viewer's own channel (`GET /api/me/channel`). |
+| `social-off`       | "Subscriptions are not available right now."            | When `GET /api/me/subscriptions` failed: `subscribe` is disabled.                                                                        |
 
 ### My copies (`src/pages/copies/`)
 
