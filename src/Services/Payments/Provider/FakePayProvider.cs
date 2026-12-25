@@ -26,7 +26,8 @@ public sealed partial class FakePayProvider(
     /// <summary>The name of the HTTP client that carries session creation, which has its own, shorter resilience pipeline.</summary>
     public const string SessionClientName = "FakePay-session";
 
-    public async Task<ProviderSession> CreateSessionAsync(PaymentAttempt attempt, string successUrl, string cancelUrl, CancellationToken ct)
+    public async Task<ProviderSession> CreateSessionAsync(
+        PaymentAttempt attempt, string successUrl, string cancelUrl, DateTimeOffset expiresAt, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(attempt);
 
@@ -37,7 +38,7 @@ public sealed partial class FakePayProvider(
                 amount = attempt.Amount,
                 successUrl,
                 cancelUrl,
-                expiresAt = time.GetUtcNow() + options.Value.SessionLifetime + options.Value.Provider.ExpiryMargin,
+                expiresAt,
                 metadata = new { paymentId = attempt.Id, orderId = attempt.OrderId },
             }),
         };
