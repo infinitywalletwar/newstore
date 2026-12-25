@@ -11,8 +11,9 @@ public interface IPaymentProvider
     /// <summary>
     /// Opens a hosted-checkout session for <paramref name="attempt"/> that ends at <paramref name="expiresAt"/>. The caller computes
     /// that end (<see cref="SessionWindow"/>) and the implementation sends it as it is, so the value Payments checked is the value the
-    /// provider gets. The provider's idempotency key is the attempt's id, so a repeated call, after a lost reply for example, returns
-    /// the same session and never a second one.
+    /// provider gets. An implementation whose provider takes less precision (whole seconds, for example) rounds the end down, never up,
+    /// so the session still ends no later than the end that was checked. The provider's idempotency key is the attempt's id, so a
+    /// repeated call, after a lost reply for example, returns the same session and never a second one.
     /// </summary>
     Task<ProviderSession> CreateSessionAsync(
         PaymentAttempt attempt, string successUrl, string cancelUrl, DateTimeOffset expiresAt, CancellationToken ct);
