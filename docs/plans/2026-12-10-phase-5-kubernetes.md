@@ -1046,7 +1046,7 @@ Branch `phase-5/done-5`. Owns the Mac's cluster. Read: topics 01 to 08 again, fo
 
 **Interfaces:**
 - **`kind-e2e`, final:** readiness, the four specs, `check-dashboards.sh` with the cluster dashboard, `flood.sh https://localhost:8443 ca.crt` against two gateway pods.
-- **`kind-smoke`, final order:** the cluster's refusals, the `ExternalSecret`s, `front-door.sh`, `routing.sh`, `seed.sh`, `service-token.sh`, `check-policies.sh`, the last-copy Job, `telemetry.sh`, the dashboards, the autoscaling proof, the rollout proof, "every Deployment is Available".
+- **`kind-smoke`, final order:** the cluster's refusals, the `ExternalSecret`s, `front-door.sh`, `routing.sh`, `seed.sh`, `service-token.sh`, `check-policies.sh`, the last-copy Job, `telemetry.sh`, the dashboards, the autoscaling proof, the rollout proof, "every Deployment is Available". Since 2026-12-25 the autoscaling proof runs in its own job, `kind-autoscale`, on a cluster of its own, and `kind-smoke` waits for the autoscalers' minimum in its place (the owner's choice: `kind-smoke` took 46 to 55 of its 60 minutes).
 - **`nightly.yml`:** the Compose `e2e` job as it is today, in its own concurrency group.
 
 - [x] **Step 1: The final jobs** (#293, run 51379330021: every job green; the limits are 60 minutes, the owner's of 2026-12-22)
