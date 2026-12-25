@@ -14,7 +14,10 @@ import { VIDEO_GRID, VideoCard, VideoCardSkeleton } from '../../ui/VideoCard';
  *
  * A failure of either service before any card is in shows `feed-error` with Try again in the list's place. A next page
  * that fails, or a refetch that fails (opening the page again reads every page again), keeps the cards and puts the
- * notice where Load more was. Never the route's error page.
+ * notice where Load more was. Never the route's error page. A refetch on its way leaves the query in error until it
+ * ends, and no longer says which page failed, so the notice waits for its outcome. Meanwhile Load more shows, disabled,
+ * when there is a next page, and nothing shows when there is none. So Try again after a failed refresh hides the
+ * notice instead of turning busy, which bends ARCHITECTURE.md's Busy rule; the notice comes back if the retry fails.
  *
  * Load more waits while the query reads anything: a next page asked during a refetch could overwrite it (TanStack
  * Query's guide to infinite queries).
@@ -69,12 +72,13 @@ export function Feed() {
           <VideoCard key={video.id} video={video} />
         ))}
       </ul>
-      {feed.isError ? (
+      {feed.isError && !feed.isRefetching ? (
         <Notice
           data-testid="feed-error"
           tone="danger"
           className="mt-12"
           action={
+            // Busy only while a failed next page is asked again: a refetch hides this notice until it answers.
             <Button
               loading={feed.isFetching}
               onClick={() => void (feed.isFetchNextPageError ? feed.fetchNextPage() : feed.refetch())}
