@@ -12,8 +12,12 @@ import { VIDEO_GRID, VideoCard, VideoCardSkeleton } from '../../ui/VideoCard';
  * draws each card (`queries.feed()` joins the two). Load more asks for the next page by Community's cursor, and is gone
  * after the last.
  *
- * A failure of either service before any card is in shows `feed-error` with Try again in the list's place; a next page
- * that fails keeps the cards and puts the notice where Load more was. Never the route's error page.
+ * A failure of either service before any card is in shows `feed-error` with Try again in the list's place. A next page
+ * that fails, or a refetch that fails (opening the page again reads every page again), keeps the cards and puts the
+ * notice where Load more was. Never the route's error page.
+ *
+ * Load more waits while the query reads anything: a next page asked during a refetch could overwrite it (TanStack
+ * Query's guide to infinite queries).
  */
 export function Feed() {
   const feed = useInfiniteQuery(queries.feed());
@@ -65,19 +69,33 @@ export function Feed() {
           <VideoCard key={video.id} video={video} />
         ))}
       </ul>
-      {feed.isFetchNextPageError ? (
+      {feed.isError ? (
         <Notice
           data-testid="feed-error"
           tone="danger"
           className="mt-12"
-          action={<Button onClick={() => void feed.fetchNextPage()}>Try again</Button>}
+          action={
+            <Button
+              loading={feed.isFetching}
+              onClick={() => void (feed.isFetchNextPageError ? feed.fetchNextPage() : feed.refetch())}
+            >
+              Try again
+            </Button>
+          }
         >
-          Could not load more videos.
+          {feed.isFetchNextPageError
+            ? 'Could not load more videos.'
+            : 'Could not refresh your subscriptions. These videos may be out of date.'}
         </Notice>
       ) : (
         feed.hasNextPage && (
           <div className="mt-12 flex justify-center">
-            <Button data-testid="load-more" loading={feed.isFetchingNextPage} onClick={() => void feed.fetchNextPage()}>
+            <Button
+              data-testid="load-more"
+              loading={feed.isFetchingNextPage}
+              disabled={feed.isFetching}
+              onClick={() => void feed.fetchNextPage()}
+            >
               Load more
             </Button>
           </div>

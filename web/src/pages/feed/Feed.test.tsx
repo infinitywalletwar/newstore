@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { VideoSummary } from '../../api/models';
+import { queries } from '../../api/queries';
 import { CARD_DEFAULTS } from '../../test/card-defaults';
 import { fakeApi, json, problem, type RecordedRequest } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
@@ -124,6 +125,78 @@ describe('subscriptions feed', () => {
 
     await screen.findByTestId('feed');
     expect(titles()).toEqual(['Video a', 'Video b']);
+  });
+
+  it('A_next_page_that_fails_keeps_the_cards_and_offers_try_again', async () => {
+    const api = fakeApi();
+    api.on(FEED, (request) =>
+      json(
+        request.search.get('cursor') === 'k2'
+          ? { items: ['c'], nextCursor: null }
+          : { items: ['a', 'b'], nextCursor: 'k2' },
+      ),
+    );
+    api.on(VIDEOS, catalog);
+    const { user } = open();
+    await screen.findByTestId('feed');
+    const second = api.hold(VIDEOS);
+
+    await user.click(screen.getByTestId('load-more'));
+    await second.request;
+    second.respond(problem(503, { title: 'The service is not available. Try again in a moment.' }));
+
+    // The cards stay; the notice takes Load more's place.
+    const notice = await screen.findByTestId('feed-error');
+    expect(notice).toHaveTextContent('Could not load more videos.');
+    expect(titles()).toEqual(['Video a', 'Video b']);
+    expect(screen.queryByTestId('load-more')).toBeNull();
+
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => expect(titles()).toEqual(['Video a', 'Video b', 'Video c']));
+    // The page failed whole, so both services are asked again for it.
+    expect(api.calls(FEED).map((r) => r.search.get('cursor'))).toEqual([null, 'k2', 'k2']);
+    expect(api.calls(VIDEOS).map((r) => r.search.get('ids'))).toEqual(['a,b', 'c', 'c']);
+    expect(screen.queryByTestId('feed-error')).toBeNull();
+  });
+
+  it('Load_more_waits_while_the_feed_is_read_again', async () => {
+    const api = fakeApi();
+    api.on(FEED, json({ items: ['a', 'b'], nextCursor: 'k2' }));
+    api.on(VIDEOS, catalog);
+    const { queryClient } = open();
+    await screen.findByTestId('feed');
+    expect(screen.getByTestId('load-more')).toBeEnabled();
+    const again = api.hold(FEED);
+
+    // A refetch reads every page again from the first: a next page asked meanwhile would race it.
+    void queryClient.refetchQueries({ queryKey: queries.feed().queryKey });
+    await again.request;
+    await waitFor(() => expect(screen.getByTestId('load-more')).toBeDisabled());
+
+    again.respond(json({ items: ['a', 'b'], nextCursor: 'k2' }));
+    await waitFor(() => expect(screen.getByTestId('load-more')).toBeEnabled());
+  });
+
+  it('A_failed_refresh_keeps_the_cards_and_says_so', async () => {
+    const api = fakeApi();
+    api.on(FEED, json({ items: ['a', 'b'], nextCursor: null }));
+    api.on(VIDEOS, catalog);
+    const { user, queryClient } = open();
+    await screen.findByTestId('feed');
+
+    api.on(FEED, problem(503, { title: 'The service is not available. Try again in a moment.' }));
+    await queryClient.refetchQueries({ queryKey: queries.feed().queryKey });
+
+    const notice = await screen.findByTestId('feed-error');
+    expect(notice).toHaveTextContent('Could not refresh your subscriptions.');
+    expect(titles()).toEqual(['Video a', 'Video b']);
+
+    api.on(FEED, json({ items: ['c', 'a', 'b'], nextCursor: null }));
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => expect(titles()).toEqual(['Video c', 'Video a', 'Video b']));
+    expect(screen.queryByTestId('feed-error')).toBeNull();
   });
 
   it('A_second_page_never_overtakes_the_first_or_repeats_a_card', async () => {

@@ -394,12 +394,12 @@ What Phase 8a adds to a channel's page (`src/pages/channel/`):
 
 ### Subscriptions (`src/pages/feed/`)
 
-| Id           | Element                                      | Notes                                                                                                   |
-| ------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `feed`       | the list of cards, a `<ul>` of `video-card`s | Community's order, newest first; an id Catalog left out is skipped, and a card shows once.              |
-| `feed-empty` | "No videos from your subscriptions yet."     | The first page is empty and has no next.                                                                |
-| `feed-error` | the failed read's message, with Try again    | Community's or Catalog's call failed: in the list's place before any card, where `load-more` was after. |
-| `load-more`  | the button under the list                    | The next page, by Community's cursor; busy while it loads. Absent after the last page.                  |
+| Id           | Element                                      | Notes                                                                                                                                             |
+| ------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feed`       | the list of cards, a `<ul>` of `video-card`s | Community's order, newest first; an id Catalog left out is skipped, and a card shows once.                                                        |
+| `feed-empty` | "No videos from your subscriptions yet."     | The first page is empty and has no next.                                                                                                          |
+| `feed-error` | the failed read's message, with Try again    | Community's or Catalog's call failed: in the list's place before any card; where `load-more` was after, for a next page or a refresh that failed. |
+| `load-more`  | the button under the list                    | The next page, by Community's cursor; busy while it loads, disabled while the feed is read again. Absent after the last page.                     |
 
 ### My copies (`src/pages/copies/`)
 
