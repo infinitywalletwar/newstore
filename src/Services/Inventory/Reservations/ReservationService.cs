@@ -8,8 +8,11 @@ namespace NewStore.Inventory;
 
 public abstract record ConfirmOutcome
 {
-    /// <summary>Confirmed now, or by an earlier call: the number is the same.</summary>
-    public sealed record Confirmed(Reservation Reservation, int CopyNumber) : ConfirmOutcome;
+    /// <summary>
+    /// Confirmed now, or by an earlier call: the number is the same. <c>Retaken</c>: the sweep had expired the held reservation,
+    /// and this call took a copy back from the shelf for it.
+    /// </summary>
+    public sealed record Confirmed(Reservation Reservation, int CopyNumber, bool Retaken = false) : ConfirmOutcome;
     public sealed record NotFound : ConfirmOutcome;
     public sealed record Expired : ConfirmOutcome;
     public sealed record Released : ConfirmOutcome;
@@ -34,7 +37,7 @@ public abstract record ReleaseOutcome
 
 /// <summary>Hold, confirm, release and sweep: everything that happens to a reservation after it was made.</summary>
 public sealed class ReservationService(
-    InventoryDbContext db, TimeProvider time, IOutbox outbox, IOptions<InventoryOptions> options)
+    InventoryDbContext db, TimeProvider time, IOutbox outbox, IOptions<InventoryOptions> options, InventoryMetrics metrics)
 {
     /// <summary>
     /// The buyer is paying: a Pending reservation that is still in time becomes Held, and keeps its copy for
@@ -79,7 +82,21 @@ public sealed class ReservationService(
         return new HoldOutcome.Ok(reservation);
     }
 
+    /// <summary>
+    /// The buyer paid: the reservation gets the next copy number. A reservation that was never held and is past its ten
+    /// minutes is expired, because the buyer never started paying. A held one past its deadline is late, not lost (ADR 0013,
+    /// "Amendment, 2026-12"): if the sweep has not reached it, it still has its copy and is confirmed; if the sweep expired it,
+    /// a copy is taken back from the shelf when one is there (<see cref="RetakeCopyAsync"/>), and otherwise the answer is
+    /// Expired and Orders refunds.
+    /// </summary>
     public async Task<ConfirmOutcome> ConfirmAsync(Guid reservationId, CancellationToken ct)
+    {
+        var outcome = await ConfirmLockedAsync(reservationId, ct);
+        metrics.RecordConfirm(outcome);
+        return outcome;
+    }
+
+    private async Task<ConfirmOutcome> ConfirmLockedAsync(Guid reservationId, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
@@ -100,18 +117,33 @@ public sealed class ReservationService(
                 return new ConfirmOutcome.Confirmed(reservation, number);
             case ReservationStatus.Released:
                 return new ConfirmOutcome.Released();
-            case ReservationStatus.Expired:
+            case ReservationStatus.Expired when reservation.HeldAt is null:
+                // It ran out before the buyer started paying: no payment can be in flight for it.
                 return new ConfirmOutcome.Expired();
         }
 
         var now = time.GetUtcNowToMicrosecond();
-        if (reservation.ExpiresAt <= now)
+        var late = reservation.ExpiresAt <= now;
+        if (late && reservation.HeldAt is not null)
         {
-            // Too late, and the sweeper has not got here yet: do its work for this one reservation.
+            metrics.RecordConfirmLateness(now - reservation.ExpiresAt);
+        }
+
+        if (late && reservation.Status == ReservationStatus.Pending)
+        {
+            // Too late to start paying, and the sweeper has not got here yet: do its work for this one reservation.
             reservation.Status = ReservationStatus.Expired;
             await ReturnCopyAsync(reservation.EditionId, ct);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
+            return new ConfirmOutcome.Expired();
+        }
+
+        // Held, in time or late: the reservation still has its copy. Expired after a hold: the sweep gave the copy back to the
+        // shelf, so take one back first. Zero rows: another buyer has it, or the sale ended. Nothing was written, and Orders refunds.
+        var retaken = reservation.Status == ReservationStatus.Expired;
+        if (retaken && await RetakeCopyAsync(reservation.EditionId, ct) == 0)
+        {
             return new ConfirmOutcome.Expired();
         }
 
@@ -163,9 +195,22 @@ public sealed class ReservationService(
             },
             CopyAssigned.Topic,
             reservation.EditionId.ToString());
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (retaken && ReserveSupport.IsReservationConflict(ex))
+        {
+            // Confirmed puts the row back under the unique index on (edition, buyer), and the buyer already has a live
+            // reservation or a copy of this edition: the retake yields to it (C-1, one copy per buyer). Rolling back returns
+            // the copy taken back and the counter with it.
+            await transaction.RollbackAsync(ct);
+            db.ChangeTracker.Clear();
+            return new ConfirmOutcome.Expired();
+        }
+
         await transaction.CommitAsync(ct);
-        return new ConfirmOutcome.Confirmed(reservation, assigned.Single());
+        return new ConfirmOutcome.Confirmed(reservation, assigned.Single(), retaken);
     }
 
     public async Task<ReleaseOutcome> ReleaseAsync(Guid reservationId, CancellationToken ct)
@@ -199,7 +244,15 @@ public sealed class ReservationService(
     // PostgreSQL aborts one transaction, and ConditionalUpdateStrategy resends the reserve statement once on 40P01
     // (ADR 0013, "Amendment, 2026-11", "Lock order").
     // - HoldAsync, ConfirmAsync and ReleaseAsync: LockAsync (SELECT ... FOR UPDATE on the reservation), then
-    //   ReturnCopyAsync (the expiry branches of hold and confirm, and release) or the counter UPDATE on the edition.
+    //   ReturnCopyAsync (the expiry branches of hold and confirm, and release), or RetakeCopyAsync (a late confirm) and the
+    //   counter UPDATE on the edition, then the reservation row's UPDATE.
+    //   One cycle with the sweep is new with the retake (ADR 0013, "Amendment, 2026-12"): the buyer reserved the edition again,
+    //   and the sweep is expiring that second reservation while the first one's late confirm retakes a copy. The sweep has
+    //   updated the second row and waits for the edition row; the confirm holds the edition row, and its UPDATE to Confirmed
+    //   waits in the (edition, buyer) index for the sweep's uncommitted row ("the would-be inserter must wait",
+    //   https://www.postgresql.org/docs/current/index-unique-checks.html). PostgreSQL aborts one of them with 40P01. An aborted
+    //   sweep runs again on its next tick; an aborted confirm is a 500, which Orders' client turns into a transient failure, so
+    //   the handler runs again and meets the settled state. No retry here.
     // - SweepAsync: the data-modifying WITH updates the reservations, and the outer UPDATE editions reads
     //   `expired` through a GROUP BY, planned as a HashAggregate. For that node the executor fills the hash
     //   table from all of `expired` before it retrieves the first group: ExecAgg calls agg_fill_hash_table, then
@@ -210,7 +263,8 @@ public sealed class ReservationService(
     // specified updates actually happen is unpredictable."
     // (https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-MODIFYING).
     // That sentence is why this comment exists. That is the executor's behaviour for the plan chosen, not a documented SQL guarantee;
-    // LockOrderTests (50 expired confirms against 5 sweeps, 20 rounds) is the evidence, and shows no deadlock.
+    // LockOrderTests (50 expired confirms against 5 sweeps, 20 rounds) and LateConfirmTests (50 late confirms of held
+    // reservations against 5 sweeps, 20 rounds) are the evidence, and show no deadlock.
     /// <summary>
     /// Expires every Pending or Held reservation due at <paramref name="now"/> and gives the copies back, in one
     /// statement: atomic, and safe with several instances sweeping (the second finds nothing left to update).
@@ -237,7 +291,7 @@ public sealed class ReservationService(
 
     /// <summary>
     /// Loads the reservation and holds its row lock until the transaction ends. Not composed with LINQ,
-    /// for the same reason as the counter query in <see cref="ConfirmAsync"/>.
+    /// for the same reason as the counter query in <see cref="ConfirmLockedAsync"/>.
     /// </summary>
     private async Task<Reservation?> LockAsync(Guid id, CancellationToken ct)
     {
@@ -253,4 +307,16 @@ public sealed class ReservationService(
         db.Editions
             .Where(e => e.Id == editionId)
             .ExecuteUpdateAsync(set => set.SetProperty(e => e.CopiesLeft, e => e.EndedAt == null ? e.CopiesLeft + 1 : e.CopiesLeft), ct);
+
+    /// <summary>
+    /// Takes a copy back from the shelf for a held reservation the sweep expired: the conditional update reserve uses, in
+    /// confirm's transaction. One row: the edition row stays locked until the transaction ends. Zero rows: none is left or the
+    /// sale ended. A concurrent reserve or retake of the edition waits for the row, then re-checks <c>copies_left &gt; 0</c> on
+    /// the version it waited for, so the count cannot pass zero (ADR 0013, S2).
+    /// </summary>
+    private Task<int> RetakeCopyAsync(Guid editionId, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"""
+            UPDATE editions SET copies_left = copies_left - 1
+            WHERE id = {editionId} AND copies_left > 0 AND ended_at IS NULL
+            """, ct);
 }

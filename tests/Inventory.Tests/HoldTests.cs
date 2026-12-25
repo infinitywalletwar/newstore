@@ -48,26 +48,6 @@ public sealed class HoldTests(NoSweepFixture fixture) : IClassFixture<NoSweepFix
 
         Assert.Equal("Expired", (await client.GetReservationAsync(reservation.Id)).Status);
         Assert.Equal(3, (await client.GetEditionAsync(edition.Id)).CopiesLeft);
-        var confirm = await client.ConfirmAsync(reservation.Id);
-        Assert.Equal(HttpStatusCode.Conflict, confirm.StatusCode);
-        Assert.Equal("urn:newstore:problem:reservation-expired", (await confirm.ReadProblemAsync()).Type);
-    }
-
-    [Fact]
-    public async Task Confirm_of_a_held_reservation_past_the_hard_limit_expires_it_without_the_sweep()
-    {
-        using var client = fixture.CreateClient();
-        var edition = await client.CreateEditionAsync(copies: 3);
-        var reservation = await client.ReserveOkAsync(edition.Id);
-        await client.HoldOkAsync(reservation.Id);
-
-        fixture.Clock.Advance(TimeSpan.FromMinutes(45) + TimeSpan.FromSeconds(1));
-        var response = await client.ConfirmAsync(reservation.Id);
-
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("urn:newstore:problem:reservation-expired", (await response.ReadProblemAsync()).Type);
-        Assert.Equal(3, (await client.GetEditionAsync(edition.Id)).CopiesLeft);
-        Assert.Equal("Expired", (await client.GetReservationAsync(reservation.Id)).Status);
     }
 
     [Fact]
