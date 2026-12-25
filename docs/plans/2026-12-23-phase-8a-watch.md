@@ -274,7 +274,7 @@ Issue #277. Branch `phase-8/community-videos`. Lane M. Size S.
 - **Registration:** `AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)`, `AddHandler<VideoSnapshot, VideoSnapshotHandler>(CatalogEvents.Topic)`, `AddHandler<ChannelSnapshot, ChannelSnapshotHandler>(CatalogEvents.Topic)`. Both types of the topic are handled, so no `AddIgnoredType`.
 - Each handler is one upsert guarded by the version, as `src/Services/Catalog/Editions/EditionSnapshotHandler.cs:24-40` is.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `SnapshotHandlerTests` (events produced to real Kafka):
 - `A_video_snapshot_creates_the_row` and `A_newer_snapshot_replaces_it`.
@@ -286,7 +286,7 @@ Issue #277. Branch `phase-8/community-videos`. Lane M. Size S.
 
 Run `dotnet test --project tests/Community.Tests --filter-class "*SnapshotHandlerTests"`. Expected: fail.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): a copy of Catalog's videos and channels from their snapshots`. Walkthrough: a sequence diagram from Catalog's outbox to Community's upsert, with the version check marked; why there is no foreign key. Interview questions: "What makes this consumer idempotent twice over, and why is the inbox alone not enough?"; "A read model is behind its source. Where in this design does that show?"
 

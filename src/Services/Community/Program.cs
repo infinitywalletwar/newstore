@@ -1,5 +1,7 @@
 using NewStore.Community;
 using NewStore.Community.Redis;
+using NewStore.Community.Videos;
+using NewStore.Contracts.Catalog;
 using NewStore.Messaging;
 using NewStore.ServiceDefaults;
 using NewStore.ServiceDefaults.Data;
@@ -13,8 +15,12 @@ builder.AddServiceDefaults();
 // (ADR 0039).
 builder.AddNewStoreAuth();
 builder.AddPostgresDatabase<CommunityDbContext>("Community");
-// The outbox relay, the inbox and their cleanup, with no topic yet: Community neither publishes nor consumes so far.
-builder.AddMessaging<CommunityDbContext>(m => { });
+// The outbox relay, the inbox and their cleanup. Community keeps a copy of Catalog's videos and channels from both snapshot types
+// on Catalog's topic (ADR 0042), so it ignores no type there; it publishes nothing so far.
+builder.AddMessaging<CommunityDbContext>(m => m
+    .AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)
+    .AddHandler<VideoSnapshot, VideoSnapshotHandler>(CatalogEvents.Topic)
+    .AddHandler<ChannelSnapshot, ChannelSnapshotHandler>(CatalogEvents.Topic));
 builder.AddCommunityRedis();
 
 var app = builder.Build();
