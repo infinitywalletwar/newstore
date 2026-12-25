@@ -91,12 +91,17 @@ public sealed class ReservationService(
     /// </summary>
     public async Task<ConfirmOutcome> ConfirmAsync(Guid reservationId, CancellationToken ct)
     {
-        var outcome = await ConfirmLockedAsync(reservationId, ct);
-        metrics.RecordConfirm(outcome);
+        // Measured once the confirm has its outcome: an attempt that throws (a 500, which Orders sends again) records nothing.
+        var (outcome, lateness) = await ConfirmLockedAsync(reservationId, ct);
+        metrics.RecordConfirm(outcome, lateness);
         return outcome;
     }
 
-    private async Task<ConfirmOutcome> ConfirmLockedAsync(Guid reservationId, CancellationToken ct)
+    /// <returns>
+    /// The outcome, and how long after <see cref="Reservation.ExpiresAt"/> the confirm of a held reservation arrived: null when
+    /// it was in time, never held, or already confirmed.
+    /// </returns>
+    private async Task<(ConfirmOutcome Outcome, TimeSpan? Lateness)> ConfirmLockedAsync(Guid reservationId, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
@@ -104,7 +109,7 @@ public sealed class ReservationService(
         var reservation = await LockAsync(reservationId, ct);
         if (reservation is null)
         {
-            return new ConfirmOutcome.NotFound();
+            return (new ConfirmOutcome.NotFound(), null);
         }
 
         switch (reservation.Status)
@@ -114,21 +119,16 @@ public sealed class ReservationService(
                     .Where(c => c.ReservationId == reservationId)
                     .Select(c => c.Number)
                     .SingleAsync(ct);
-                return new ConfirmOutcome.Confirmed(reservation, number);
+                return (new ConfirmOutcome.Confirmed(reservation, number), null);
             case ReservationStatus.Released:
-                return new ConfirmOutcome.Released();
+                return (new ConfirmOutcome.Released(), null);
             case ReservationStatus.Expired when reservation.HeldAt is null:
                 // It ran out before the buyer started paying: no payment can be in flight for it.
-                return new ConfirmOutcome.Expired();
+                return (new ConfirmOutcome.Expired(), null);
         }
 
         var now = time.GetUtcNowToMicrosecond();
         var late = reservation.ExpiresAt <= now;
-        if (late && reservation.HeldAt is not null)
-        {
-            metrics.RecordConfirmLateness(now - reservation.ExpiresAt);
-        }
-
         if (late && reservation.Status == ReservationStatus.Pending)
         {
             // Too late to start paying, and the sweeper has not got here yet: do its work for this one reservation.
@@ -136,15 +136,20 @@ public sealed class ReservationService(
             await ReturnCopyAsync(reservation.EditionId, ct);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return new ConfirmOutcome.Expired();
+            return (new ConfirmOutcome.Expired(), null);
         }
 
+        // A late one here was held (a late Pending one returned above): the buyer started paying in time, so how late the confirm
+        // arrived is measured, whatever its outcome.
+        TimeSpan? lateness = late ? now - reservation.ExpiresAt : null;
+
         // Held, in time or late: the reservation still has its copy. Expired after a hold: the sweep gave the copy back to the
-        // shelf, so take one back first. Zero rows: another buyer has it, or the sale ended. Nothing was written, and Orders refunds.
+        // shelf, so take one back first. Zero rows: none is left (another buyer has it, or the sale ended and withdrew the rest).
+        // Nothing was written, and Orders refunds.
         var retaken = reservation.Status == ReservationStatus.Expired;
         if (retaken && await RetakeCopyAsync(reservation.EditionId, ct) == 0)
         {
-            return new ConfirmOutcome.Expired();
+            return (new ConfirmOutcome.Expired(), lateness);
         }
 
         // The number comes from a counter on the edition row, not from count(*) + 1. The UPDATE locks the
@@ -206,11 +211,11 @@ public sealed class ReservationService(
             // the copy taken back and the counter with it.
             await transaction.RollbackAsync(ct);
             db.ChangeTracker.Clear();
-            return new ConfirmOutcome.Expired();
+            return (new ConfirmOutcome.Expired(), lateness);
         }
 
         await transaction.CommitAsync(ct);
-        return new ConfirmOutcome.Confirmed(reservation, assigned.Single(), retaken);
+        return (new ConfirmOutcome.Confirmed(reservation, assigned.Single(), retaken), lateness);
     }
 
     public async Task<ReleaseOutcome> ReleaseAsync(Guid reservationId, CancellationToken ct)
@@ -251,8 +256,11 @@ public sealed class ReservationService(
     //   updated the second row and waits for the edition row; the confirm holds the edition row, and its UPDATE to Confirmed
     //   waits in the (edition, buyer) index for the sweep's uncommitted row ("the would-be inserter must wait",
     //   https://www.postgresql.org/docs/current/index-unique-checks.html). PostgreSQL aborts one of them with 40P01. An aborted
-    //   sweep runs again on its next tick; an aborted confirm is a 500, which Orders' client turns into a transient failure, so
-    //   the handler runs again and meets the settled state. No retry here.
+    //   sweep runs again on its next tick, and the confirm yields (409, a refund); an aborted confirm is a 500, which Orders'
+    //   client turns into a transient failure, so the handler runs again and meets the settled state (the copy, if one is on the
+    //   shelf). No retry here. LateConfirmTests replays both endings (explicit tests). That is the one new cycle with
+    //   ConditionalUpdate, the default; ConcurrencyToken's statement order inside SaveChanges is not checked (ADR 0013), so
+    //   whether a same-buyer reserve with that strategy adds a second cycle is not known.
     // - SweepAsync: the data-modifying WITH updates the reservations, and the outer UPDATE editions reads
     //   `expired` through a GROUP BY, planned as a HashAggregate. For that node the executor fills the hash
     //   table from all of `expired` before it retrieves the first group: ExecAgg calls agg_fill_hash_table, then

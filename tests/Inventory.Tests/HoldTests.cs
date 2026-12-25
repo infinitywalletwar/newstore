@@ -6,7 +6,7 @@ namespace NewStore.Inventory.Tests;
 
 /// <summary>
 /// The hold: a Pending reservation becomes Held while the buyer pays, and Inventory alone decides when the hold ends
-/// (45 minutes after it began). The fixture's background sweeper ticks once a day on the fake clock, so it never runs here:
+/// (45 minutes after it began). The fixture's background sweeper ticks every 30 days on the fake clock, so it never runs here:
 /// a reservation expires only when hold or confirm expires it, or when a test calls the sweep itself. The clock is shared
 /// by the class, so each test works on its own edition and moves time forward only (the tests move it far less than a day).
 /// </summary>
