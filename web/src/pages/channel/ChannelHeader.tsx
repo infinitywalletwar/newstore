@@ -41,7 +41,8 @@ export function ChannelHeader({ channel, owner, own }: ChannelHeaderProps) {
   const { ready, isSignedIn } = useSession();
   // A signed-out visitor never asks: the call's 401 would sign the page out.
   const following = useQuery({ ...queries.mySubscriptions(), enabled: isSignedIn });
-  const held = following.data?.items.some((c) => c.channelId === channel.id) ?? false;
+  // Signed out (a session that ended mid-visit included), the cached list is no one's state: the button reads Subscribe.
+  const held = isSignedIn && (following.data?.items.some((c) => c.channelId === channel.id) ?? false);
   const subscription = useSubscribe({
     channelId: channel.id,
     held,

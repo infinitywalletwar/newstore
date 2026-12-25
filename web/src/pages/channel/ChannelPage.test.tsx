@@ -391,6 +391,10 @@ describe('channel page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The service is not available.');
     expect(subscribe).toHaveTextContent('Subscribed');
     expect(count).toHaveTextContent('42 subscribers');
+    // The list is read again after the failed call too, and still says "following": it stays.
+    await waitFor(() => expect(api.calls(SUBSCRIPTIONS)).toHaveLength(4));
+    expect(subscribe).toHaveTextContent('Subscribed');
+    expect(count).toHaveTextContent('42 subscribers');
   });
 
   it('My_own_channel_has_no_subscribe', async () => {
@@ -425,6 +429,54 @@ describe('channel page', () => {
     expect(location.href).toBe('/auth/login?returnUrl=%2Fchannels%2Fbakery');
     // A signed-out visitor never asks Community for their list: its 401 would sign the page out.
     expect(api.calls(SUBSCRIPTIONS)).toHaveLength(0);
+  });
+
+  it('A_session_that_ends_shows_subscribe_not_subscribed', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(BAKERY, json(channel([video('v1')], { subscribers: 41 })));
+    api.on(SUBSCRIPTIONS, json({ items: [followed] }));
+    const { user } = open();
+    const subscribe = await screen.findByTestId('subscribe');
+    await waitFor(() => expect(subscribe).toHaveTextContent('Subscribed'));
+    const count = screen.getByTestId('subscriber-count');
+
+    // The session ended meanwhile: the click's call is the first to hear it.
+    const remove = api.hold(UNSUBSCRIBE);
+    await user.click(subscribe);
+    expect(count).toHaveTextContent('40 subscribers');
+    await remove.request;
+    remove.respond(problem(401, { type: 'urn:newstore:problem:session-expired' }));
+
+    // Settled, the count is Catalog's again. Signed out, the cached list is not the viewer's state any more.
+    await waitFor(() => expect(count).toHaveTextContent('41 subscribers'));
+    expect(subscribe).toHaveTextContent(/^Subscribe$/);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('The_on_sale_tab_loads_and_fails_on_its_own_under_the_header', async () => {
+    const api = fakeApi();
+    // Two calls of one route: the header's (the whole channel) and the tab's (onSale=true). Each waits.
+    const held = [api.hold(BAKERY), api.hold(BAKERY)];
+    const { user } = open('/channels/bakery?tab=on-sale');
+    const requests = await Promise.all(held.map((call) => call.request));
+    const [header, onSale] = requests[0]!.search.has('onSale') ? [held[1]!, held[0]!] : [held[0]!, held[1]!];
+
+    header.respond(json(channel([video('v1')])));
+    expect(await screen.findByTestId('channel-title')).toHaveTextContent('Bakery');
+    expect(screen.getByRole('status', { name: 'Loading the videos on sale' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading the channel' })).toBeNull();
+
+    onSale.respond(problem(503, { title: 'The service is not available. Try again in a moment.' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load the videos on sale.');
+    expect(screen.getByTestId('channel-title')).toHaveTextContent('Bakery');
+    expect(screen.getAllByTestId('channel-tab')).toHaveLength(3);
+
+    api.on(BAKERY, (request) => json(channel([video(request.search.has('onSale') ? 's1' : 'v1')])));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Video s1')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('Community_down_disables_subscribe_and_keeps_the_videos', async () => {
