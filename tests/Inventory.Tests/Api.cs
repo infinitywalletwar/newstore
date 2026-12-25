@@ -116,6 +116,15 @@ internal static class Api
         return (await response.Content.ReadFromJsonAsync<ReservationDto>(Ct))!;
     }
 
+    /// <summary>
+    /// <c>GET /editions/{editionId}/reservations?buyerId=</c> as Orders: the buyer's live reservation of the edition. A null
+    /// <paramref name="buyerId"/> leaves the query parameter out.
+    /// </summary>
+    public static Task<HttpResponseMessage> FindReservationAsync(this HttpClient client, Guid editionId, Guid? buyerId) =>
+        client.SendAsOrders(
+            HttpMethod.Get,
+            buyerId is null ? $"/editions/{editionId}/reservations" : $"/editions/{editionId}/reservations?buyerId={buyerId}");
+
     public static Task<HttpResponseMessage> HoldAsync(this HttpClient client, Guid reservationId) =>
         client.SendAsOrders(HttpMethod.Post, $"/reservations/{reservationId}/hold");
 
