@@ -669,6 +669,23 @@ jobs:
         # takes Delivery from 2 to 3, then under more searches an HPA of an HTTP service goes from 2 to 3 copies, and every
         # autoscaled Deployment returns to 2. A run that fails clears the backlog it made on its way out (its EXIT trap).
         run: deploy/kind/autoscaling-proof.sh
+      - name: Every Deployment is Available and no pod of ours has restarted
+        # The check kind-smoke's last step made of the proof's run while the proof ran there, copied: after the backlog,
+        # the 200 searches a second and the scale-ups and back, in newstore and stubs, a pod killed under the proof (an
+        # OOM kill shows as a restart whose last state is OOMKilled) fails the job. restartCount is the number of times
+        # the container has been restarted, so this also sees a restart from the cluster's start. The proof ends with every
+        # autoscaled Deployment back at 2 ready copies, so no HPA wants a copy the quota refuses here.
+        run: |
+          kubectl wait --for=condition=Available deployment --all -A --timeout=180s
+          kubectl get pods -n newstore -o wide
+          # A restarted container prints its pod, its count and why it last stopped (OOMKilled, Error); none may.
+          for namespace in newstore stubs; do
+            kubectl -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
+              .items[] | select(.status.phase == "Running") | .metadata.name as $pod | .status.containerStatuses[]
+              | select(.restartCount > 0)
+              | "\($ns)/\($pod): \(.restartCount) restarts, last \(.lastState.terminated.reason // "unknown")"'
+          done | tee restarts.txt
+          [ ! -s restarts.txt ]
       - name: Show the disk at the end
         # kind-up prints it after up.sh; the proof pulls k6's image after that, so the lowest free space can be here.
         if: always()
