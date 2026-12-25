@@ -18,8 +18,9 @@
 # drain in 2 after 3 minutes, and the HPA's reading of it after 60 s. The waits for 2 copies (in 1, after its 45 s, and
 # in 4) fail after 8 minutes: an HPA scales down only after its highest wish of the last 300 s has fallen (the default
 # stabilization window, https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior),
-# and in 4 both halves wait out that window at the same time. The step took 11:34 to 12:50 in CI (runs 51481517847),
-# most of it those two waits for a 300 s window.
+# and in 4 both halves wait out that window at the same time. The step took 11:34 to 12:50 in kind-smoke, after the
+# load test (runs 51481517847), and 754 s in kind-autoscale, after up.sh (run 51828601229), most of it those two waits
+# for a 300 s window.
 #
 # The Kafka half comes first because the halves' third copies share newstore's quota of requests, and an HTTP
 # service's stays for its 300 s window. Run first, from the minimum (4,000 MiB), Delivery's third copy and the tools pod
@@ -48,7 +49,8 @@
 # broker's container it would share the broker's 1 GiB memory limit.
 #
 # Usage: deploy/kind/autoscaling-proof.sh   (the cluster up with --values load: the gateway's rate limiter is off;
-#        RATE=<searches a second> changes the HTTP half's load). CI's kind-smoke runs it after the load test.
+#        RATE=<searches a second> changes the HTTP half's load). CI's kind-autoscale runs it on a cluster of its own,
+#        right after up.sh (until 2026-12-25 kind-smoke ran it after the load test).
 #        deploy/kind/autoscaling-proof.sh --clear   clears the backlog's records a stopped run could not, and exits.
 set -eEuo pipefail
 # A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
@@ -272,12 +274,12 @@ producer_pid=""
 echo "the producer tool's rounds (each one transaction: records sent, records a second, …):"
 cat "$work/producer.txt"
 # Each commit leaves a marker at the end of every partition, which Delivery never commits past on its own (a lag of 1 a
-# partition until the next record), and the rollout proof after this one wants every group's lag at 0.
+# partition until the next record), and a rollout proof after this one on the same cluster wants every group's lag at 0.
 echo "clearing the rounds' records (clear_backlog: six in a transaction of their own, then twelve outside one):"
 clear_backlog || fail "the backlog's records could not be cleared (above)"
 k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
 # The drain: the lag every 10 s until it is 0, with the copies reading it; it fails after 3 minutes, here rather than in
-# the rollout proof, which wants every group's lag at 0.
+# a rollout proof after this one on the same cluster, which wants every group's lag at 0.
 echo "the backlog drains (lag every 10 s):"
 for _ in $(seq 1 18); do
     current="$(lag)"
