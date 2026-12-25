@@ -131,7 +131,7 @@ Run `dotnet test --project tests/Community.Tests`. Expected: the project does no
 
 `ASPNETCORE_ENVIRONMENT=Development dotnet ef migrations add Initial --project src/Services/Community`. Expected: `dotnet build NewStore.slnx` and `dotnet test --project tests/Community.Tests` pass; CI's solution check (`.github/workflows/ci.yml:22`) finds both projects. Commit: `feat(community): the service's skeleton with its database, outbox and inbox`.
 
-- [ ] **Step 4: Compose, the role, the audience**
+- [x] **Step 4: Compose, the role, the audience**
 
 Add the two Compose services, the three `init.sql` lines for `community`, and the audience mapper. The Dockerfile copies the same four `.csproj` files as Catalog's with Community's in place of Catalog's (`src/Services/Catalog/Dockerfile:3-8`). Expected: `docker compose config --quiet` exits 0, and `docker compose build community` succeeds. Commit: `feat(community): a container in Compose, a database role and the token audience`.
 
