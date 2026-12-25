@@ -120,6 +120,7 @@ postgres:
     - { name: payments, workloads: [{ name: payments, poolSize: 8 }] }
     - { name: media, workloads: [{ name: media, poolSize: 8 }, { name: media-worker, poolSize: 4 }] }
     - { name: delivery, workloads: [{ name: delivery, poolSize: 5 }, { name: delivery-courier, poolSize: 4 }] }
+    - { name: community, workloads: [{ name: community, poolSize: 5 }] }
     - { name: keycloak, workloads: [{ name: keycloak, poolSize: 15, namespace: identity }] }
 
 # Kafka in data, run by Strimzi (ADR 0030): one node pool, dual-role, with no Entity Operator, so the services still

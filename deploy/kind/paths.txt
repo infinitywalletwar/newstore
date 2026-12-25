@@ -47,6 +47,11 @@ newstore/orders media.newstore:8080 deny
 newstore/gateway delivery.newstore:8080 allow
 newstore/catalog delivery.newstore:8080 deny
 
+# Community: the gateway only (the browser's social calls). No other service calls it; Catalog learns the counts from
+# Kafka (ADR 0039).
+newstore/gateway community.newstore:8080 allow
+newstore/catalog community.newstore:8080 deny
+
 # FakePay admits any sender (callers.anyone): a browser reaches its pay page through the node port from an address we
 # cannot name. Only two pods need it: Payments (the API) and, under the load values, k6 (the test endpoint). So no
 # caller can be refused here; a tighter policy would admit those two and the node port's visitors only.
@@ -62,6 +67,7 @@ newstore/orders keycloak.identity:8080 allow
 newstore/payments keycloak.identity:8080 allow
 newstore/media keycloak.identity:8080 allow
 newstore/delivery keycloak.identity:8080 allow
+newstore/community keycloak.identity:8080 allow
 newstore/k6 keycloak.identity:8080 allow
 stubs/fakepay keycloak.identity:8080 deny
 
@@ -75,12 +81,14 @@ newstore/media postgres-rw.data:5432 allow
 newstore/media-worker postgres-rw.data:5432 allow
 newstore/delivery postgres-rw.data:5432 allow
 newstore/delivery-courier postgres-rw.data:5432 allow
+newstore/community postgres-rw.data:5432 allow
 newstore/catalog-migrate postgres-rw.data:5432 allow
 newstore/inventory-migrate postgres-rw.data:5432 allow
 newstore/orders-migrate postgres-rw.data:5432 allow
 newstore/payments-migrate postgres-rw.data:5432 allow
 newstore/media-worker-migrate postgres-rw.data:5432 allow
 newstore/delivery-migrate postgres-rw.data:5432 allow
+newstore/community-migrate postgres-rw.data:5432 allow
 identity/keycloak postgres-rw.data:5432 allow
 cnpg-system/cloudnative-pg postgres-rw.data:5432 allow
 newstore/orders-without-postgres-client postgres-rw.data:5432 deny
@@ -94,13 +102,16 @@ newstore/media kafka-kafka-bootstrap.data:9092 allow
 newstore/media-worker kafka-kafka-bootstrap.data:9092 allow
 newstore/delivery kafka-kafka-bootstrap.data:9092 allow
 newstore/delivery-courier kafka-kafka-bootstrap.data:9092 allow
+newstore/community kafka-kafka-bootstrap.data:9092 allow
 keda/keda-operator kafka-kafka-bootstrap.data:9092 allow
 newstore/gateway kafka-kafka-bootstrap.data:9092 deny
 
-# Redis: Catalog's cache, the gateway's sessions and Delivery's SignalR backplane. Media does not use it.
+# Redis: Catalog's cache, the gateway's sessions, Delivery's SignalR backplane and Community's view counts (Phase 8a).
+# Media does not use it.
 newstore/catalog redis.data:6379 allow
 newstore/gateway redis.data:6379 allow
 newstore/delivery redis.data:6379 allow
+newstore/community redis.data:6379 allow
 newstore/orders redis.data:6379 deny
 newstore/media redis.data:6379 deny
 

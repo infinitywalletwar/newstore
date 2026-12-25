@@ -168,11 +168,11 @@ Issue #275. Branch `phase-8/community-chart`. Lane K. Size M. **Owns the Mac's c
 - **The gateway's address only.** `Services__Community` is a setting the gateway ignores until A11 adds the cluster entry in code (`src/Gateway/Proxy/ProxyExtensions.cs:61-68`); it must be there first, because a cluster entry without an address stops the gateway (`:120-127`).
 - **The numbers this plan read** (`origin/phase-5/autoscaling`): `quotas.list.newstore` requests 5,120 MiB and limits 7,616 MiB; `postgres.maxConnections` 250 with 246 budgeted (`deploy/helm/tests/check-budget.sh`, the connection rule: pool size plus 2 per pod, at the most pods plus one surge pod); Catalog's pod 256 MiB with pool 5; `kind-smoke`'s limit 60 minutes.
 
-- [ ] **Step 1: The first test is the budget, and it must fail (design, "not proven" row 2)**
+- [x] **Step 1: The first test is the budget, and it must fail (design, "not proven" row 2)**
 
 Add the chart with `replicas: 2`, `resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }` and a `postgres.roles` row `{ name: community, workloads: [{ name: community, poolSize: 5 }] }`. Run `deploy/helm/tests/check-budget.sh`. Expected: it fails, and its output is the measurement: which of its rules refuse (the quota at rest plus its headroom; the connection sum against 250) and by how much. Copy the output into the pull request. Do not change a quota, a ceiling or `maxConnections` to make it pass.
 
-- [ ] **Step 2: Chart assertions**
+- [x] **Step 2: Chart assertions**
 
 `community.assert.jq`, one line per fact, as `catalog.assert.jq` has them: the Deployment's probes, `preStop` sleep and rollout strategy from the library; the NetworkPolicy admits the gateway's pods and nobody else; the pod carries the three client labels; the migration hook Job runs `migrate`; no `HorizontalPodAutoscaler` and no `ScaledObject`; requests equal limits. In `gateway.assert.jq`: the ConfigMap has `Services__Community`. Run `deploy/helm/tests/check-charts.sh`. Expected: lint, kubeconform and every assertion pass. Commit: `feat(deploy): Community's chart, its database role and its network paths`.
 
