@@ -16,10 +16,15 @@ export const VIDEO_GRID = 'grid grid-cols-1 gap-x-5 gap-y-9 sm:grid-cols-2 lg:gr
  */
 export type VideoCardLayout = 'grid' | 'side';
 
+/** Which of the card's two editions on sale its shop line names (Catalog's `cheapestEdition` and `scarcestEdition`). */
+export type VideoCardEdition = 'cheapest' | 'scarcest';
+
 export interface VideoCardProps {
   video: VideoSummary;
   /** `grid` unless given. The side layout only adds classes from `lg` up: below it, and in a grid, nothing changes. */
   layout?: VideoCardLayout;
+  /** `cheapest` unless given: "DVD from 19.99". The shelf "Almost sold out" names the scarcest: "DVD 29.00". */
+  edition?: VideoCardEdition;
   /** The channel's name is a link to `/channels/{slug}`. False on the channel's own page, where it would lead nowhere new. */
   channelLink?: boolean;
   /**
@@ -35,17 +40,20 @@ export interface VideoCardProps {
  * tests/e2e finds a video by that link's name, so no other link of the card may contain the title.
  *
  * The channel's name is a second, smaller link. It sits above the title link's `::after` (`relative z-1`), or the
- * cover-all would take its clicks. Under it: the views and the age, then the shop's line when an edition is on sale,
- * the lowest price and the copies left of that edition.
+ * cover-all would take its clicks. Under it: the views and the age, then the shop's line when an edition is on sale:
+ * the format, the price and the copies left of the cheapest edition, or of the scarcest when `edition` says so.
  */
 export function VideoCard({
   video,
   layout = 'grid',
+  edition: which = 'cheapest',
   channelLink = true,
   'data-testid': testId = 'video-card',
 }: VideoCardProps) {
-  // Absent until Catalog sends Phase 8a's fields (models.ts): no count and no price then, never a zero that was not sent.
-  const { views, cheapestEdition: edition } = video;
+  // `views` is absent until Catalog sends the counts (models.ts): no count then, never a zero that was not sent.
+  const { views } = video;
+  const cheapest = which === 'cheapest';
+  const edition = cheapest ? video.cheapestEdition : video.scarcestEdition;
   // One structure for both layouts (ARCHITECTURE.md, "Responsive"): the side layout restyles it from `lg` up.
   const side = layout === 'side';
   return (
@@ -100,8 +108,10 @@ export function VideoCard({
           </p>
           {edition && (
             <p className={cx('mt-1.5 truncate text-sm', side && 'lg:mt-1 lg:text-xs')}>
+              {/* The cheapest starts a range of prices; the scarcest is one edition, so its price stands alone. */}
               <span data-testid="card-price" className="text-ink">
-                {formatLabel(edition.format)} from <Price value={edition.price} />
+                {formatLabel(edition.format)} {cheapest && 'from '}
+                <Price value={edition.price} />
               </span>
               <span aria-hidden="true" className="text-ink-faint">
                 {' '}

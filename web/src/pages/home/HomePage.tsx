@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router';
 import { queries } from '../../api/queries';
 import { Button } from '../../ui/Button';
@@ -22,14 +22,14 @@ import { SHELVES, Shelf } from './Shelf';
 export function HomePage() {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
-  const addressed = categoryOf(params);
+  const category = categoryOf(params);
 
   // The box and the chips follow the address, so emptying it empties them too.
   const clearSearch = () => setParams({}, { replace: true });
 
   // The last answer stays on screen while the next search's first page loads, so the grid never blinks to skeletons.
   const videos = useInfiniteQuery({
-    ...queries.videosGrid({ q, ...(addressed && { category: addressed }) }),
+    ...queries.videosGrid({ q, ...(category && { category }) }),
     placeholderData: keepPreviousData,
   });
   // The latest page has Catalog's latest total.
@@ -37,18 +37,6 @@ export function HomePage() {
   // Pages by offset can overlap: a video published between two calls pushes one page's last card onto the next. A Map
   // keeps one card per id, where it was first seen, so React's keys and tests/e2e's "one card per title" still hold.
   const cards = [...new Map(videos.data?.pages.flatMap((page) => page.items.map((v) => [v.id, v] as const))).values()];
-  // Decided from the answer, as the shelves are (Shelf.tsx): Catalog sends `category` only from Phase 8a's A9 on, and
-  // until then it ignores the parameter too (api/models.ts). The latest answer with cards says which Catalog this is;
-  // an empty one (a search, an empty category) changes nothing. Until an answer says yes, the page claims no filter:
-  // no chips (a section that may turn out absent shows nothing while it loads) and no category in the heading. While
-  // it is not known, the address's category still keeps the shelves away. This rule and the shelves' go once the
-  // fields are required (A9).
-  const [sendsCategories, setSendsCategories] = useState<boolean>();
-  const answered = cards.length > 0 ? cards.some((v) => v.category !== undefined) : sendsCategories;
-  if (answered !== sendsCategories) {
-    setSendsCategories(answered);
-  }
-  const category = sendsCategories === false ? undefined : addressed;
   const hasMore = videos.hasNextPage && !videos.isPlaceholderData;
   const loadMore = useAutoPress(
     hasMore && !videos.isFetching && !videos.isFetchNextPageError,
@@ -67,18 +55,16 @@ export function HomePage() {
         </p>
       </section>
 
-      {sendsCategories && (
-        <div className="mb-8">
-          <CategoryChips />
-        </div>
-      )}
+      <div className="mb-8">
+        <CategoryChips />
+      </div>
 
       {!q && !category && SHELVES.map((shelf) => <Shelf key={shelf.id} shelf={shelf} />)}
 
       <section aria-labelledby="videos-heading">
         <div className="mb-5 flex items-baseline justify-between gap-4">
           <h2 id="videos-heading" className="text-xl font-semibold text-ink">
-            {q ? `Results for “${q}”` : (sendsCategories && category) || 'All videos'}
+            {q ? `Results for “${q}”` : (category ?? 'All videos')}
           </h2>
           {result && (
             <p className="tabular text-sm text-ink-muted">

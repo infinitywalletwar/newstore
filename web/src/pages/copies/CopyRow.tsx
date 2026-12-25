@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import type { MyCopy, ShipmentSummary, VideoSummary } from '../../api/models';
+import type { MyCopy, ShipmentSummary, VideoDetails } from '../../api/models';
 import { STATUS_LABELS } from '../../shipments/shipment-status';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -33,7 +33,7 @@ const COVER = 'w-28 shrink-0 sm:w-36 lg:w-32';
 export type Delivery = { state: 'loading' } | { state: 'found'; shipment: ShipmentSummary } | { state: 'none' };
 
 /** The copy's video, from the catalog: still loading, found, or unavailable (the read failed, or the video is gone). */
-export type CopyVideo = { state: 'loading' } | { state: 'found'; video: VideoSummary } | { state: 'unavailable' };
+export type CopyVideo = { state: 'loading' } | { state: 'found'; video: VideoDetails } | { state: 'unavailable' };
 
 export interface CopyRowProps {
   copy: MyCopy;

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
 import type { Edition, Order, VideoDetails, VideoSummary } from '../../api/models';
 import { queries } from '../../api/queries';
-import { CARD_DEFAULTS } from '../../test/card-defaults';
+import { CARD_DEFAULTS, VIDEO_DEFAULTS } from '../../test/card-defaults';
 import { session } from '../../auth/session';
 import type { DeliveryFormProps } from '../../delivery/DeliveryForm';
 import { fakeApi, json, noContent, problem, type FakeApi } from '../../test/fake-api';
@@ -42,7 +42,7 @@ const video = (over: Partial<VideoDetails> = {}): VideoDetails => ({
   thumbnailUrl: null,
   playbackUrl: null,
   tags: [],
-  ...CARD_DEFAULTS,
+  ...VIDEO_DEFAULTS,
   ...over,
 });
 const edition = (over: Partial<Edition> = {}): Edition => ({
@@ -626,8 +626,8 @@ describe('watch page', () => {
   });
 
   it('A_video_without_the_new_counts_shows_no_numbers', async () => {
-    // Today's Catalog: none of Phase 8a's fields on the video or its channel.
-    const { likes, views, category, tags, ...older } = video({ likes: 3 });
+    // Catalog sends the counts from A8 on: until then no views or likes on the video, no subscribers on its channel.
+    const { likes, views, ...older } = video({ likes: 3 });
     const { user } = await open({ details: { ...older, channel: { id: 'c1', name: 'Bakery', slug: 'bakery' } } });
 
     await user.click(await enabled('like'));
@@ -637,6 +637,22 @@ describe('watch page', () => {
     expect(screen.queryByText(/views/)).toBeNull();
     expect(document.body).not.toHaveTextContent('NaN');
     expect(document.body).not.toHaveTextContent('#');
+  });
+
+  it('A_video_whose_tags_come_back_null_shows_none', async () => {
+    // Required in the type, yet a details answer can carry `"tags": null` for a while (VideoPage.tsx, Description).
+    await open({ details: { ...video({ description: 'Flour and time' }), tags: null } as unknown as VideoDetails });
+
+    expect(await screen.findByText('Flour and time')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('#');
+  });
+
+  it('A_video_whose_category_comes_back_null_shows_none', async () => {
+    // The same window as the tags' (VideoPage.tsx, Description): a details answer can carry `"category": null`.
+    await open({ details: { ...video({ description: 'Flour and time' }), category: null } as unknown as VideoDetails });
+
+    expect(await screen.findByText('Flour and time')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('null');
   });
 
   it('Up_next_is_absent_when_related_fails', async () => {

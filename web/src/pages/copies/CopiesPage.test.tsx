@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
 import type { MyCopy, ShipmentSummary, VideoDetails } from '../../api/models';
-import { CARD_DEFAULTS } from '../../test/card-defaults';
+import { VIDEO_DEFAULTS } from '../../test/card-defaults';
 import { fakeApi, json, problem } from '../../test/fake-api';
 import { renderPage } from '../../test/render';
 import { formatDateTime } from '../../ui/format';
@@ -43,7 +43,7 @@ const video = (over: Partial<VideoDetails> = {}): VideoDetails => ({
   thumbnailUrl: null,
   playbackUrl: null,
   tags: [],
-  ...CARD_DEFAULTS,
+  ...VIDEO_DEFAULTS,
   ...over,
 });
 const VIDEO = (id: string) => `GET /api/videos/${id}`;

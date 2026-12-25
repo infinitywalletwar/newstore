@@ -78,6 +78,29 @@ describe('video card', () => {
     expect(within(card).getByTestId('card-copies-left')).toHaveTextContent('3 left');
   });
 
+  it('A_card_names_its_scarcest_edition_when_asked', () => {
+    // v1 sells Digital at 4.99 with 962 left and its last 2 DVDs at 29: the cheapest and the scarcest differ.
+    const both: VideoSummary = {
+      ...video,
+      cheapestEdition: { format: 'Digital', price: 4.99, copiesLeft: 962 },
+      scarcestEdition: { format: 'Dvd', price: 29, copiesLeft: 2 },
+    };
+    renderPage(
+      <ul>
+        <VideoCard video={both} />
+        <VideoCard video={{ ...both, id: 'v2' }} edition="scarcest" data-testid="shelf-card" />
+      </ul>,
+    );
+
+    const cheapest = screen.getByTestId('video-card');
+    expect(within(cheapest).getByTestId('card-price')).toHaveTextContent('Digital from 4.99');
+    expect(within(cheapest).getByTestId('card-copies-left')).toHaveTextContent('962 left');
+    // One edition, not the start of a range of prices: no "from".
+    const scarcest = screen.getByTestId('shelf-card');
+    expect(within(scarcest).getByTestId('card-price')).toHaveTextContent(/^DVD 29\.00$/);
+    expect(within(scarcest).getByTestId('card-copies-left')).toHaveTextContent('2 left');
+  });
+
   it('A_card_without_an_edition_shows_no_price', () => {
     const card = renderCard({ ...video, views: 1, cheapestEdition: null });
 
@@ -86,15 +109,14 @@ describe('video card', () => {
     expect(within(card).queryByTestId('card-copies-left')).toBeNull();
   });
 
-  it('A_card_from_a_catalog_before_phase_8a_shows_no_count_and_no_price', () => {
-    // Until A9 and A8 reach the running Catalog its cards come without them (optional in models.ts): the card must not
+  it('A_card_without_the_counts_shows_no_count', () => {
+    // Until A8 reaches the running Catalog its cards come without the counts (optional in models.ts): the card must not
     // break, nor show a made-up zero.
-    const { category: _c, cheapestEdition: _e, views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
+    const { views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
     const card = renderCard(older);
 
     expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
     expect(within(card).queryByTestId('card-views')).toBeNull();
-    expect(within(card).queryByTestId('card-price')).toBeNull();
   });
 });
 

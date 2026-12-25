@@ -1,14 +1,20 @@
-import type { VideoSummary } from '../api/models';
+import type { VideoDetails, VideoSummary } from '../api/models';
 
 /**
- * The fields a card carries from Phase 8a on, as Catalog sends them for a video with no edition on sale, no counts
- * and no reviews. A test's own fixture spreads them in, then sets what the test is about.
+ * The fields a card and a video's page both carry from Phase 8a on, as Catalog sends them for a video in no chosen
+ * category, with no counts and no reviews. A test's own fixture spreads them in, then sets what the test is about.
  */
-export const CARD_DEFAULTS = {
+export const VIDEO_DEFAULTS = {
   category: 'Other',
-  cheapestEdition: null,
   views: 0,
   likes: 0,
   rating: null,
   ratingCount: 0,
-} satisfies Pick<VideoSummary, 'category' | 'cheapestEdition' | 'views' | 'likes' | 'rating' | 'ratingCount'>;
+} satisfies Pick<VideoDetails, 'category' | 'views' | 'likes' | 'rating' | 'ratingCount'>;
+
+/** A card's, as Catalog sends them for a video with nothing on sale: both editions null. */
+export const CARD_DEFAULTS = {
+  ...VIDEO_DEFAULTS,
+  cheapestEdition: null,
+  scarcestEdition: null,
+} satisfies Pick<VideoSummary, keyof typeof VIDEO_DEFAULTS | 'cheapestEdition' | 'scarcestEdition'>;

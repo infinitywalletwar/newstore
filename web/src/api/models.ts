@@ -53,28 +53,27 @@ export const CHANNEL_DESCRIPTION_MAX = 1000;
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;
-  /** Community's count, as Catalog last heard it. A Phase 8a field: see `VideoSummary`. */
+  /** Community's count, as Catalog last heard it. A Phase 8a count: see `VideoBase`. */
   subscribers?: number;
   videos: PagedResult<VideoSummary>;
 }
 
-/** The on-sale edition with the lowest price, as a card carries it (Catalog, Phase 8a). */
-export interface CheapestEdition {
+/** An edition on sale as a card names it (Catalog's `EditionOnSale`): a card's cheapest or its scarcest. */
+export interface EditionOnSale {
   format: EditionFormat;
   price: number;
   copiesLeft: number;
 }
 
 /**
- * A video's card (Catalog's `VideoSummary`).
+ * What a video's card and its page both carry.
  *
- * The fields from `category` on, and `tags`, `channel.subscribers` and `ChannelPage.subscribers`, are Phase 8a's.
- * Catalog fills them from its own editions and from the counts Community publishes; a video with no counts yet has
- * zeros. They are optional because the running Catalog does not send them until Phase 8a's A9 (category, tags, the
- * cheapest edition) and A8 part 2 (the counts) have merged: a page must show "not known" for an absent one, never a
- * zero that was not sent. Make them required once both have merged; the compiler then finds every fallback left over.
+ * `views`, `likes`, `rating`, `ratingCount` and the channel's `subscribers` (on `VideoDetails` and `ChannelPage`) are
+ * Phase 8a's counts, which Catalog fills from what Community publishes; a video with no counts yet has zeros. They are
+ * optional because the running Catalog does not send them until A8 part 2 has merged: a page must show "not known" for
+ * an absent one, never a zero that was not sent. Make them required then; the compiler finds every fallback left over.
  */
-export interface VideoSummary {
+interface VideoBase {
   id: string;
   title: string;
   durationSeconds: number;
@@ -82,10 +81,8 @@ export interface VideoSummary {
   channel: Channel;
   /** The thumbnail's public URL, or null until the video has been processed. */
   thumbnailUrl: string | null;
-  /** One of Catalog's fixed list (Music, Film and animation, …, Other). */
-  category?: string;
-  /** Null when no edition is on sale. */
-  cheapestEdition?: CheapestEdition | null;
+  /** One of Catalog's fixed list (`VIDEO_CATEGORIES`). */
+  category: string;
   views?: number;
   likes?: number;
   /** The average of the reviews, or null while there are none. */
@@ -93,11 +90,20 @@ export interface VideoSummary {
   ratingCount?: number;
 }
 
-export interface VideoDetails extends VideoSummary {
+/** A video's card (Catalog's `VideoSummary`): in a list, on a shelf, on a channel's page, in "Up next". */
+export interface VideoSummary extends VideoBase {
+  /** Of the editions on sale, the one with the lowest price. Null when nothing is on sale. */
+  cheapestEdition: EditionOnSale | null;
+  /** Of the editions on sale, the one with the fewest copies left, the cheaper among equals. Null when nothing is on sale. */
+  scarcestEdition: EditionOnSale | null;
+}
+
+/** `GET /api/videos/{id}` (Catalog's `VideoDetails`). No edition: the page reads them from `/editions`. */
+export interface VideoDetails extends VideoBase {
   description: string;
   /** The HLS master playlist's public URL, or null until the video has been processed. */
   playbackUrl: string | null;
-  tags?: string[];
+  tags: string[];
   channel: Channel & { subscribers?: number };
 }
 
@@ -119,7 +125,10 @@ export const VIDEO_CATEGORIES = [
 ] as const;
 export type VideoCategory = (typeof VIDEO_CATEGORIES)[number];
 
-/** How Catalog orders `GET /api/videos` when asked: newest, most viewed in the last 7 days, fewest copies left. */
+/**
+ * How `GET /api/videos` can be asked to order: newest, most viewed in the last 7 days, fewest copies left. Catalog
+ * refuses `popular` with a 400 at `sort` until it has the views (A8).
+ */
 export type VideoSort = 'new' | 'popular' | 'scarce';
 
 /**
@@ -133,6 +142,8 @@ export type VideoListParams = {
   category?: string;
   onSale?: boolean;
   format?: EditionFormat;
+  /** Only videos with an edition on sale that has fewer copies left than this, 1 to 10,000: so the scarcest has fewer. */
+  copiesLeftUnder?: number;
   ids?: string[];
   sort?: VideoSort;
 };

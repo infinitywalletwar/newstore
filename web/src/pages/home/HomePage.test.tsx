@@ -17,8 +17,6 @@ const video = (id: string, over: Partial<VideoSummary> = {}): VideoSummary => ({
   ...CARD_DEFAULTS,
   ...over,
 });
-/** A card every shelf may show: an edition on sale and some views. `CARD_DEFAULTS` alone has neither, so no shelf. */
-const SELLING: Partial<VideoSummary> = { cheapestEdition: { format: 'Dvd', price: 19.99, copiesLeft: 3 }, views: 1200 };
 /** The page under the shell's search box, where the app shows it: the box moved to the top bar in Phase 8a. */
 const withSearchBox = (route = '/') =>
   renderPage(
@@ -49,11 +47,6 @@ const fortyFive = (api: FakeApi) =>
 
 /** Lets a `setTimeout(0)` run, such as the fake observer's first report. */
 const aTick = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-/** The same card from a Catalog before Phase 8a's A9, which sends no `category`. */
-const noCategory = (card: VideoSummary): VideoSummary => {
-  const { category: _c, ...older } = card;
-  return older;
-};
 
 /**
  * jsdom has no IntersectionObserver. This one says an element is in view once `show` put it there, and, as a browser
@@ -103,8 +96,10 @@ describe('home page', () => {
     );
     renderPage(<HomePage />);
 
-    expect(await screen.findAllByTestId('video-card')).toHaveLength(2);
-    const images = screen.getAllByTestId('video-thumbnail');
+    const cards = await screen.findAllByTestId('video-card');
+    expect(cards).toHaveLength(2);
+    // The grid's: the shelves get the same answer and show the same covers.
+    const images = cards.flatMap((card) => within(card).queryAllByTestId('video-thumbnail'));
     expect(images).toHaveLength(1);
     expect(images[0]).toHaveAttribute('src', 'http://localhost:4566/newstore-media/hls/v1/thumbnail.jpg');
   });
@@ -261,7 +256,7 @@ describe('home page', () => {
 
   it('Shelves_show_only_without_a_search_and_a_category', async () => {
     const api = fakeApi();
-    api.on('GET /api/videos', json(page([video('v1', SELLING)])));
+    api.on('GET /api/videos', json(page([video('v1')])));
     const { router } = renderPage(<HomePage />);
 
     await allThreeShelves();
@@ -275,7 +270,8 @@ describe('home page', () => {
     const asked = () => api.calls('GET /api/videos').filter((request) => request.search.has('sort'));
     expect(asked().map((request) => Object.fromEntries(request.search))).toEqual(
       expect.arrayContaining([
-        { onSale: 'true', sort: 'scarce', pageSize: '12' },
+        // "Almost sold out": an edition on sale with fewer than 10 copies left (the owner's decision, 2026-12-24).
+        { onSale: 'true', sort: 'scarce', copiesLeftUnder: '10', pageSize: '12' },
         { onSale: 'true', sort: 'new', pageSize: '12' },
         { sort: 'popular', pageSize: '12' },
       ]),
@@ -290,8 +286,27 @@ describe('home page', () => {
     expect(asked()).toHaveLength(3);
   });
 
+  it('Almost_sold_out_names_the_scarcest_edition_and_every_other_card_the_cheapest', async () => {
+    // One video, everywhere: Digital at 4.99 with 962 left, and its last 2 DVDs at 29.
+    const both = video('v1', {
+      cheapestEdition: { format: 'Digital', price: 4.99, copiesLeft: 962 },
+      scarcestEdition: { format: 'Dvd', price: 29, copiesLeft: 2 },
+    });
+    fakeApi().on('GET /api/videos', json(page([both])));
+    renderPage(<HomePage />);
+    await allThreeShelves();
+
+    const shelf = (id: string) => screen.getAllByTestId('shelf').find((s) => s.dataset.shelf === id)!;
+    const shopLine = (card: HTMLElement) =>
+      `${within(card).getByTestId('card-price').textContent} · ${within(card).getByTestId('card-copies-left').textContent}`;
+    expect(shopLine(within(shelf('scarce')).getByTestId('shelf-card'))).toBe('DVD 29.00 · 2 left');
+    expect(shopLine(within(shelf('new-editions')).getByTestId('shelf-card'))).toBe('Digital from 4.99 · 962 left');
+    expect(shopLine(within(shelf('popular')).getByTestId('shelf-card'))).toBe('Digital from 4.99 · 962 left');
+    expect(shopLine(screen.getByTestId('video-card'))).toBe('Digital from 4.99 · 962 left');
+  });
+
   it('A_video_on_a_shelf_and_in_the_grid_is_one_video_card', async () => {
-    fakeApi().on('GET /api/videos', json(page([video('v1', { title: 'Sourdough in Zero Gravity', ...SELLING })])));
+    fakeApi().on('GET /api/videos', json(page([video('v1', { title: 'Sourdough in Zero Gravity' })])));
     renderPage(<HomePage />);
 
     await waitFor(() => expect(screen.getAllByTestId('shelf-card')).toHaveLength(3));
@@ -307,7 +322,7 @@ describe('home page', () => {
     const api = fakeApi();
     api.on('GET /api/videos', (request) => {
       const sort = request.search.get('sort');
-      return sort === 'scarce' ? json(page([])) : sort === 'new' ? problem(503) : json(page([video('v1', SELLING)]));
+      return sort === 'scarce' ? json(page([])) : sort === 'new' ? problem(503) : json(page([video('v1')]));
     });
     const { queryClient } = renderPage(<HomePage />);
 
@@ -398,8 +413,8 @@ describe('home page', () => {
       json(
         page(
           request.search.get('q') === 'sour'
-            ? [video('v2', { title: 'Sourdough', ...SELLING })]
-            : [video('v1', SELLING), video('v2', { title: 'Sourdough', ...SELLING })],
+            ? [video('v2', { title: 'Sourdough' })]
+            : [video('v1'), video('v2', { title: 'Sourdough' })],
         ),
       ),
     );
@@ -418,7 +433,7 @@ describe('home page', () => {
   it('The_logo_clears_the_search_and_the_category', async () => {
     const api = fakeApi();
     api.on('GET /auth/user', json({ isAuthenticated: false }));
-    api.on('GET /api/videos', json(page([video('v1', SELLING)])));
+    api.on('GET /api/videos', json(page([video('v1')])));
     const { user, router } = renderApp('/?q=bread&category=Music');
     await screen.findByTestId('video-card');
     expect(screen.queryByTestId('shelf')).toBeNull();
@@ -456,63 +471,42 @@ describe('home page', () => {
     expect(gridCalls(api).filter((request) => request.search.get('page') === '2')).toHaveLength(1);
   });
 
-  it('Chips_show_only_when_the_answer_carries_categories', async () => {
-    // Catalog sends `category` (A9): the chips work, and an empty category keeps them so the viewer can choose again.
-    const api = fakeApi();
-    api.on('GET /api/videos', (request) =>
-      json(page(request.search.get('category') === 'Gaming' ? [] : [video('v1')])),
-    );
-    const first = renderPage(<HomePage />);
-    expect(await screen.findAllByTestId('category-chip')).toHaveLength(11);
-    await first.user.click(screen.getByRole('link', { name: 'Gaming' }));
-    expect(await screen.findByText('No videos found.')).toBeInTheDocument();
-    expect(screen.getAllByTestId('category-chip')).toHaveLength(11);
-    first.unmount();
-
-    // Today's Catalog sends no `category` and ignores the parameter: no chip may claim a filter it did not apply,
-    // and an empty answer later (a search) does not bring them back.
-    fakeApi().on('GET /api/videos', (request) => json(page(request.search.get('q') ? [] : [noCategory(video('v1'))])));
-    const second = renderPage(<HomePage />);
-    await screen.findByTestId('video-card');
-    expect(screen.queryByTestId('category-chip')).toBeNull();
-    await second.router.navigate('/?q=zzz');
-    expect(await screen.findByText('No videos found.')).toBeInTheDocument();
-    expect(screen.queryByTestId('category-chip')).toBeNull();
-  });
-
-  it('The_chips_and_a_category_heading_wait_for_the_answer', async () => {
-    // Until an answer says Catalog sends categories, the row may turn out absent (today's Catalog): it is not drawn,
-    // and the address's category is not named, so nothing on screen changes its claim when the answer comes.
+  it('The_chips_and_the_category_heading_show_on_first_render', async () => {
+    // Catalog applies `category` (A9), so nothing waits for an answer: the row and the address's category are on
+    // screen while the first page loads. An empty category keeps both, so the viewer can choose again.
     const api = fakeApi();
     const grid = api.hold('GET /api/videos');
-    renderPage(<HomePage />, { route: '/?category=Music' });
+    renderPage(<HomePage />, { route: '/?category=Gaming' });
 
-    expect(await screen.findByRole('status', { name: 'Loading videos' })).toBeInTheDocument();
-    expect(screen.queryByTestId('category-chip')).toBeNull();
-    expect(screen.getByRole('heading', { level: 2, name: 'All videos' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('category-chip')).toHaveLength(11);
+    expect(screen.getByRole('link', { current: true })).toHaveTextContent('Gaming');
+    expect(screen.getByRole('heading', { level: 2, name: 'Gaming' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading videos' })).toBeInTheDocument();
 
-    grid.respond(json(page([video('m1', { category: 'Music' })])));
-    expect(await screen.findAllByTestId('category-chip')).toHaveLength(11);
-    expect(screen.getByRole('heading', { level: 2, name: 'Music' })).toBeInTheDocument();
+    grid.respond(json(page([])));
+    expect(await screen.findByText('Nothing in Gaming yet.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Gaming' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('category-chip')).toHaveLength(11);
     expect(api.calls('GET /api/videos')).toHaveLength(1);
   });
 
-  it('A_category_in_the_address_that_Catalog_ignores_shows_all_videos_under_the_plain_heading', async () => {
-    // An old or shared link to a category, on a Catalog that sends no `category`: it answers every video.
-    fakeApi().on('GET /api/videos', json(page([noCategory(video('v1')), noCategory(video('v2'))])));
-    renderPage(<HomePage />, { route: '/?category=Music' });
+  it('An_unknown_category_in_the_address_is_all_videos_with_the_shelves', async () => {
+    // An old link or a typo. Catalog would refuse `category=Knitting` with a 400 at `category`, so the page asks for
+    // everything and reads the address as All (`categoryOf`, CategoryChips.tsx).
+    const api = fakeApi();
+    api.on('GET /api/videos', json(page([video('v1')])));
+    renderPage(<HomePage />, { route: '/?category=Knitting' });
 
-    expect(await screen.findAllByTestId('video-card')).toHaveLength(2);
+    await allThreeShelves();
+    expect(gridCalls(api)).toHaveLength(1);
+    expect(gridCalls(api)[0]?.search.has('category')).toBe(false);
     expect(screen.getByRole('heading', { level: 2, name: 'All videos' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Music' })).toBeNull();
-    expect(screen.queryByTestId('category-chip')).toBeNull();
+    expect(screen.getByRole('link', { current: true })).toHaveTextContent('All');
   });
 
   it('A_failed_grid_shows_the_pages_error_state_as_before', async () => {
     const api = fakeApi();
-    api.on('GET /api/videos', (request) =>
-      request.search.has('sort') ? json(page([video('v1', SELLING)])) : problem(503),
-    );
+    api.on('GET /api/videos', (request) => (request.search.has('sort') ? json(page([video('v1')])) : problem(503)));
     renderPage(<HomePage />);
 
     const alert = await screen.findByRole('alert');
