@@ -135,6 +135,7 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
 - `media-worker` runs FFmpeg; it has no port.
 - Delivery's local credentials: the database role `delivery/delivery`. Delivery calls no other service, so it has no Keycloak client.
 - Delivery runs in three containers from one image: `delivery` and `delivery-b` (`Delivery:Role` Api) and `delivery-courier` (Courier). Only `delivery` publishes a port.
+- Community's local credentials: the database role `community/community`. Community calls no other service, so it has no Keycloak client (ADR 0039).
 - FakePay's local credentials: API key `fakepay`, webhook secret `fakepay-webhook`. Payments and FakePay both read them from Compose or `appsettings.Development.json`, never from `appsettings.json`.
 - Host ports:
 
@@ -164,6 +165,8 @@ Every walkthrough also has at least one Mermaid diagram (a `mermaid` code block,
   | 5106 | Media with `dotnet run` |
   | 8107 | Delivery in Compose (`delivery`; `delivery-b` and `delivery-courier` publish no port) |
   | 5107 | Delivery with `dotnet run` |
+  | 8108 | Community in Compose |
+  | 5108 | Community with `dotnet run` |
   | 8443 | Nginx in Compose: the browser's front door, HTTPS |
   | 8100 | Gateway in Compose, for tools with a bearer token |
   | 5100 | Gateway with `dotnet run` |
