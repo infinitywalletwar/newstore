@@ -154,7 +154,8 @@ const MAX_SUBSCRIPTIONS = 1_000;
 
 /**
  * Catalog's `GET /videos` (Phase 8a): the videos that pass every filter given, in the order asked, or the validation
- * problem's messages. `ids` answers those cards in the order asked, each once, as one page, without `page` and `sort`.
+ * problem's messages. With `ids` the other filters still apply (`VideoQueries.ListAsync`), then the cards of the ids
+ * that passed come in the order asked, each once, as one page, without `page` and `sort`.
  */
 function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { errors: Record<string, string[]> } {
   const errors: Record<string, string[]> = {};
@@ -183,13 +184,10 @@ function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { er
   if (Object.keys(errors).length > 0) {
     return { errors };
   }
-  const all = catalogVideos(world);
-  if (ids) {
-    return [...new Set(ids)].flatMap((id) => all.filter((v) => v.id === id));
-  }
   const q = (query.get('q') ?? '').trim().toLowerCase();
-  const onSale = query.get('onSale') === 'true' || sort === 'scarce';
-  const found = all.filter(
+  // `scarce` lists only what is on sale; with `ids` the sort, and so this filter, does not apply.
+  const onSale = query.get('onSale') === 'true' || (sort === 'scarce' && !ids);
+  const found = catalogVideos(world).filter(
     (v) =>
       (v.title.toLowerCase().includes(q) || v.channel.name.toLowerCase().includes(q)) &&
       (category === null || v.category === category) &&
@@ -198,6 +196,9 @@ function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { er
       // An edition with fewer copies exists exactly when the scarcest one, which the card names, has fewer.
       (copiesLeftUnder === null || (v.scarcestEdition !== null && v.scarcestEdition.copiesLeft < under)),
   );
+  if (ids) {
+    return [...new Set(ids)].flatMap((id) => found.filter((v) => v.id === id));
+  }
   // Catalog's list is newest first already (`sort=new` and no sort alike); the other two reorder it, newest first on a tie.
   if (sort === 'popular') {
     return found.sort((a, b) => b.views - a.views);
@@ -349,9 +350,9 @@ const ROUTES: [string, Handler][] = [
       if (request.flags.has('empty')) {
         return json({ items: [], ...paged, total: 0 });
       }
-      // `ids` is one page of exactly what was asked.
+      // `ids` is one page of exactly what was asked, with Catalog's page size for it (`ByIdsAsync`: `MaxIds`).
       if (request.query.has('ids')) {
-        return json({ items: found.map(videoSummary), page: 1, pageSize: found.length, total: found.length });
+        return json({ items: found.map(videoSummary), page: 1, pageSize: MAX_IDS, total: found.length });
       }
       const items = found.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
       return json({ items, ...paged, total: found.length });

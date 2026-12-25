@@ -4,11 +4,11 @@ What the web app adds for a creator, on APIs the services already have: selling 
 
 ## The three pages
 
-| Page              | Route                      | Folder               | Guard             | Stories       |
-| ----------------- | -------------------------- | -------------------- | ----------------- | ------------- |
-| A video, managed  | `/studio/videos/:id`       | `src/pages/manage/`  | `requireSignedIn` | E-1, E-2, E-3 |
-| The studio's list | `/studio?status=&q=&sort=` | `src/pages/studio/`  | `requireSignedIn` | V-1           |
-| A channel         | `/channels/:slug?page=`    | `src/pages/channel/` | none              | V-4           |
+| Page              | Route                        | Folder               | Guard             | Stories       |
+| ----------------- | ---------------------------- | -------------------- | ----------------- | ------------- |
+| A video, managed  | `/studio/videos/:id`         | `src/pages/manage/`  | `requireSignedIn` | E-1, E-2, E-3 |
+| The studio's list | `/studio?status=&q=&sort=`   | `src/pages/studio/`  | `requireSignedIn` | V-1           |
+| A channel         | `/channels/:slug?tab=&page=` | `src/pages/channel/` | none              | V-4           |
 
 All three are lazy chunks. The home page changes in one thing: a card's channel name is a link (`src/ui/VideoCard.tsx`).
 
@@ -32,21 +32,21 @@ A user with a channel opens it from the account menu (My channel, `my-channel-li
 
 ## Reads, writes and cache keys
 
-| Call                               | `api.*`            | `queries.*` and its key                                 | Used by                                   |
-| ---------------------------------- | ------------------ | ------------------------------------------------------- | ----------------------------------------- |
-| `GET /api/me/videos`               | `me.videos`        | `myVideos()` `['me','videos']`                          | studio                                    |
-| `GET /api/me/channel`              | `me.channel`       | `myChannel()` `['me','channel']`                        | studio, account menu, channel (signed in) |
-| `PATCH /api/me/channel`            | `me.updateChannel` | a mutation                                              | channel (its owner)                       |
-| `GET /api/me/videos/{id}`          | `me.video`         | `myVideo(id)` `['me','videos',id]`                      | manage                                    |
-| `GET /api/me/editions?videoId=`    | `me.editions`      | `myEditions(videoId)` `['me','editions',{videoId}]`     | manage                                    |
-| `GET /api/me/uploads`              | `me.uploads`       | `myUploads()` `['me','uploads']`                        | studio, manage (draft)                    |
-| `GET /api/videos/{id}/editions`    | `videos.editions`  | `editions(videoId)` `['videos','detail',id,'editions']` | video                                     |
-| `GET /api/editions/{id}/copies`    | `editions.copies`  | `editionCopies(id)` `['editions',id,'copies']`          | manage (sold copies)                      |
-| `PATCH /api/videos/{id}`           | `videos.update`    | a mutation                                              | manage                                    |
-| `POST /api/editions`               | `editions.create`  | a mutation                                              | manage                                    |
-| `PATCH /api/editions/{id}`         | `editions.update`  | a mutation                                              | manage                                    |
-| `POST /api/editions/{id}/end-sale` | `editions.endSale` | a mutation                                              | manage                                    |
-| `GET /api/channels/{slug}?page=`   | `channels.get`     | `channel({ slug, page })` `['channels',slug,{page}]`    | channel                                   |
+| Call                                     | `api.*`            | `queries.*` and its key                                             | Used by                                   |
+| ---------------------------------------- | ------------------ | ------------------------------------------------------------------- | ----------------------------------------- |
+| `GET /api/me/videos`                     | `me.videos`        | `myVideos()` `['me','videos']`                                      | studio                                    |
+| `GET /api/me/channel`                    | `me.channel`       | `myChannel()` `['me','channel']`                                    | studio, account menu, channel (signed in) |
+| `PATCH /api/me/channel`                  | `me.updateChannel` | a mutation                                                          | channel (its owner)                       |
+| `GET /api/me/videos/{id}`                | `me.video`         | `myVideo(id)` `['me','videos',id]`                                  | manage                                    |
+| `GET /api/me/editions?videoId=`          | `me.editions`      | `myEditions(videoId)` `['me','editions',{videoId}]`                 | manage                                    |
+| `GET /api/me/uploads`                    | `me.uploads`       | `myUploads()` `['me','uploads']`                                    | studio, manage (draft)                    |
+| `GET /api/videos/{id}/editions`          | `videos.editions`  | `editions(videoId)` `['videos','detail',id,'editions']`             | video                                     |
+| `GET /api/editions/{id}/copies`          | `editions.copies`  | `editionCopies(id)` `['editions',id,'copies']`                      | manage (sold copies)                      |
+| `PATCH /api/videos/{id}`                 | `videos.update`    | a mutation                                                          | manage                                    |
+| `POST /api/editions`                     | `editions.create`  | a mutation                                                          | manage                                    |
+| `PATCH /api/editions/{id}`               | `editions.update`  | a mutation                                                          | manage                                    |
+| `POST /api/editions/{id}/end-sale`       | `editions.endSale` | a mutation                                                          | manage                                    |
+| `GET /api/channels/{slug}?page=&onSale=` | `channels.get`     | `channel({ slug, page, onSale })` `['channels',slug,{page,onSale}]` | channel                                   |
 
 ### One read for a video's editions
 
@@ -184,6 +184,8 @@ Edit channel is a dialog with Catalog's limits for opening a channel (`ChannelEn
 
 `GET /api/channels/{slug}?page=` (`src/Services/Catalog/Channels/ChannelEndpoints.cs:25-52`) answers the channel (`id`, `name`, `slug`, `description`) and `videos`, a `PagedResult` of its published videos, newest first (`VideoQueries.cs:44-54`), 20 to a page (`Paging.cs:9`). An unknown slug is a 404 "Channel not found." (line 48). The page keeps `page` in the address and shows the grid with `VideoCard channelLink={false}` and `Pager`, as the home page did until Phase 8a gave it a grid that grows.
 
+Phase 8a (WA4) puts the videos under three tabs, kept in the address as `?tab=` (none for Videos; an unknown value is Videos): Videos, On sale (the same call with `onSale=true`, which Catalog reads each time instead of from its cache, `ChannelEndpoints.cs:41-46`) and About (the description). The header reads the whole channel under every tab, so its count is never the On sale tab's. It also gets a banner, the subscriber count and Subscribe: `ARCHITECTURE.md`'s inventory lists their ids.
+
 Catalog caches each page of a channel for 60 seconds and drops a channel's entries when one of its videos is published (`src/Services/Catalog/Videos/VideoPublishedHandler.cs:56`). With more than one Catalog instance, another instance's in-process cache "still serve[s] the old entry until the 60 seconds pass" (ADR 0009, Consequences), so a video published a moment ago can be missing for up to a minute. The page does not poll for it.
 
 **The home list gets no new filter or sort.** `GET /api/videos` takes `q`, `page` and `pageSize` and nothing else (`src/Services/Catalog/Videos/VideoEndpoints.cs:17-22`); it orders by text rank for a search and by `publishedAt` otherwise (`VideoQueries.cs:26-36`). Sorting or filtering one page of 20 in the browser would misorder the whole list, so the home page offers only what the service does. Its search already finds a channel by name (`VideoQueries.cs:25`). This held until Phase 8a: its task A9 adds `category`, `onSale`, `format`, `copiesLeftUnder`, `sort` and `ids` to Catalog's list (`VideoFilter.cs`), and the home page's chips and shelves use them (`src/pages/home/`): the chips show at once, and a shelf shows when its answer has cards.
@@ -257,8 +259,8 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 | Id                         | Element                                        | Notes                                                                                                                |
 | -------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `channel-title`            | the channel's name, the page's `<h1>`          | `channel-name` is taken: it is the studio's input.                                                                   |
-| `channel-about`            | the channel's description                      | Absent when the description is empty.                                                                                |
-| `channel-video-count`      | "24 videos"                                    | `videos.total`.                                                                                                      |
+| `channel-about`            | the channel's description                      | On the About tab. Absent when the description is empty: the tab says so.                                             |
+| `channel-video-count`      | "24 videos"                                    | `videos.total` of the whole channel, under every tab.                                                                |
 | `channel-not-found`        | "No such channel."                             | A 404.                                                                                                               |
 | `channel-owner`            | "Your channel", beside Edit channel and Studio | Only for the signed-in owner (`GET /api/me/channel` is this channel, by id).                                         |
 | `edit-channel`             | Edit channel                                   | Opens the dialog below; the focus returns here when it closes.                                                       |
@@ -268,7 +270,7 @@ None of these is used by `tests/e2e`. Every existing id stays where it is.
 | `save-channel`             | Save                                           | Disabled while the name is blank or nothing changed; busy while it is sent.                                          |
 | `cancel-edit-channel`      | Cancel                                         | Disabled while the edit is sent.                                                                                     |
 | `edit-channel-error`       | the failed edit's message                      | `role="alert"`.                                                                                                      |
-| `channel-first-page`       | link to the first page                         | On a page number past the last one.                                                                                  |
+| `channel-first-page`       | link to the first page                         | On a page number past the last one. Keeps the tab.                                                                   |
 | `video-card`               | each video                                     | The shared card, with no `channel-link` here.                                                                        |
 | `channel-link`             | a channel's name that leads to its page        | On a home card, on the video page, and once per row of My copies (from the read of the video the row already makes). |
 

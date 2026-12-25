@@ -720,7 +720,7 @@ Issue #288. Branch `phase-8/web-channel-feed`. Lane W. Size M. After WA1.
 - **The channel page:** a banner drawn from the slug (an image arrives in 8c), the header with `subscriber-count` and `subscribe` (pressed when the channel is in `GET /api/me/subscriptions`; absent on the viewer's own channel), and the tabs `channel-tab` with `data-tab` `videos` (today's list), `on-sale` (`onSale=true`) and `about` (the description). The tab lives in the address as `?tab=`.
 - **The feed, `/feed/subscriptions`:** `GET /api/me/feed` gives ids; `GET /api/videos?ids=` gives their cards; the page shows them in the feed's order and skips an id Catalog left out. `load-more` asks for the next cursor. `feed` is the list, `feed-empty` the state with no subscriptions, `feed-error` the notice with Retry when the feed call fails: never the route's error page.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `ChannelPage.test.tsx`: `Tabs_switch_and_live_in_the_address`; `On_sale_asks_for_the_filtered_list`; `Subscribe_changes_at_once_and_the_count_with_it`; `My_own_channel_has_no_subscribe`; `Community_down_disables_subscribe_and_keeps_the_videos`. `Feed.test.tsx`: `The_feed_shows_cards_in_the_feeds_order`; `An_id_Catalog_left_out_is_skipped`; `Load_more_follows_the_cursor_and_ends_without_one`; `No_subscriptions_shows_the_empty_state`; `Community_down_shows_a_notice_with_retry`; `Catalog_down_shows_the_notice_too`.
 
