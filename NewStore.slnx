@@ -19,6 +19,9 @@
   <Folder Name="/src/Services/Delivery/">
     <Project Path="src/Services/Delivery/NewStore.Delivery.csproj" />
   </Folder>
+  <Folder Name="/src/Services/Community/">
+    <Project Path="src/Services/Community/NewStore.Community.csproj" />
+  </Folder>
   <Folder Name="/src/Fakes/FakePay/">
     <Project Path="src/Fakes/FakePay/NewStore.FakePay.csproj" />
   </Folder>
@@ -69,5 +72,8 @@
   </Folder>
   <Folder Name="/tests/Delivery.Tests/">
     <Project Path="tests/Delivery.Tests/NewStore.Delivery.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Community.Tests/">
+    <Project Path="tests/Community.Tests/NewStore.Community.Tests.csproj" />
   </Folder>
 </Solution>
