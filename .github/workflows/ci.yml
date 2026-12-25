@@ -202,18 +202,20 @@ jobs:
         run: docker compose -f compose.yaml -f compose.load.yaml down --volumes
 
   kind-smoke:
-    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). The order (Phase 5, Task 12):
-    # what the cluster refuses, the data layer, the front door, routing and the seed, Keycloak, the policies, the stops
-    # and the rollback, the last copy, telemetry and the dashboards, then the wait for the autoscalers' minimum and the
-    # rollout proof, which replaces pods, and last the check that every Deployment is Available and nothing restarted.
-    # The autoscalers' proof runs in kind-autoscale, on a cluster of its own (the owner, 2026-12-25).
+    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). The order is Phase 5 Task
+    # 12's, but for the autoscalers' proof, which moved to kind-autoscale, a cluster of its own, on 2026-12-25 (the
+    # owner), leaving the wait for the autoscalers' minimum in its place: what the cluster refuses, the data layer, the
+    # front door, routing and the seed, Keycloak, the policies, the stops and the rollback, the last copy, telemetry and
+    # the dashboards, then the wait for the autoscalers' minimum and the rollout proof, which replaces pods, and last the
+    # check that every Deployment is Available and nothing restarted.
     runs-on: ubuntu-24.04
     # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
     # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
     # The owner, 2026-12-22: 60 minutes. With the front door's run added, kind-smoke took 45.1, 45.8 and 49.6 minutes
     # and was cancelled once at 50.3 (run 50920431357), with up.sh alone taking up to 842 s.
     # With the autoscalers' proof it took 46 to 55 minutes (runs 51776254594, 51772261795, 51779892088); the owner moved
-    # the proof to kind-autoscale rather than raise the limit (2026-12-25).
+    # the proof to kind-autoscale rather than raise the limit (2026-12-25). Measured without it: 39 minutes in one run
+    # (51828601229, up.sh's step 714 s), within the 39 to 48 expected.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -560,13 +562,14 @@ jobs:
         # The rolling restart needs room in newstore's quota for its surge pods, and the load test's third copies hold the
         # quota for their 300 s window (ADR 0035). The autoscalers' proof made this wait while it ran here: from 45 s after
         # the Job ended, the minimum came 273 to 305 s later (runs 51776254594, 51772261795, 51779892088). The HPAs read
-        # the Job's last load up to 17 s after it ended and can ask for third copies then (#292), so the wait starts 45 s
-        # after the Job ended and lasts up to 8 minutes, as autoscaling-proof.sh's does (settle_seconds and back_limit).
+        # the Job's last load up to 17 s after it ended (orders in run 51481517847 attempt 2, ADR 0035) and can ask for
+        # third copies then, so the wait starts 45 s after the Job ended and lasts up to 8 minutes, as
+        # autoscaling-proof.sh's does (settle_seconds and back_limit). The Job's end is read as the proof reads it.
         run: |
           . deploy/kind/lib.sh
-          ended="$(kubectl -n newstore get job k6 -o json | jq -r '
+          ended="$(kubectl -n newstore get job k6 -o json 2> /dev/null | jq -r '
             [.status.completionTime, (.status.conditions[]? | select(.type == "Complete" or .type == "Failed") | .lastTransitionTime)]
-            | map(select(. != null) | fromdateiso8601) | max // empty | now - . | floor')"
+            | map(select(. != null) | fromdateiso8601) | max // empty | now - . | floor')" || ended=""
           if [ -n "$ended" ] && [ "$ended" -lt 45 ]; then
             echo "the load test's Job k6 ended $ended s ago: $((45 - ended)) s more, until the HPAs have read its end"
             sleep "$((45 - ended))"
@@ -657,18 +660,52 @@ jobs:
     # second). It ran in kind-smoke until kind-smoke took 46 to 55 of its 60 minutes (the owner, 2026-12-25). It needs
     # only the cluster up, so nothing runs before it; with no load test's Job here, its wait for the minimum starts at once.
     runs-on: ubuntu-24.04
-    # A new job: 60 minutes, as kind-smoke and kind-e2e (the owner, 2026-12-22). Measured: left for the first run.
+    # A new job: 60 minutes, as kind-smoke and kind-e2e (the owner, 2026-12-22). Measured: 25 minutes in one run
+    # (51828601229), of which kind-up 751 s and the proof 754 s.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/kind-up
         with:
           values: load
+      - name: Every container's restart count before the proof
+        # In every namespace, for the step after the proof, with the jq of rollout-proof.sh's restart_counts. In
+        # kind-smoke the rollout proof started right after this proof and failed on a restart in any namespace during its
+        # own 2 minutes, so a pod this proof left crash-looping outside newstore and stubs (Tempo, Kafka, KEDA) would
+        # likely fail the job; here the proof's whole run is compared. Kept in RUNNER_TEMP, which a job's steps share.
+        run: |
+          # The step's shell is bash -e without pipefail; with it, a kubectl that fails fails the step instead of leaving
+          # an empty list.
+          set -o pipefail
+          kubectl get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .metadata.name as $pod
+            | .status.containerStatuses[]? | "\($ns)/\($pod)/\(.name) \(.restartCount) \(.lastState.terminated.reason // "unknown")"' \
+            | sort > "$RUNNER_TEMP/restarts-before.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/restarts-before.txt") containers counted"
       - name: The autoscalers act
         # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); a backlog on delivery.positions
         # takes Delivery from 2 to 3, then under more searches an HPA of an HTTP service goes from 2 to 3 copies, and every
         # autoscaled Deployment returns to 2. A run that fails clears the backlog it made on its way out (its EXIT trap).
         run: deploy/kind/autoscaling-proof.sh
+      - name: No container restarted during the proof, in any namespace
+        # rollout-proof.sh's step 8, over the proof's run: a count above the one before the proof, or a new pod that has
+        # restarted, prints why (lib.sh, explain_restarts) and fails. A restart from before the proof is the next step's
+        # business in newstore and stubs, as there.
+        run: |
+          # The step's shell is bash -e without pipefail; with it, a kubectl that fails fails the step instead of leaving
+          # an empty list.
+          set -o pipefail
+          kubectl get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .metadata.name as $pod
+            | .status.containerStatuses[]? | "\($ns)/\($pod)/\(.name) \(.restartCount) \(.lastState.terminated.reason // "unknown")"' \
+            | sort > "$RUNNER_TEMP/restarts-after.txt"
+          awk 'NR == FNR { before[$1] = $2; next } $2 > (($1 in before) ? before[$1] : 0)' \
+            "$RUNNER_TEMP/restarts-before.txt" "$RUNNER_TEMP/restarts-after.txt" | tee "$RUNNER_TEMP/restarts.txt"
+          if [ -s "$RUNNER_TEMP/restarts.txt" ]; then
+            . deploy/kind/lib.sh
+            explain_restarts "$RUNNER_TEMP/restarts.txt"
+            echo "a container restarted during the proof (above: container, restarts, last reason, then why)" >&2
+            exit 1
+          fi
+          echo "no container restarted during the proof, in $(wc -l < "$RUNNER_TEMP/restarts-after.txt") containers"
       - name: Every Deployment is Available and no pod of ours has restarted
         # The check kind-smoke's last step made of the proof's run while the proof ran there, copied: after the backlog,
         # the 200 searches a second and the scale-ups and back, in newstore and stubs, a pod killed under the proof (an

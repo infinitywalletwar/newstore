@@ -18,8 +18,9 @@
 # drain in 2 after 3 minutes, and the HPA's reading of it after 60 s. The waits for 2 copies (in 1, after its 45 s, and
 # in 4) fail after 8 minutes: an HPA scales down only after its highest wish of the last 300 s has fallen (the default
 # stabilization window, https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#default-behavior),
-# and in 4 both halves wait out that window at the same time. The step took 11:34 to 12:50 in CI (runs 51481517847),
-# most of it those two waits for a 300 s window.
+# and in 4 both halves wait out that window at the same time. The step took 11:34 to 12:50 in kind-smoke, after the
+# load test (runs 51481517847), and 754 s in kind-autoscale, after up.sh (run 51828601229), most of it those two waits
+# for a 300 s window.
 #
 # The Kafka half comes first because the halves' third copies share newstore's quota of requests, and an HTTP
 # service's stays for its 300 s window. Run first, from the minimum (4,000 MiB), Delivery's third copy and the tools pod
@@ -278,7 +279,7 @@ echo "clearing the rounds' records (clear_backlog: six in a transaction of their
 clear_backlog || fail "the backlog's records could not be cleared (above)"
 k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
 # The drain: the lag every 10 s until it is 0, with the copies reading it; it fails after 3 minutes, here rather than in
-# the rollout proof, which wants every group's lag at 0.
+# a rollout proof after this one on the same cluster, which wants every group's lag at 0.
 echo "the backlog drains (lag every 10 s):"
 for _ in $(seq 1 18); do
     current="$(lag)"
