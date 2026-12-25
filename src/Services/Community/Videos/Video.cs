@@ -15,7 +15,7 @@ public sealed class Video
     /// <c>db.Videos.Where(Video.IsPublic)</c>.
     /// <para>
     /// This property is the rule's only copy. Raw SQL cannot use it and must not repeat its two literals: a statement written in SQL
-    /// first reads the ids it may touch with <c>Where(Video.IsPublic)</c>, in the same transaction, and takes them as a parameter.
+    /// first reads the ids it may touch with <c>Where(Video.IsPublic)</c> and takes them as a parameter.
     /// </para>
     /// </summary>
     public static Expression<Func<Video, bool>> IsPublic { get; } =
