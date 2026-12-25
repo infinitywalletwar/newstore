@@ -9,10 +9,13 @@ namespace NewStore.Payments.Provider;
 public interface IPaymentProvider
 {
     /// <summary>
-    /// Opens a hosted-checkout session for <paramref name="attempt"/>. The provider's idempotency key is the attempt's id, so
-    /// a repeated call, after a lost reply for example, returns the same session and never a second one.
+    /// Opens a hosted-checkout session for <paramref name="attempt"/> that ends at <paramref name="expiresAt"/>. The caller computes
+    /// that end (<see cref="SessionWindow"/>) and the implementation sends it as it is, so the value Payments checked is the value the
+    /// provider gets. The provider's idempotency key is the attempt's id, so a repeated call, after a lost reply for example, returns
+    /// the same session and never a second one.
     /// </summary>
-    Task<ProviderSession> CreateSessionAsync(PaymentAttempt attempt, string successUrl, string cancelUrl, CancellationToken ct);
+    Task<ProviderSession> CreateSessionAsync(
+        PaymentAttempt attempt, string successUrl, string cancelUrl, DateTimeOffset expiresAt, CancellationToken ct);
 
     /// <summary>Refunds the attempt's payment. The idempotency key is the attempt's id, so a repeated call refunds once.</summary>
     Task RefundAsync(PaymentAttempt attempt, CancellationToken ct);

@@ -53,7 +53,8 @@ public class ProviderTests
         var provider = ProviderThatThrows(rejection);
 
         var thrown = await Assert.ThrowsAsync<TransientFailureException>(() =>
-            provider.CreateSessionAsync(Attempt(), "http://shop.test/ok", "http://shop.test/no", TestContext.Current.CancellationToken));
+            provider.CreateSessionAsync(
+                Attempt(), "http://shop.test/ok", "http://shop.test/no", DateTimeOffset.UtcNow.AddMinutes(31), TestContext.Current.CancellationToken));
 
         Assert.Same(rejection, thrown.InnerException);
         Assert.True(TransientFailures.IsTransient(thrown));
