@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 
 using StackExchange.Redis;
 
@@ -11,27 +12,39 @@ public static class RedisExtensions
 
     /// <summary>
     /// Registers Community's one Redis connection, as the gateway registers its own, and a readiness check that reports Degraded,
-    /// never Unhealthy, when Redis does not answer: Community stays ready without it.
+    /// never Unhealthy, when Redis does not answer: Community stays ready without it. A missing <c>ConnectionStrings:Redis</c> stops
+    /// the host's start; the gateway throws here instead, but it has no one-shot command, and "migrate" builds this host without
+    /// starting it and needs no Redis (ADR 0005).
     /// </summary>
     public static IHostApplicationBuilder AddCommunityRedis(this IHostApplicationBuilder builder)
     {
-        var connectionString = builder.Configuration.GetConnectionString("Redis")
-            ?? throw new InvalidOperationException("ConnectionStrings:Redis is not set.");
-
-        // Do not fail startup when Redis is down, and give up on a command after a second.
-        var options = ConfigurationOptions.Parse(connectionString);
-        options.AbortOnConnectFail = false;
-        options.ConnectTimeout = RedisTimeoutMilliseconds;
-        options.SyncTimeout = RedisTimeoutMilliseconds;
-        options.AsyncTimeout = RedisTimeoutMilliseconds;
+        builder.Services.AddOptions<RedisSettings>()
+            .Configure<IConfiguration>((settings, configuration) => settings.ConnectionString = configuration.GetConnectionString("Redis"))
+            .Validate(settings => !string.IsNullOrWhiteSpace(settings.ConnectionString), "ConnectionStrings:Redis is not set.")
+            .ValidateOnStart();
 
         // One connection, made on first use. A factory registration, so the container disposes it.
-        builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(options));
+        builder.Services.AddSingleton<IConnectionMultiplexer>(services =>
+        {
+            // Do not fail startup when Redis is down, and give up on a command after a second.
+            var options = ConfigurationOptions.Parse(services.GetRequiredService<IOptions<RedisSettings>>().Value.ConnectionString!);
+            options.AbortOnConnectFail = false;
+            options.ConnectTimeout = RedisTimeoutMilliseconds;
+            options.SyncTimeout = RedisTimeoutMilliseconds;
+            options.AsyncTimeout = RedisTimeoutMilliseconds;
+            return ConnectionMultiplexer.Connect(options);
+        });
 
         builder.Services.AddHealthChecks().AddCheck<RedisHealthCheck>(
             "redis", HealthStatus.Degraded, tags: null, timeout: TimeSpan.FromSeconds(ProbeBudgetSeconds));
         return builder;
     }
+}
+
+/// <summary><c>ConnectionStrings:Redis</c>, checked when the host starts.</summary>
+internal sealed class RedisSettings
+{
+    public string? ConnectionString { get; set; }
 }
 
 /// <summary>Readiness check: does Redis answer PING?</summary>

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 
+using NewStore.Community.Redis;
 using NewStore.ServiceDefaults;
 using NewStore.ServiceDefaults.Data;
 
@@ -15,12 +16,15 @@ public class DatabaseCommandTests(PostgresServer postgres)
     {
         var ct = TestContext.Current.CancellationToken;
         // WebApplicationFactory can't pass command-line arguments, so build the app the way Program.cs does, on a fresh database.
-        // The host is built but never started, as in the community-migrate job.
+        // The host is built but never started, as in the community-migrate job, which sets the database's connection string and no
+        // Redis: Community's own Redis registration must build without it. The shared registrations (auth, messaging) check their
+        // settings only when the host starts, as Catalog's migrate job already relies on.
         var connectionString = await postgres.CreateDatabaseAsync("commands", ct);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.Configuration["ConnectionStrings:Community"] = connectionString;
         builder.AddServiceDefaults();
         builder.AddPostgresDatabase<CommunityDbContext>("Community");
+        builder.AddCommunityRedis();
         await using var app = builder.Build();
 
         var exitCode = await app.RunDatabaseCommandsAsync<CommunityDbContext>(["migrate"]);
