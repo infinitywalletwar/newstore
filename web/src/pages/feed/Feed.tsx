@@ -14,7 +14,8 @@ import { VIDEO_GRID, VideoCard, VideoCardSkeleton } from '../../ui/VideoCard';
  *
  * A failure of either service before any card is in shows `feed-error` with Try again in the list's place. A next page
  * that fails, or a refetch that fails (opening the page again reads every page again), keeps the cards and puts the
- * notice where Load more was. Never the route's error page.
+ * notice where Load more was. Never the route's error page. A refetch on its way leaves the query in error until it
+ * ends, and no longer says which page failed, so the notice waits for its outcome; Load more shows meanwhile, disabled.
  *
  * Load more waits while the query reads anything: a next page asked during a refetch could overwrite it (TanStack
  * Query's guide to infinite queries).
@@ -69,7 +70,7 @@ export function Feed() {
           <VideoCard key={video.id} video={video} />
         ))}
       </ul>
-      {feed.isError ? (
+      {feed.isError && !feed.isRefetching ? (
         <Notice
           data-testid="feed-error"
           tone="danger"
