@@ -121,6 +121,17 @@ public sealed class SnapshotHandlerTests(CommunityAppFactory factory, KafkaServe
     }
 
     [Fact]
+    public async Task A_publish_time_with_an_offset_is_stored_as_the_same_instant()
+    {
+        // Catalog sends UTC today, but the contract allows any offset: 12:00 at +02:00 is 10:00 UTC.
+        var snapshot = PublishedVideo() with { PublishedAt = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.FromHours(2)) };
+
+        await DeliverAsync(snapshot.VideoId, snapshot);
+
+        Assert.Equal(snapshot.PublishedAt?.UtcDateTime, (await VideoAsync(snapshot.VideoId))?.PublishedAt?.UtcDateTime);
+    }
+
+    [Fact]
     public async Task A_video_snapshot_before_its_channel_is_kept()
     {
         var video = PublishedVideo();

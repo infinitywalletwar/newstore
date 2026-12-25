@@ -17,6 +17,10 @@ public sealed partial class VideoSnapshotHandler(CommunityDbContext db, ILogger<
     {
         ArgumentNullException.ThrowIfNull(integrationEvent);
 
+        // The instant, not the offset: Npgsql writes only offset 0 to timestamptz and throws for any other, which would dead-letter
+        // a snapshot whose time is valid. Catalog sends UTC today; the contract does not promise it.
+        var publishedAt = integrationEvent.PublishedAt?.ToUniversalTime();
+
         // Runs in the transaction the dispatcher opened on this context, so it commits with the inbox row.
         // The interpolated values become parameters, not text in the SQL.
         var changed = await db.Database.ExecuteSqlAsync(
@@ -25,7 +29,7 @@ public sealed partial class VideoSnapshotHandler(CommunityDbContext db, ILogger<
                                 comments_enabled, published_at, version)
             VALUES ({integrationEvent.VideoId}, {integrationEvent.ChannelId}, {integrationEvent.CreatorId}, {integrationEvent.Title},
                     {integrationEvent.ThumbnailPath}, {integrationEvent.DurationSeconds}, {integrationEvent.Status},
-                    {integrationEvent.Visibility}, {integrationEvent.CommentsEnabled}, {integrationEvent.PublishedAt},
+                    {integrationEvent.Visibility}, {integrationEvent.CommentsEnabled}, {publishedAt},
                     {integrationEvent.Version})
             ON CONFLICT (video_id) DO UPDATE SET
                 channel_id = excluded.channel_id,
