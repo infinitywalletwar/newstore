@@ -80,6 +80,11 @@ public sealed class LiveReservationTests(NoSweepFixture fixture) : IClassFixture
         Assert.Equal(held.ExpiresAt, fixture.Clock.GetUtcNowToMicrosecond());
         Assert.Equal(HttpStatusCode.NotFound, (await client.FindReservationAsync(edition.Id, held.BuyerId)).StatusCode);
 
+        // Past the deadline, not only on it: "ExpiresAt == now" in place of "<=" would pass the lookups above.
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.FindReservationAsync(edition.Id, pending.BuyerId)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.FindReservationAsync(edition.Id, held.BuyerId)).StatusCode);
+
         // The reads changed nothing: both rows are as they were and both copies are still off the shelf, for the sweep to return.
         Assert.Equal("Pending", (await client.GetReservationAsync(pending.Id)).Status);
         Assert.Equal("Held", (await client.GetReservationAsync(held.Id)).Status);
