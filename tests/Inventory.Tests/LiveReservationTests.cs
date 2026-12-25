@@ -64,16 +64,26 @@ public sealed class LiveReservationTests(NoSweepFixture fixture) : IClassFixture
     {
         using var client = fixture.CreateClient();
         var edition = await client.CreateEditionAsync(copies: 3);
-        var reserved = await client.ReserveOkAsync(edition.Id);
+        var pending = await client.ReserveOkAsync(edition.Id);
+        var held = await client.HoldOkAsync((await client.ReserveOkAsync(edition.Id)).Id);
 
-        fixture.Clock.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1));
-        var response = await client.FindReservationAsync(edition.Id, reserved.BuyerId);
-
+        // The deadline's own instant is already overdue, as hold and confirm judge it (ExpiresAt <= now). The clock has not
+        // moved since the reserves and the hold, and it moves in whole microseconds, so it lands on each deadline exactly.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(pending.ExpiresAt, fixture.Clock.GetUtcNowToMicrosecond());
+        var response = await client.FindReservationAsync(edition.Id, pending.BuyerId);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("urn:newstore:problem:not-found", (await response.ReadProblemAsync()).Type);
-        // The read changed nothing: the row is still Pending and its copy is still off the shelf, for the sweep to return.
-        Assert.Equal("Pending", (await client.GetReservationAsync(reserved.Id)).Status);
-        Assert.Equal(2, (await client.GetEditionAsync(edition.Id)).CopiesLeft);
+        Assert.Equal(HttpStatusCode.OK, (await client.FindReservationAsync(edition.Id, held.BuyerId)).StatusCode);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(35));
+        Assert.Equal(held.ExpiresAt, fixture.Clock.GetUtcNowToMicrosecond());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.FindReservationAsync(edition.Id, held.BuyerId)).StatusCode);
+
+        // The reads changed nothing: both rows are as they were and both copies are still off the shelf, for the sweep to return.
+        Assert.Equal("Pending", (await client.GetReservationAsync(pending.Id)).Status);
+        Assert.Equal("Held", (await client.GetReservationAsync(held.Id)).Status);
+        Assert.Equal(1, (await client.GetEditionAsync(edition.Id)).CopiesLeft);
     }
 
     [Fact]
@@ -91,6 +101,14 @@ public sealed class LiveReservationTests(NoSweepFixture fixture) : IClassFixture
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.FindReservationAsync(edition.Id, expired.BuyerId)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.FindReservationAsync(edition.Id, released.BuyerId)).StatusCode);
+
+        // Both buyers reserve again: the lookup finds the new reservation, never the old row beside it.
+        foreach (var earlier in new[] { expired, released })
+        {
+            var again = await client.ReserveOkAsync(edition.Id, earlier.BuyerId);
+            var found = await FindOkAsync(client, edition.Id, earlier.BuyerId);
+            Assert.Equal((again.Id, "Pending"), (found.Id, found.Status));
+        }
     }
 
     [Fact]
@@ -148,6 +166,17 @@ public sealed class LiveReservationTests(NoSweepFixture fixture) : IClassFixture
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
             Assert.True(body.RootElement.GetProperty("errors").TryGetProperty("buyerId", out _));
         }
+
+        // Not a GUID: the framework's 400, not the handler's. Binding fails before the handler runs, so the problem has the
+        // framework's type, not urn:newstore:problem:validation. Accepted here, as for GET /me/editions?videoId=: the only caller
+        // is Orders, which sends a Guid it holds.
+        using var notAGuid = new HttpRequestMessage(HttpMethod.Get, $"/editions/{edition.Id}/reservations?buyerId=abc")
+        {
+            Headers = { Authorization = new("Bearer", TestTokens.Client("orders", "inventory")) },
+        };
+        var malformed = await client.SendAsync(notAGuid, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        Assert.Equal("application/problem+json", malformed.Content.Headers.ContentType?.MediaType);
     }
 
     private static async Task<ReservationDto> FindOkAsync(HttpClient client, Guid editionId, Guid buyerId)
