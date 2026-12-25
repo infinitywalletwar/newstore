@@ -202,15 +202,18 @@ jobs:
         run: docker compose -f compose.yaml -f compose.load.yaml down --volumes
 
   kind-smoke:
-    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). The final order (Phase 5,
-    # Task 12): what the cluster refuses, the data layer, the front door, routing and the seed, Keycloak, the policies,
-    # the stops and the rollback, the last copy, telemetry and the dashboards, then the autoscalers' proof and the rollout
-    # proof, which replace pods, and last the check that every Deployment is Available and nothing restarted.
+    # The whole system on a kind cluster, installed with the load test's values (ADR 0028). The order (Phase 5, Task 12):
+    # what the cluster refuses, the data layer, the front door, routing and the seed, Keycloak, the policies, the stops
+    # and the rollback, the last copy, telemetry and the dashboards, then the wait for the autoscalers' minimum and the
+    # rollout proof, which replaces pods, and last the check that every Deployment is Available and nothing restarted.
+    # The autoscalers' proof runs in kind-autoscale, on a cluster of its own (the owner, 2026-12-25).
     runs-on: ubuntu-24.04
     # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
     # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
     # The owner, 2026-12-22: 60 minutes. With the front door's run added, kind-smoke took 45.1, 45.8 and 49.6 minutes
     # and was cancelled once at 50.3 (run 50920431357), with up.sh alone taking up to 842 s.
+    # With the autoscalers' proof it took 46 to 55 minutes (runs 51776254594, 51772261795, 51779892088); the owner moved
+    # the proof to kind-autoscale rather than raise the limit (2026-12-25).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -553,16 +556,27 @@ jobs:
           cat "$RUNNER_TEMP/check.txt"
           echo "check-dashboards.sh still fails after 60 attempts (about 2 minutes)" >&2
           exit 1
-      - name: The autoscalers act
-        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); under more searches an HPA of an
-        # HTTP service goes from 2 to 3 copies, a backlog on delivery.positions takes Delivery from 2 to 3, and every
-        # autoscaled Deployment returns to 2. Before the rollout proof, which needs room for its surge pods.
-        run: deploy/kind/autoscaling-proof.sh
+      - name: Every autoscaler is back at its minimum
+        # The rolling restart needs room in newstore's quota for its surge pods, and the load test's third copies hold the
+        # quota for their 300 s window (ADR 0035). The autoscalers' proof made this wait while it ran here: from 45 s after
+        # the Job ended, the minimum came 273 to 305 s later (runs 51776254594, 51772261795, 51779892088). The HPAs read
+        # the Job's last load up to 17 s after it ended and can ask for third copies then (#292), so the wait starts 45 s
+        # after the Job ended and lasts up to 8 minutes, as autoscaling-proof.sh's does (settle_seconds and back_limit).
+        run: |
+          . deploy/kind/lib.sh
+          ended="$(kubectl -n newstore get job k6 -o json | jq -r '
+            [.status.completionTime, (.status.conditions[]? | select(.type == "Complete" or .type == "Failed") | .lastTransitionTime)]
+            | map(select(. != null) | fromdateiso8601) | max // empty | now - . | floor')"
+          if [ -n "$ended" ] && [ "$ended" -lt 45 ]; then
+            echo "the load test's Job k6 ended $ended s ago: $((45 - ended)) s more, until the HPAs have read its end"
+            sleep "$((45 - ended))"
+          fi
+          wait_for_autoscalers_at_minimum 480
       - name: No pod of ours has restarted before the rolling restart
         # The rolling restart replaces every gateway and Catalog pod, whose new pods start at restartCount 0, and
         # rollout-proof.sh counts only restarts during its own run; so the last step cannot see a gateway or Catalog pod
         # that crashed or was OOM-killed earlier. The same scan as the last step runs here first: a restart of any pod of
-        # ours during the load test or the autoscalers' proof fails the job before the rollout hides it.
+        # ours during the load test or the wait after it fails the job before the rollout hides it.
         run: |
           for namespace in newstore stubs; do
             kubectl -n "$namespace" get pods -o json | jq -r --arg ns "$namespace" '
@@ -580,10 +594,11 @@ jobs:
         run: deploy/kind/rollout-proof.sh
       - name: Every Deployment is Available and no pod of ours has restarted
         # Last, after every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of
-        # the courier, the worker, Orders and Delivery, Catalog's failed release, the load test, the autoscalers' proof,
-        # the rolling restart), in newstore and stubs. An OOM kill shows here as a restart whose last state is OOMKilled.
+        # the courier, the worker, Orders and Delivery, Catalog's failed release, the load test, the rolling restart), in
+        # newstore and stubs. An OOM kill shows here as a restart whose last state is OOMKilled.
         # Not right after the load test: an HPA can still want a third copy that the quota refused while the Job ran, and
-        # its Deployment is not Available until it comes (run 50757207986); the proofs after the Job leave the quota free.
+        # its Deployment is not Available until it comes (run 50757207986); the wait for the autoscalers' minimum and the
+        # rollout proof after the Job leave the quota free.
         run: |
           kubectl wait --for=condition=Available deployment --all -A --timeout=180s
           kubectl get pods -n newstore -o wide
@@ -611,6 +626,55 @@ jobs:
         if: always()
         run: df -h /
       - name: Show the cluster
+        if: failure()
+        run: |
+          kubectl get nodes
+          kubectl get pods -A -o wide
+          kubectl get pdb -A
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
+          kubectl -n newstore logs job/catalog-migrate --tail=40 || true
+          kubectl -n newstore logs job/inventory-migrate --tail=40 || true
+          kubectl -n newstore logs job/orders-migrate --tail=40 || true
+          kubectl -n newstore logs job/payments-migrate --tail=40 || true
+          kubectl -n stubs logs job/secret-seed --tail=20 || true
+          kubectl get externalsecret -A
+          kubectl -n identity logs keycloak-0 --tail=60 || true
+          kubectl -n stubs logs deploy/fakepay --tail=40 || true
+          kubectl -n newstore logs job/media-worker-migrate --tail=40 || true
+          kubectl -n newstore logs job/delivery-migrate --tail=40 || true
+          for deployment in media media-worker delivery delivery-courier; do
+            kubectl -n newstore logs "deploy/$deployment" --tail=40 || true
+          done
+          kubectl get gateway,httproute -A
+          kubectl -n edge get gateway newstore -o jsonpath='{.status.conditions}'; echo
+          kubectl -n envoy-gateway-system logs -l app.kubernetes.io/component=proxy -c envoy --tail=20 || true
+          kubectl -n observability get pods -o wide
+          kubectl -n observability logs deploy/collector --tail=40 || true
+
+  kind-autoscale:
+    # The autoscalers' proof (Review Focus 5, ADR 0035) on a kind cluster of its own, installed with the load values, as
+    # kind-smoke's is and as the proof's usage asks (they turn the gateway's rate limiter off for its 200 searches a
+    # second). It ran in kind-smoke until kind-smoke took 46 to 55 of its 60 minutes (the owner, 2026-12-25). It needs
+    # only the cluster up, so nothing runs before it; with no load test's Job here, its wait for the minimum starts at once.
+    runs-on: ubuntu-24.04
+    # A new job: 60 minutes, as kind-smoke and kind-e2e (the owner, 2026-12-22). Measured: left for the first run.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/kind-up
+        with:
+          values: load
+      - name: The autoscalers act
+        # Review Focus 5 (ADR 0035): five HPAs read their metrics (KEDA makes Delivery's); a backlog on delivery.positions
+        # takes Delivery from 2 to 3, then under more searches an HPA of an HTTP service goes from 2 to 3 copies, and every
+        # autoscaled Deployment returns to 2. A run that fails clears the backlog it made on its way out (its EXIT trap).
+        run: deploy/kind/autoscaling-proof.sh
+      - name: Show the disk at the end
+        # kind-up prints it after up.sh; the proof pulls k6's image after that, so the lowest free space can be here.
+        if: always()
+        run: df -h /
+      - name: Show the cluster
+        # A copy of kind-smoke's: both clusters come from the same kind-up with the same values, so the same things fail.
         if: failure()
         run: |
           kubectl get nodes

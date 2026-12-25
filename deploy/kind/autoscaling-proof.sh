@@ -48,7 +48,8 @@
 # broker's container it would share the broker's 1 GiB memory limit.
 #
 # Usage: deploy/kind/autoscaling-proof.sh   (the cluster up with --values load: the gateway's rate limiter is off;
-#        RATE=<searches a second> changes the HTTP half's load). CI's kind-smoke runs it after the load test.
+#        RATE=<searches a second> changes the HTTP half's load). CI's kind-autoscale runs it on a cluster of its own,
+#        right after up.sh (until 2026-12-25 kind-smoke ran it after the load test).
 #        deploy/kind/autoscaling-proof.sh --clear   clears the backlog's records a stopped run could not, and exits.
 set -eEuo pipefail
 # A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
@@ -272,7 +273,7 @@ producer_pid=""
 echo "the producer tool's rounds (each one transaction: records sent, records a second, …):"
 cat "$work/producer.txt"
 # Each commit leaves a marker at the end of every partition, which Delivery never commits past on its own (a lag of 1 a
-# partition until the next record), and the rollout proof after this one wants every group's lag at 0.
+# partition until the next record), and a rollout proof after this one on the same cluster wants every group's lag at 0.
 echo "clearing the rounds' records (clear_backlog: six in a transaction of their own, then twelve outside one):"
 clear_backlog || fail "the backlog's records could not be cleared (above)"
 k -n newstore get pods -l app.kubernetes.io/name=delivery,app.kubernetes.io/component=api -o wide
