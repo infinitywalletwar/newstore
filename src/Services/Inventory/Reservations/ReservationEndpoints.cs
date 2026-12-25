@@ -8,9 +8,10 @@ public static class ReservationEndpoints
 {
     public static IEndpointRouteBuilder MapReservationEndpoints(this IEndpointRouteBuilder routes)
     {
-        // Only Orders reserves, holds, confirms and releases: azp must be "orders". The edition endpoints have their own rules (EditionEndpoints).
+        // Only Orders reserves, finds, holds, confirms and releases: azp must be "orders". The edition endpoints have their own rules (EditionEndpoints).
         var group = routes.MapGroup("").RequireAuthorization(Policies.Client("orders"));
         group.MapPost("/editions/{editionId:guid}/reservations", ReserveAsync);
+        group.MapGet("/editions/{editionId:guid}/reservations", FindLiveAsync);
         group.MapGet("/reservations/{id:guid}", GetAsync);
         group.MapPost("/reservations/{id:guid}/hold", HoldAsync);
         group.MapPost("/reservations/{id:guid}/confirm", ConfirmAsync);
@@ -73,6 +74,37 @@ public static class ReservationEndpoints
         }
 
         return Results.Ok(await ToResponseAsync(db, reservation, await CopyNumberAsync(db, id, ct), ct));
+    }
+
+    /// <summary>
+    /// The buyer's live reservation of the edition, for Orders when it lost the id of one it made: a Buy whose answer never came
+    /// leaves a reservation that Orders never recorded. Live means Confirmed, or Pending or Held before its deadline by this
+    /// service's clock, so a caller compares no clocks. It reads and changes nothing.
+    /// </summary>
+    private static async Task<IResult> FindLiveAsync(
+        Guid editionId, Guid? buyerId, InventoryDbContext db, TimeProvider time, CancellationToken ct)
+    {
+        if (buyerId is not { } buyer || buyer == Guid.Empty)
+        {
+            return Problems.Validation(new() { ["buyerId"] = ["buyerId is required."] });
+        }
+
+        // The three statuses of the unique index's filter on (edition, buyer) (InventoryDbContext), so at most one row matches.
+        var reservation = await db.Reservations.AsNoTracking().SingleOrDefaultAsync(
+            r => r.EditionId == editionId && r.BuyerId == buyer
+                && (r.Status == ReservationStatus.Pending || r.Status == ReservationStatus.Held || r.Status == ReservationStatus.Confirmed),
+            ct);
+
+        // Past its deadline and not swept yet: the sweep expires it within its interval, so no caller may build on it. The
+        // comparison is the one hold and confirm make before they expire a reservation themselves.
+        if (reservation is null
+            || (reservation.Status is ReservationStatus.Pending or ReservationStatus.Held
+                && reservation.ExpiresAt <= time.GetUtcNowToMicrosecond()))
+        {
+            return Problems.NotFound("Reservation");
+        }
+
+        return Results.Ok(await ToResponseAsync(db, reservation, await CopyNumberAsync(db, reservation.Id, ct), ct));
     }
 
     private static async Task<IResult> HoldAsync(Guid id, ReservationService service, InventoryDbContext db, CancellationToken ct) =>
