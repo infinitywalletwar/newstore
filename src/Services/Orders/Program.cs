@@ -38,7 +38,8 @@ builder.Services.AddOptions<OrdersOptions>()
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<OrdersMetrics>();
 
-// The checkout saga's inputs: Payments' three events. Its one output, RefundRequested, goes through the outbox.
+// The checkout saga's inputs: Payments' three events. Orders publishes two events through the outbox, on OrderEvents.Topic:
+// RefundRequested, the saga's one compensation, and ShipmentRequested, when a DVD order completes (ADR 0017's note).
 builder.AddMessaging<OrdersDbContext>(m => m
     .AddTopic(OrderEvents.Topic, OrderEvents.Partitions)
     .AddTopic(PaymentEvents.Topic, PaymentEvents.Partitions)
