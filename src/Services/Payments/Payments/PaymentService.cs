@@ -24,9 +24,10 @@ public sealed class PaymentService(PaymentsDbContext db, IPaymentProvider provid
 {
     /// <summary>
     /// The payment for <paramref name="orderId"/>, with a provider session. An order that already has a session gets it back whatever
-    /// <paramref name="payBy"/> says. Otherwise a session that would end after <paramref name="payBy"/> is refused, before a row is
-    /// inserted and again under the row lock. Throws a transient exception when the provider cannot be reached; the attempt then
-    /// stays, without a session, and a repeated call finishes it with the same idempotency key.
+    /// <paramref name="payBy"/> says. A session that would end after <paramref name="payBy"/> is refused: at once for an order with
+    /// no attempt yet, and otherwise under the attempt's row lock, after looking for a session again, so a repeat that waited behind
+    /// a create still at the provider gets that create's session. Throws a transient exception when the provider cannot be reached;
+    /// the attempt then stays, without a session, and a repeated call finishes it with the same idempotency key.
     /// </summary>
     public async Task<CreatePaymentOutcome> CreateAsync(
         Guid orderId, decimal amount, string returnUrl, DateTimeOffset? payBy, CancellationToken ct)
@@ -38,9 +39,10 @@ public sealed class PaymentService(PaymentsDbContext db, IPaymentProvider provid
             return new CreatePaymentOutcome.Ready(existing, Created: false);
         }
 
-        // Refused before anything is written: no row, and no provider request.
+        // An order with no attempt yet is refused before anything is written: no row, and no provider request. An attempt without a
+        // session may belong to a create that is at the provider right now, holding the row lock, so that decision waits for the lock.
         var now = time.GetUtcNow();
-        if (!SessionWindow.Fits(SessionWindow.End(now, options.Value), payBy))
+        if (existing is null && !SessionWindow.Fits(SessionWindow.End(now, options.Value), payBy))
         {
             return new CreatePaymentOutcome.HoldTooShort();
         }

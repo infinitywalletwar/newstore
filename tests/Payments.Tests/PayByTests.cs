@@ -14,8 +14,8 @@ namespace NewStore.Payments.Tests;
 /// <summary>
 /// A session ends no later than <c>payBy</c>, the instant the caller's hold ends (ADR 0014, amendment of 2026-12). These tests run on
 /// real time: with the shipped options a session ends 30 min 30 s after it is asked for, so each <c>payBy</c> is a minute or more
-/// from that edge, and a slow run cannot move a case to the other side of it. The two tests of the row lock move the app's clock
-/// instead of waiting (<see cref="CreateWhileTheRowIsLockedAsync"/>).
+/// from that edge, and a slow run cannot move a case to the other side of it. The tests of the row lock hold that lock themselves
+/// and move the app's clock instead of waiting (<see cref="CreateWhileTheRowIsLockedAsync"/>).
 /// </summary>
 [Collection("payments")]
 public class PayByTests(PaymentsFixture fixture)
@@ -168,7 +168,8 @@ public class PayByTests(PaymentsFixture fixture)
         await LeaveAnAttemptWithoutASessionAsync(client, orderId);
         var requestsSoFar = fixture.Provider.SessionRequestsFor(orderId).Count;
 
-        var response = await CreateWhileTheRowIsLockedAsync(client, orderId);
+        var response = await CreateWhileTheRowIsLockedAsync(
+            client, orderId, PayByThatFitsForAMinute(), moveClockBy: TimeSpan.FromMinutes(2));
 
         await AssertHoldTooShortAsync(response);
         var kept = await fixture.QueryAsync(db => db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.OrderId == orderId, Ct));
@@ -186,18 +187,49 @@ public class PayByTests(PaymentsFixture fixture)
 
         // The lock's holder stores a session, as a create that got the provider's answer does. The waiter's own window has closed
         // by then, so only the look under the lock, before the check, can give it this session.
-        var response = await CreateWhileTheRowIsLockedAsync(client, orderId, whileLocked: db => db.Database.ExecuteSqlAsync(
-            $"""
-            UPDATE payment_attempts
-            SET provider_session_id = 'cs_stored_by_another_call', checkout_url = 'http://fakepay.test/checkout/cs_stored_by_another_call',
-                session_expires_at = now() + interval '30 minutes'
-            WHERE order_id = {orderId}
-            """,
-            Ct));
+        var response = await CreateWhileTheRowIsLockedAsync(
+            client, orderId, PayByThatFitsForAMinute(), moveClockBy: TimeSpan.FromMinutes(2), whileLocked: StoreASession(orderId));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var payment = (await response.Content.ReadFromJsonAsync<PaymentResponse>(Ct))!;
-        Assert.Equal("http://fakepay.test/checkout/cs_stored_by_another_call", payment.CheckoutUrl);
+        Assert.Equal(StoredCheckoutUrl(orderId), payment.CheckoutUrl);
+        Assert.Equal(requestsSoFar, fixture.Provider.SessionRequestsFor(orderId).Count);
+    }
+
+    [Fact]
+    public async Task A_repeat_that_no_longer_fits_waits_for_a_create_at_the_provider_and_gets_its_session()
+    {
+        // A create is at the provider: the attempt exists without a session, and that create holds its row lock. A repeat arrives
+        // when a new session would no longer fit. It must not be refused before the lock: the create ahead of it is about to
+        // store a session, and the buyer may already hold its URL.
+        var orderId = Guid.NewGuid();
+        using var client = fixture.CreateOrdersClient();
+        await LeaveAnAttemptWithoutASessionAsync(client, orderId);
+        var requestsSoFar = fixture.Provider.SessionRequestsFor(orderId).Count;
+
+        var response = await CreateWhileTheRowIsLockedAsync(client, orderId, PayByThatNoLongerFits(), whileLocked: StoreASession(orderId));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var payment = (await response.Content.ReadFromJsonAsync<PaymentResponse>(Ct))!;
+        Assert.Equal(StoredCheckoutUrl(orderId), payment.CheckoutUrl);
+        Assert.Equal(requestsSoFar, fixture.Provider.SessionRequestsFor(orderId).Count);
+    }
+
+    [Fact]
+    public async Task A_repeat_that_no_longer_fits_behind_a_create_that_stored_nothing_is_409_and_asks_for_no_session()
+    {
+        // The same start, but the create ahead of it fails at the provider and stores nothing: under the lock the repeat finds no
+        // session, checks its own window, and is refused.
+        var orderId = Guid.NewGuid();
+        using var client = fixture.CreateOrdersClient();
+        await LeaveAnAttemptWithoutASessionAsync(client, orderId);
+        var requestsSoFar = fixture.Provider.SessionRequestsFor(orderId).Count;
+
+        var response = await CreateWhileTheRowIsLockedAsync(client, orderId, PayByThatNoLongerFits());
+
+        await AssertHoldTooShortAsync(response);
+        var kept = await fixture.QueryAsync(db => db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.OrderId == orderId, Ct));
+        Assert.Null(kept.ProviderSessionId);
         Assert.Equal(requestsSoFar, fixture.Provider.SessionRequestsFor(orderId).Count);
     }
 
@@ -232,21 +264,20 @@ public class PayByTests(PaymentsFixture fixture)
 
     /// <summary>
     /// Sends a create for an order whose attempt has no session while the test holds the attempt's row lock, as another create
-    /// that is calling the provider would. Its <c>payBy</c> is a minute past the end of a session asked for now, so the check before
-    /// the insert lets it through, and it waits for the lock. While it waits, the app's clock moves two minutes: a session asked
-    /// for after the wait would end a minute after <c>payBy</c>. Then <paramref name="whileLocked"/> runs in the lock's transaction,
-    /// which commits, and the create goes on. No step waits a fixed time: PostgreSQL says when the create is waiting.
+    /// that is calling the provider would, and returns its answer. The create must reach the lock and wait there; it fails the test
+    /// if it answers first. While it waits, the app's clock moves by <paramref name="moveClockBy"/>, then
+    /// <paramref name="whileLocked"/> runs in the lock's transaction, which commits, and the create goes on. No step waits a fixed
+    /// time: PostgreSQL says when the create is waiting.
     /// </summary>
     private async Task<HttpResponseMessage> CreateWhileTheRowIsLockedAsync(
-        HttpClient client, Guid orderId, Func<PaymentsDbContext, Task>? whileLocked = null)
+        HttpClient client, Guid orderId, DateTimeOffset payBy, TimeSpan moveClockBy = default, Func<PaymentsDbContext, Task>? whileLocked = null)
     {
-        var payBy = SessionWindow.End(fixture.Clock.GetUtcNow(), AppOptions) + TimeSpan.FromMinutes(1);
         await using var rowLock = await RowLock.TakeAsync(fixture, orderId);
         try
         {
             var create = CreateAsync(client, orderId, payBy);
             await rowLock.WaitUntilACreateWaitsAsync(create);
-            fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+            fixture.Clock.Advance(moveClockBy);
             if (whileLocked is not null)
             {
                 await whileLocked(rowLock.Db);
@@ -260,6 +291,27 @@ public class PayByTests(PaymentsFixture fixture)
             fixture.Clock.Reset();
         }
     }
+
+    /// <summary>A minute past the end of a session asked for now: a new session fits, with a minute to spare.</summary>
+    private DateTimeOffset PayByThatFitsForAMinute() => SessionWindow.End(fixture.Clock.GetUtcNow(), AppOptions) + TimeSpan.FromMinutes(1);
+
+    /// <summary>A minute before the end of a session asked for now: a new session no longer fits, and every moment makes it worse.</summary>
+    private DateTimeOffset PayByThatNoLongerFits() => SessionWindow.End(fixture.Clock.GetUtcNow(), AppOptions) - TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Writes a session into the order's attempt, as a create that got the provider's answer does. The session id is the order's
+    /// own, because <c>provider_session_id</c> is unique across the shared database.
+    /// </summary>
+    private static Func<PaymentsDbContext, Task> StoreASession(Guid orderId) => db => db.Database.ExecuteSqlAsync(
+        $"""
+        UPDATE payment_attempts
+        SET provider_session_id = {"cs_stored_" + orderId}, checkout_url = {StoredCheckoutUrl(orderId)},
+            session_expires_at = now() + interval '30 minutes'
+        WHERE order_id = {orderId}
+        """,
+        Ct);
+
+    private static string StoredCheckoutUrl(Guid orderId) => $"http://fakepay.test/checkout/cs_stored_{orderId}";
 
     private static Task<HttpResponseMessage> CreateAsync(HttpClient client, Guid orderId, DateTimeOffset payBy) =>
         client.PostAsJsonAsync("/payments", new { orderId, amount = 9.99m, returnUrl = "http://shop.test/orders", payBy }, Ct);
