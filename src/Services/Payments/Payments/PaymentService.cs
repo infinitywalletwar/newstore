@@ -18,16 +18,17 @@ public abstract record CreatePaymentOutcome
 
 /// <summary>
 /// Creates a payment and its provider session, so that any number of calls for one order end with one of each, and a new session
-/// never ends after the caller's deadline.
+/// never ends after the caller's deadline. Every decision about a new session is taken under the attempt's row lock.
 /// </summary>
 public sealed class PaymentService(PaymentsDbContext db, IPaymentProvider provider, IOptions<PaymentsOptions> options, TimeProvider time)
 {
     /// <summary>
     /// The payment for <paramref name="orderId"/>, with a provider session. An order that already has a session gets it back whatever
-    /// <paramref name="payBy"/> says. A session that would end after <paramref name="payBy"/> is refused: at once for an order with
-    /// no attempt yet, and otherwise under the attempt's row lock, after looking for a session again, so a repeat that waited behind
-    /// a create still at the provider gets that create's session. Throws a transient exception when the provider cannot be reached;
-    /// the attempt then stays, without a session, and a repeated call finishes it with the same idempotency key.
+    /// <paramref name="payBy"/> says. Otherwise the attempt is inserted if it is absent, and under its row lock, after looking for a
+    /// session again, a session that would end after <paramref name="payBy"/> is refused; a refused create leaves the attempt without
+    /// a session. So creates of one order are decided one at a time, and a create that waited behind another gets that one's session.
+    /// Throws a transient exception when the provider cannot be reached; the attempt then stays, without a session, and a repeated
+    /// call finishes it with the same idempotency key.
     /// </summary>
     public async Task<CreatePaymentOutcome> CreateAsync(
         Guid orderId, decimal amount, string returnUrl, DateTimeOffset? payBy, CancellationToken ct)
@@ -39,14 +40,9 @@ public sealed class PaymentService(PaymentsDbContext db, IPaymentProvider provid
             return new CreatePaymentOutcome.Ready(existing, Created: false);
         }
 
-        // An order with no attempt yet is refused before anything is written: no row, and no provider request. An attempt without a
-        // session may belong to a create that is at the provider right now, holding the row lock, so that decision waits for the lock.
+        // No decision about payBy here, outside the lock: another create of this order may be between its own first read and its
+        // insert, or at the provider holding the row lock, and only the lock puts the two in order (ADR 0014, amendment of 2026-12).
         var now = time.GetUtcNow();
-        if (existing is null && !SessionWindow.Fits(SessionWindow.End(now, options.Value), payBy))
-        {
-            return new CreatePaymentOutcome.HoldTooShort();
-        }
-
         // The Pay click's trace, kept for the provider's webhook (ADR 0026). Read as Outbox.Enqueue reads it: only a W3C id is a traceparent.
         var traceParent = Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;
         // The unique index on order_id decides which of several parallel calls inserts. The others insert nothing and no error is raised
@@ -69,7 +65,7 @@ public sealed class PaymentService(PaymentsDbContext db, IPaymentProvider provid
     /// <summary>
     /// Locks the attempt's row, and then looks again before calling the provider: a call that waited for the lock finds the session
     /// the first call stored and makes no request. A call that waited has also lost time, so the session's end is computed from the
-    /// clock after the lock, checked against <paramref name="payBy"/> again, and that same end is sent to the provider. The cost: a pooled connection, the row lock and the transaction stay for the whole provider call. That call has its own pipeline (<see cref="FakePayProviderRegistration"/>): at most one retry, 2 s per attempt and 5 s in all by default, so the lock is released well inside the caller's 10 s attempt timeout.
+    /// clock after the lock, checked against <paramref name="payBy"/> (the only place it is checked), and that same end is sent to the provider. The cost: a pooled connection, the row lock and the transaction stay for the whole provider call. That call has its own pipeline (<see cref="FakePayProviderRegistration"/>): at most one retry, 2 s per attempt and 5 s in all by default, so the lock is released well inside the caller's 10 s attempt timeout.
     /// </summary>
     private async Task<CreatePaymentOutcome> EnsureSessionAsync(
         Guid attemptId, string returnUrl, DateTimeOffset? payBy, bool created, CancellationToken ct)

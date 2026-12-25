@@ -25,7 +25,7 @@ public class PayByTests(PaymentsFixture fixture)
     private PaymentsOptions AppOptions => fixture.Services.GetRequiredService<IOptions<PaymentsOptions>>().Value;
 
     [Fact]
-    public async Task A_create_whose_session_would_outlive_payBy_is_409_and_makes_nothing()
+    public async Task A_create_whose_session_would_outlive_payBy_is_409_and_asks_for_no_session()
     {
         var orderId = Guid.NewGuid();
         using var client = fixture.CreateOrdersClient();
@@ -33,7 +33,10 @@ public class PayByTests(PaymentsFixture fixture)
         var response = await CreateAsync(client, orderId, DateTimeOffset.UtcNow.AddMinutes(29));
 
         await AssertHoldTooShortAsync(response);
-        Assert.Equal(0, await CountAttemptsAsync(orderId));
+        // At most the attempt row, which a create inserts before it takes the lock and decides, and never a session.
+        var attempts = await AttemptsAsync(orderId);
+        Assert.True(attempts.Count <= 1, $"The order has {attempts.Count} attempts.");
+        Assert.All(attempts, a => Assert.Null(a.ProviderSessionId));
         Assert.Empty(fixture.Provider.SessionRequestsFor(orderId));
     }
 
@@ -234,6 +237,31 @@ public class PayByTests(PaymentsFixture fixture)
     }
 
     [Fact]
+    public async Task Two_creates_that_both_read_no_attempt_and_no_longer_fit_are_both_refused_and_leave_one_attempt()
+    {
+        // Both creates make their first read before either has inserted the attempt: the test's own insert, not yet committed, is
+        // invisible to those reads and makes both inserts wait. Neither may be refused before it has inserted and taken the lock.
+        var orderId = Guid.NewGuid();
+        using var client = fixture.CreateOrdersClient();
+        var payBy = PayByThatNoLongerFits();
+        await using var blocker = await Blocker.InsertTheAttemptAsync(fixture, orderId);
+
+        Task<HttpResponseMessage>[] creates = [CreateAsync(client, orderId, payBy), CreateAsync(client, orderId, payBy)];
+        await blocker.WaitUntilWaitingAtTheInsertAsync(creates);
+        await blocker.RollbackAsync();
+        var responses = await Task.WhenAll(creates);
+
+        foreach (var response in responses)
+        {
+            await AssertHoldTooShortAsync(response);
+        }
+
+        var attempt = Assert.Single(await AttemptsAsync(orderId));
+        Assert.Null(attempt.ProviderSessionId);
+        Assert.Empty(fixture.Provider.SessionRequestsFor(orderId));
+    }
+
+    [Fact]
     public void The_session_window_ends_30_min_30_s_after_now_and_fits_a_payBy_at_its_end()
     {
         var now = new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
@@ -272,18 +300,18 @@ public class PayByTests(PaymentsFixture fixture)
     private async Task<HttpResponseMessage> CreateWhileTheRowIsLockedAsync(
         HttpClient client, Guid orderId, DateTimeOffset payBy, TimeSpan moveClockBy = default, Func<PaymentsDbContext, Task>? whileLocked = null)
     {
-        await using var rowLock = await RowLock.TakeAsync(fixture, orderId);
+        await using var rowLock = await Blocker.TakeTheRowLockAsync(fixture, orderId);
         try
         {
             var create = CreateAsync(client, orderId, payBy);
-            await rowLock.WaitUntilACreateWaitsAsync(create);
+            await rowLock.WaitUntilWaitingForTheRowLockAsync(create);
             fixture.Clock.Advance(moveClockBy);
             if (whileLocked is not null)
             {
                 await whileLocked(rowLock.Db);
             }
 
-            await rowLock.ReleaseAsync();
+            await rowLock.CommitAsync();
             return await create;
         }
         finally
@@ -327,6 +355,9 @@ public class PayByTests(PaymentsFixture fixture)
     private Task<int> CountAttemptsAsync(Guid orderId) =>
         fixture.QueryAsync(db => db.PaymentAttempts.CountAsync(a => a.OrderId == orderId, Ct));
 
+    private Task<List<PaymentAttempt>> AttemptsAsync(Guid orderId) =>
+        fixture.QueryAsync(db => db.PaymentAttempts.AsNoTracking().Where(a => a.OrderId == orderId).ToListAsync(Ct));
+
     private static async Task AssertHoldTooShortAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
@@ -343,44 +374,70 @@ public class PayByTests(PaymentsFixture fixture)
     private static void AssertSameMicrosecond(DateTimeOffset expected, DateTimeOffset actual) =>
         Assert.True((actual - expected).Duration() < TimeSpan.FromMicroseconds(1), $"Expected {expected:O}, got {actual:O}.");
 
-    /// <summary>The attempt's row lock, held by the test in a transaction of its own until it is released or disposed.</summary>
-    private sealed class RowLock(AsyncServiceScope scope, IDbContextTransaction transaction, PaymentsDbContext db) : IAsyncDisposable
+    /// <summary>
+    /// A transaction the test keeps open so that the app's statements wait for it, until it is committed, rolled back or disposed:
+    /// either the attempt's row lock, as a create that is calling the provider holds it, or the order's attempt inserted and not yet
+    /// committed, so that every create's insert waits.
+    /// </summary>
+    private sealed class Blocker(AsyncServiceScope scope, IDbContextTransaction transaction, PaymentsDbContext db) : IAsyncDisposable
     {
         public PaymentsDbContext Db => db;
 
-        public static async Task<RowLock> TakeAsync(PaymentsFixture fixture, Guid orderId)
+        public static Task<Blocker> TakeTheRowLockAsync(PaymentsFixture fixture, Guid orderId) => StartAsync(
+            fixture, db => db.Database.ExecuteSqlAsync($"SELECT 1 FROM payment_attempts WHERE order_id = {orderId} FOR UPDATE", Ct));
+
+        /// <summary>
+        /// Inserts the order's attempt without committing it. A create's first read cannot see that row, and its insert waits for this
+        /// transaction: PostgreSQL makes a would-be inserter wait for an uncommitted conflicting insert (ADR 0014, decision 5).
+        /// </summary>
+        public static Task<Blocker> InsertTheAttemptAsync(PaymentsFixture fixture, Guid orderId) => StartAsync(
+            fixture, db => db.Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO payment_attempts (id, order_id, amount, status, created_at, updated_at)
+                VALUES ({Guid.CreateVersion7()}, {orderId}, 9.99, 'Created', now(), now())
+                """,
+                Ct));
+
+        private static async Task<Blocker> StartAsync(PaymentsFixture fixture, Func<PaymentsDbContext, Task> statement)
         {
             var scope = fixture.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
             var transaction = await db.Database.BeginTransactionAsync(Ct);
-            await db.Database.ExecuteSqlAsync($"SELECT 1 FROM payment_attempts WHERE order_id = {orderId} FOR UPDATE", Ct);
-            return new RowLock(scope, transaction, db);
+            await statement(db);
+            return new Blocker(scope, transaction, db);
         }
 
+        /// <summary>Returns once <paramref name="create"/> waits for this transaction in the <c>SELECT … FOR UPDATE</c> after its insert.</summary>
+        public Task WaitUntilWaitingForTheRowLockAsync(Task<HttpResponseMessage> create) =>
+            WaitUntilWaitingAsync("FOR UPDATE", "the row lock", [create]);
+
+        /// <summary>Returns once every one of <paramref name="creates"/> waits for this transaction in its insert.</summary>
+        public Task WaitUntilWaitingAtTheInsertAsync(params Task<HttpResponseMessage>[] creates) =>
+            WaitUntilWaitingAsync("INSERT INTO payment_attempts", "its insert", creates);
+
         /// <summary>
-        /// Returns once another session waits for this lock in a statement that takes a row lock, which in a create is the
-        /// <c>SELECT … FOR UPDATE</c> after the insert. <c>pg_blocking_pids(pid)</c> lists the sessions that block <c>pid</c>.
-        /// PostgreSQL shows the sessions' queries as it first saw them in a transaction, and this one stays open, so each look
-        /// starts with <c>pg_stat_clear_snapshot()</c>.
+        /// Returns once every one of <paramref name="creates"/> waits for this transaction in a statement that contains
+        /// <paramref name="statement"/>, and fails the test if one answers first. <c>pg_blocking_pids(pid)</c> lists the sessions
+        /// that block <c>pid</c>. PostgreSQL shows the sessions' queries as it first saw them in a transaction, and this one stays
+        /// open, so each look starts with <c>pg_stat_clear_snapshot()</c>.
         /// </summary>
-        public async Task WaitUntilACreateWaitsAsync(Task<HttpResponseMessage> create)
+        private async Task WaitUntilWaitingAsync(string statement, string what, Task<HttpResponseMessage>[] creates)
         {
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             while (DateTime.UtcNow < deadline)
             {
-                if (create.IsCompleted)
+                if (creates.FirstOrDefault(c => c.IsCompleted) is { } answered)
                 {
-                    Assert.Fail($"The create answered {(await create).StatusCode} without waiting for the row lock.");
+                    Assert.Fail($"The create answered {(await answered).StatusCode} without waiting for {what}.");
                 }
 
                 await db.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()", Ct);
-                var waiting = await db.Database.SqlQueryRaw<bool>(
-                    """
-                    SELECT EXISTS (
-                        SELECT 1 FROM pg_stat_activity
-                        WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE%') AS "Value"
+                var waiting = await db.Database.SqlQuery<int>(
+                    $"""
+                    SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                    WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid)) AND query LIKE {"%" + statement + "%"}
                     """).SingleAsync(Ct);
-                if (waiting)
+                if (waiting >= creates.Length)
                 {
                     return;
                 }
@@ -396,10 +453,12 @@ public class PayByTests(PaymentsFixture fixture)
                 FROM pg_stat_activity WHERE datname = current_database()
                 """).ToListAsync(Ct);
             var self = await db.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"").SingleAsync(Ct);
-            Assert.Fail($"No create waited for the row lock within 30 s. This session is pid {self}; the database's sessions:\n{string.Join('\n', sessions)}");
+            Assert.Fail($"Not every create waited for {what} within 30 s. This session is pid {self}; the database's sessions:\n{string.Join('\n', sessions)}");
         }
 
-        public Task ReleaseAsync() => transaction.CommitAsync(Ct);
+        public Task CommitAsync() => transaction.CommitAsync(Ct);
+
+        public Task RollbackAsync() => transaction.RollbackAsync(Ct);
 
         public async ValueTask DisposeAsync()
         {
