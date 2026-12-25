@@ -92,20 +92,32 @@ public sealed class SnapshotHandlerTests(CommunityAppFactory factory, KafkaServe
     [Fact]
     public async Task The_same_snapshot_twice_changes_nothing()
     {
-        var snapshot = PublishedVideo();
-        await DeliverAsync(snapshot.VideoId, snapshot);
-        var written = await RowVersionAsync(snapshot.VideoId);
+        var video = PublishedVideo();
+        var channel = NewChannel(video.ChannelId);
+        await DeliverAsync(video.VideoId, video);
+        await DeliverAsync(channel.ChannelId, channel);
+        var videoWritten = await VideoRowVersionAsync(video.VideoId);
+        var channelWritten = await ChannelRowVersionAsync(channel.ChannelId);
 
-        // The same message again, as the relay can send one twice (ADR 0008): the inbox holds its id, so the handler does not run.
-        await PublishAsync(snapshot.VideoId, snapshot);
-        // The same content under a new id, as Catalog's replay sends it (ADR 0042): the inbox lets it through and the version guard
-        // stops it. It has the same key, so it is read after the message above, and its inbox row means both were handled.
-        var resent = snapshot with { EventId = Guid.NewGuid() };
-        await DeliverAsync(resent.VideoId, resent);
+        // The same messages again, as the relay can send one twice (ADR 0008). The inbox skips them, which its own test proves
+        // (Handler_runs_once_for_a_duplicate_message in Messaging.Tests): this step alone cannot, because the version guard would
+        // leave the rows as they are too.
+        await PublishAsync(video.VideoId, video);
+        await PublishAsync(channel.ChannelId, channel);
+        // The same content under new ids, as Catalog's replay sends it (ADR 0042). The inbox lets them through, so this step is the
+        // version guard's: the inbox rows show the handlers ran, and xmin shows they wrote nothing. Each has the key of the message
+        // above it, so it is read after that message, and its inbox row means both were handled.
+        var resentVideo = video with { EventId = Guid.NewGuid() };
+        var resentChannel = channel with { EventId = Guid.NewGuid() };
+        await DeliverAsync(resentVideo.VideoId, resentVideo);
+        await DeliverAsync(resentChannel.ChannelId, resentChannel);
 
         // An UPDATE writes a new version of the row even when the values are the same, and the new version has a new xmin.
-        Assert.Equal(written, await RowVersionAsync(snapshot.VideoId));
-        AssertStored(snapshot, await VideoAsync(snapshot.VideoId));
+        Assert.Equal(
+            (videoWritten, channelWritten),
+            (await VideoRowVersionAsync(video.VideoId), await ChannelRowVersionAsync(channel.ChannelId)));
+        AssertStored(video, await VideoAsync(video.VideoId));
+        AssertStored(channel, await ChannelAsync(channel.ChannelId));
     }
 
     [Fact]
@@ -143,15 +155,18 @@ public sealed class SnapshotHandlerTests(CommunityAppFactory factory, KafkaServe
         var published = PublishedVideo();
         var draft = DraftVideo();
         var hidden = PublishedVideo() with { Visibility = "Private" };
-        foreach (var video in new[] { published, draft, hidden })
+        // Unlisted too: a rule that only left out Private would pass with the draft and the private video alone.
+        var unlisted = PublishedVideo() with { Visibility = "Unlisted" };
+        foreach (var video in new[] { published, draft, hidden, unlisted })
         {
             await DeliverAsync(video.VideoId, video);
         }
 
         // The published public video is the control: a rule that answered false for every video would fail here.
         Assert.Equal(
-            (true, false, false),
-            (await IsPublicAsync(published.VideoId), await IsPublicAsync(draft.VideoId), await IsPublicAsync(hidden.VideoId)));
+            (true, false, false, false),
+            (await IsPublicAsync(published.VideoId), await IsPublicAsync(draft.VideoId), await IsPublicAsync(hidden.VideoId),
+                await IsPublicAsync(unlisted.VideoId)));
     }
 
     /// <summary>A new video as Catalog's first snapshot of it reads.</summary>
@@ -260,10 +275,16 @@ public sealed class SnapshotHandlerTests(CommunityAppFactory factory, KafkaServe
     private Task<bool> IsPublicAsync(Guid videoId) =>
         QueryAsync(db => db.Videos.Where(Video.IsPublic).AnyAsync(v => v.VideoId == videoId, Ct));
 
-    /// <summary>The id of the transaction that wrote the row's current version: PostgreSQL's system column <c>xmin</c>.</summary>
-    private Task<string> RowVersionAsync(Guid videoId) =>
+    /// <summary>The id of the transaction that wrote the video row's current version: PostgreSQL's system column <c>xmin</c>.</summary>
+    private Task<string> VideoRowVersionAsync(Guid videoId) =>
         QueryAsync(db => db.Database
             .SqlQuery<string>($"SELECT xmin::text AS \"Value\" FROM videos WHERE video_id = {videoId}")
+            .SingleAsync(Ct));
+
+    /// <summary>The same for a channel row.</summary>
+    private Task<string> ChannelRowVersionAsync(Guid channelId) =>
+        QueryAsync(db => db.Database
+            .SqlQuery<string>($"SELECT xmin::text AS \"Value\" FROM channels WHERE channel_id = {channelId}")
             .SingleAsync(Ct));
 
     private async Task<T> QueryAsync<T>(Func<CommunityDbContext, Task<T>> query)
