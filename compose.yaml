@@ -3,8 +3,9 @@ name: newstore
 services:
   postgres:
     image: postgres:19.0
-    # Connection budget: see ADR 0002.
-    command: ["postgres", "-c", "max_connections=200"]
+    # Connection budget: see ADR 0002. 250, as on the cluster: the ten containers with a database ask for up to 22 each
+    # (ADR 0039).
+    command: ["postgres", "-c", "max_connections=250"]
     environment:
       POSTGRES_PASSWORD: postgres
     ports: ["127.0.0.1:5432:5432"]
@@ -720,6 +721,63 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    deploy: { resources: { limits: { memory: 256m } } }
+
+  # One-shot job: applies Community's migrations and exits (ADR 0005). Community has no seed. The Redis setting is checked only
+  # when the service starts, so the job needs none.
+  community-migrate:
+    build:
+      context: .
+      dockerfile: src/Services/Community/Dockerfile
+    image: newstore/community:local
+    pull_policy: build
+    init: true
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      ConnectionStrings__Community: Host=postgres;Database=community;Username=community;Password=community
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: community
+    depends_on:
+      postgres: { condition: service_healthy }
+    deploy: { resources: { limits: { memory: 512m } } }
+
+  # Community (ADR 0039): reactions, subscriptions and views from Phase 8a. So far a skeleton with no endpoint of its own; no
+  # service calls it, and the gateway has no route to it yet.
+  community:
+    build:
+      context: .
+      dockerfile: src/Services/Community/Dockerfile
+    image: newstore/community:local
+    pull_policy: build
+    init: true
+    environment:
+      ConnectionStrings__Community: Host=postgres;Database=community;Username=community;Password=community
+      ConnectionStrings__Redis: redis:6379
+      Messaging__BootstrapServers: kafka:9092
+      # Tokens carry the public issuer; the keys are fetched on the internal address (ADR 0012). Community calls no service, so it
+      # has no client of its own.
+      Auth__Issuer: http://localhost:8180/realms/newstore
+      Auth__MetadataAddress: http://keycloak:8080/realms/newstore/.well-known/openid-configuration
+      Auth__RequireHttpsMetadata: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: community
+    ports: ["127.0.0.1:8108:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      community-migrate: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    healthcheck:
+      # The runtime image has bash but no curl, so the probe speaks HTTP through /dev/tcp, as Keycloak's does.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'HTTP/1.1 200' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    # 256m, the owner's choice of 2026-12-25 from the CI measurement (ADR 0039); it keeps the stack under 12 GiB.
     deploy: { resources: { limits: { memory: 256m } } }
 
   # A stand-in for a hosted payment page such as Stripe's (ADR 0014). Not a store service: no database, no outbox.
