@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\Contracts\NewStore.Contracts.csproj" />
+    <ProjectReference Include="..\..\Shared\ServiceDefaults\NewStore.ServiceDefaults.csproj" />
+    <!-- For StackExchange.Redis, which it brings, as it does for the gateway: Community keeps no Data Protection keys. Adding
+         StackExchange.Redis itself to Directory.Packages.props would be a new package, which needs the owner's approval. -->
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection.StackExchangeRedis" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
