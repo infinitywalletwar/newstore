@@ -50,11 +50,12 @@ export function ChannelHeader({ channel, owner, own }: ChannelHeaderProps) {
       // Catalog's count includes the subscription the server held before, which is the one in the list.
       const key = queries.mySubscriptions().queryKey;
       const from = queryClient.getQueryData(key)?.items.some((c) => c.channelId === channel.id) ?? false;
+      // No list in the cache, no write: an answer of undefined leaves the cache as it is. The read that follows the
+      // write puts the list in Community's order.
       queryClient.setQueryData(key, (list) => {
-        const others = list?.items.filter((c) => c.channelId !== channel.id) ?? [];
-        // The read that follows the write puts the list in Community's order.
+        const others = list?.items.filter((c) => c.channelId !== channel.id);
         const added = { channelId: channel.id, slug: channel.slug, name: channel.name, avatarPath: null };
-        return { items: to ? [...others, added] : others };
+        return others && { items: to ? [...others, added] : others };
       });
       // Every page and tab of this channel (`queries.channel`'s keys start with its slug).
       queryClient.setQueriesData<ChannelPage>({ queryKey: ['channels', channel.slug] }, (page) =>

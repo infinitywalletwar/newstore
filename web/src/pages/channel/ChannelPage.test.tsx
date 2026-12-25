@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { replaceBrowserLocation } from '../../api/browser-location';
 import type { ChannelPage as ChannelAnswer, PagedResult, VideoSummary } from '../../api/models';
 import { queries } from '../../api/queries';
 import { session } from '../../auth/session';
@@ -404,6 +405,26 @@ describe('channel page', () => {
     expect(screen.getByTestId('subscriber-count')).toHaveTextContent('41 subscribers');
     expect(screen.queryByTestId('subscribe')).toBeNull();
     expect(screen.queryByTestId('social-off')).toBeNull();
+  });
+
+  it('A_signed_out_click_on_subscribe_starts_the_sign_in', async () => {
+    const location = replaceBrowserLocation({
+      origin: 'http://localhost',
+      pathname: '/channels/bakery',
+      search: '',
+      href: '',
+    });
+    const api = fakeApi();
+    api.on('GET /auth/user', json({ isAuthenticated: false }));
+    await session.load();
+    api.on(BAKERY, json(channel([video('v1')])));
+    const { user } = open();
+
+    await user.click(await screen.findByTestId('subscribe'));
+
+    expect(location.href).toBe('/auth/login?returnUrl=%2Fchannels%2Fbakery');
+    // A signed-out visitor never asks Community for their list: its 401 would sign the page out.
+    expect(api.calls(SUBSCRIPTIONS)).toHaveLength(0);
   });
 
   it('Community_down_disables_subscribe_and_keeps_the_videos', async () => {
