@@ -118,6 +118,10 @@ jobs:
         run: |
           secret=$(docker compose -f compose.yaml -f compose.load.yaml config --format json | jq -er '.services.keycloak.environment.ORDERS_CLIENT_SECRET')
           tests/smoke/service-token.sh http://localhost:8180 orders "$secret"
+      - name: Every container's memory, at rest before the load test
+        # The whole stack is up and the load test has not started, so this is the stack at rest: what a container's Compose
+        # limit is weighed against (AGENTS.md, "Local stack": the limits stay under 12 GB; #274).
+        run: docker stats --no-stream
       - name: Show the runner's CPU
         # Reserve latency in this job ranged 2.3 to 5.6 s on the same code (#102); the CPU model and count show whether the slow
         # runs come from slower runners. The model is read once here, for the job: the load test's step decides with it.
