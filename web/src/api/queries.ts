@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, queryOptions, type QueryKey } from '@tanstack/react-query';
 import { api } from './endpoints';
-import type { VideoListParams } from './models';
+import { VIDEO_IDS_MAX, type VideoListParams } from './models';
 import { isProblem } from './problem';
 
 /**
@@ -11,7 +11,7 @@ import { isProblem } from './problem';
  * Keys go from general to specific, so `['videos']` invalidates every video read and `['me']` everything of the user.
  */
 export const queries = {
-  /** One page of Catalog's list: a search, a shelf, a feed's cards by `ids`. */
+  /** One page of Catalog's list: a search, a shelf. */
   videos: (params: VideoListParams) =>
     queryOptions({ queryKey: ['videos', 'list', params], queryFn: ({ signal }) => api.videos.list(params, signal) }),
   /**
@@ -62,11 +62,18 @@ export const queries = {
   /** The channels I follow (Community): the shell's menu lists them. A subscribe or an unsubscribe invalidates it. */
   mySubscriptions: () =>
     queryOptions({ queryKey: ['me', 'subscriptions'], queryFn: ({ signal }) => api.me.subscriptions(signal) }),
-  /** My subscriptions feed (Community): pages of video ids, from no cursor, following `nextCursor` until it is null. */
+  /**
+   * My subscriptions feed: pages of Community's video ids, from no cursor, following `nextCursor` until it is null,
+   * each joined here with Catalog's cards for them. A page is both calls, so it reaches the cache with its cards or
+   * fails whole, and an infinite query fetches one page at a time: a later page cannot overtake an earlier one.
+   */
   feed: () =>
     infiniteQueryOptions({
       queryKey: ['me', 'feed'],
-      queryFn: ({ pageParam, signal }) => api.me.feed({ cursor: pageParam }, signal),
+      queryFn: async ({ pageParam, signal }) => {
+        const page = await api.me.feed({ cursor: pageParam }, signal);
+        return { items: await cardsInOrder(page.items, signal), nextCursor: page.nextCursor };
+      },
       initialPageParam: null as string | null,
       getNextPageParam: (last) => last.nextCursor,
     }),
@@ -113,6 +120,20 @@ export const queries = {
       staleTime: Infinity,
     }),
 };
+
+/**
+ * Catalog's cards for `ids`, in the order of `ids`, without those Catalog left out (it leaves out what is not public,
+ * `VideoQueries.ByIdsAsync`). Catalog keeps the order asked, but the order is taken from `ids` all the same, so the
+ * list's owner decides it. At most `VIDEO_IDS_MAX` ids go in one call; none, no call.
+ */
+async function cardsInOrder(ids: string[], signal: AbortSignal) {
+  const calls = [];
+  for (let from = 0; from < ids.length; from += VIDEO_IDS_MAX) {
+    calls.push(api.videos.list({ ids: ids.slice(from, from + VIDEO_IDS_MAX) }, signal));
+  }
+  const found = new Map((await Promise.all(calls)).flatMap((answer) => answer.items.map((v) => [v.id, v] as const)));
+  return ids.flatMap((id) => found.get(id) ?? []);
+}
 
 /**
  * When a query last got an answer, good or bad: what a page's polling measures its limits from, so a failed poll moves

@@ -942,6 +942,7 @@ describe('mock api', () => {
 
     // ids: at most 50, each card once, where it was first asked for (Catalog's `ByIdsAsync`).
     expect(list('ids=v3,v1,v3,v1').map((v) => v.id)).toEqual(['v3', 'v1']);
+    expect(call('GET /api/videos?ids=v3,nope').body).toMatchObject({ page: 1, pageSize: 50, total: 1 });
     const fifty = Array.from({ length: 50 }, (_, i) => `v${i + 1}`);
     expect(list(`ids=${fifty.join(',')}`)).toHaveLength(50);
     expect(refusal(`ids=${[...fifty, 'v1'].join(',')}`).errors).toEqual({ ids: ['ids takes at most 50 ids.'] });

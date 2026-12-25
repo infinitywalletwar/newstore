@@ -349,9 +349,9 @@ const ROUTES: [string, Handler][] = [
       if (request.flags.has('empty')) {
         return json({ items: [], ...paged, total: 0 });
       }
-      // `ids` is one page of exactly what was asked.
+      // `ids` is one page of exactly what was asked, with Catalog's page size for it (`ByIdsAsync`: `MaxIds`).
       if (request.query.has('ids')) {
-        return json({ items: found.map(videoSummary), page: 1, pageSize: found.length, total: found.length });
+        return json({ items: found.map(videoSummary), page: 1, pageSize: MAX_IDS, total: found.length });
       }
       const items = found.slice((paged.page - 1) * paged.pageSize, paged.page * paged.pageSize).map(videoSummary);
       return json({ items, ...paged, total: found.length });
