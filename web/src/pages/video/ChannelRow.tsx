@@ -1,15 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { api } from '../../api/endpoints';
 import type { Channel } from '../../api/models';
 import { queries } from '../../api/queries';
-import { session } from '../../auth/session';
 import { Avatar } from '../../ui/Avatar';
-import { Button } from '../../ui/Button';
 import { formatCount } from '../../ui/format';
-import { CheckIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
-import { useOptimisticWrite, writeScope } from '../../social/use-optimistic-write';
+import { SubscribeButton, useSubscribe } from '../../social/SubscribeButton';
 import type { Social } from './social';
 
 export interface ChannelRowProps {
@@ -24,30 +20,19 @@ export interface ChannelRowProps {
 }
 
 /**
- * The video's channel: its name (a link to its page), its subscribers when Catalog sends the count, and Subscribe. A
- * click shows at once (the click on its way in place of the server's state); a success goes into the video's `me`
- * entry, a failure shows the server's state again with the problem's title. Either way the left menu's list of
- * followed channels is read again.
+ * The video's channel: its name (a link to its page), its subscribers when Catalog sends the count, and Subscribe
+ * (`useSubscribe`, shared with the channel's page). A success goes into the video's `me` entry.
  */
 export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
   const queryClient = useQueryClient();
-  const write = useOptimisticWrite<boolean>({
-    scope: writeScope.subscription(channel.id),
-    send: (to) => (to ? api.channels.subscribe(channel.id) : api.channels.unsubscribe(channel.id)),
+  const subscription = useSubscribe({
+    channelId: channel.id,
+    held: social.state === 'on' && social.me.subscribed,
+    signedOut: social.state === 'signed-out',
     confirm: (to) =>
       queryClient.setQueryData(queries.videoMe(videoId).queryKey, (me) => me && { ...me, subscribed: to }),
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: queries.mySubscriptions().queryKey }),
   });
-  const held = social.state === 'on' && social.me.subscribed;
-  const subscribed = write.pending ? write.pending.to : held;
   const { subscribers } = channel;
-  const press = () => {
-    if (social.state === 'signed-out') {
-      session.signIn();
-    } else {
-      write.change(!subscribed);
-    }
-  };
 
   return (
     <div className="flex min-w-0 flex-col items-start gap-2">
@@ -70,19 +55,15 @@ export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
           )}
         </div>
         {own !== true && (
-          <Button
-            data-testid="subscribe"
-            variant={subscribed ? 'ghost' : 'secondary'}
-            leading={subscribed ? <CheckIcon className="size-4" /> : undefined}
+          <SubscribeButton
+            subscribed={subscription.subscribed}
             disabled={social.state === 'waiting' || social.state === 'off' || own === undefined}
-            onClick={press}
+            onClick={subscription.press}
             className="ml-2"
-          >
-            {subscribed ? 'Subscribed' : 'Subscribe'}
-          </Button>
+          />
         )}
       </div>
-      {write.failure && <Notice tone="danger">{write.failure}</Notice>}
+      {subscription.failure && <Notice tone="danger">{subscription.failure}</Notice>}
     </div>
   );
 }

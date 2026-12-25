@@ -131,6 +131,9 @@ export type VideoCategory = (typeof VIDEO_CATEGORIES)[number];
  */
 export type VideoSort = 'new' | 'popular' | 'scarce';
 
+/** How many ids `GET /api/videos?ids=` takes at once (Catalog's `VideoFilter.MaxIds`); more is a 400 at `ids`. */
+export const VIDEO_IDS_MAX = 50;
+
 /**
  * What `GET /api/videos` takes. Every field may be left out. `ids` asks for up to 50 cards by id: the answer keeps
  * that order and leaves out what is not public, and Catalog then ignores `page` and `sort`.

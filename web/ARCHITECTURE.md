@@ -65,7 +65,7 @@ web/
     shipments/        shipment statuses: labels, steps (shared by tracking and my copies)
     editions/         an edition's state as its creator sees it (the management page; StatusChip's tones)
     delivery/         the delivery form (lazy; shown by the video page)
-    social/           the optimistic write of a reaction or a subscription (the watch page, the channel page)
+    social/           the optimistic write of a reaction or a subscription, and Subscribe (the watch page, the channel page)
     pages/<page>/     one folder per page: the page, its own components and hooks, its tests
     styles/index.css  the design tokens and the base styles
     test/             test setup and helpers
@@ -99,7 +99,7 @@ Rules:
 - No path may start with `api`, `auth` or `health`: the front door and the gateway send those to the services.
 - A page exports a named component (`export function VideoPage()`); the route's `lazy` imports it.
 - A page sets the document's title by rendering `<title>` (React moves it to `<head>`): `<title>{`${video.title} · newstore`}</title>`.
-- State that should survive a reload or be shareable goes in the address (`useSearchParams`), as the search box's `q` and the home page's `category` do.
+- State that should survive a reload or be shareable goes in the address (`useSearchParams`), as the search box's `q`, the home page's `category` and a channel's `tab` do.
 - The search box is the shell's, on every page (`app/SearchBox.tsx`). It owns `q` and nothing else: on `/` typing replaces `?q=` after a pause, elsewhere the pause opens `/?q=` as a new entry. A page reads `q` from the address and never keeps a copy of the box's text. The suggestions under the box close when a grid on screen shows its answer for the typed text (an active `videos` or `videosGrid` query with that `q`, `searchTextOf` in `api/queries.ts`), on Escape and on blur.
 - To leave the app (sign-in, sign-out, the checkout, a download) assign `browserLocation().href`, never `window.location` directly: tests replace `browserLocation()`.
 
@@ -117,8 +117,8 @@ Rules:
 
 - **Reads** are `useQuery({ ...queries.x(), /* the page's own options */ })`. Polling is `refetchInterval` on the page's query, with the page's own stop rule; a limit in time is measured from `answeredAt(query.state)` (`api/queries.ts`), the latest answer good or bad, so a failed poll keeps the cadence.
 - **Writes** are `useMutation({ mutationFn: () => api.x.y(...) })`. After a write, invalidate what it changed by the same key: `queryClient.invalidateQueries({ queryKey: queries.myUploads().queryKey })`. A write shown before the server has it (a like, a subscription) uses `useOptimisticWrite` (`social/use-optimistic-write.ts`): the control shows the click on its way in place of the cache, and only a confirmed state goes into the cache, with `setQueryData`. A failure has nothing to undo, and a refetch meanwhile cannot be overwritten. Two writes of one thing share a `writeScope`, so they run one at a time whichever page sent them.
-- **Lists that grow** (the home grid, the subscriptions feed) are `useInfiniteQuery({ ...queries.videosGrid(filters) })` and `queries.feed()`: pages by number until Catalog's `total`, or by cursor until `nextCursor` is null. The home grid's next page is a button that an `IntersectionObserver` also presses when it scrolls into view (`useAutoPress`, `pages/home/HomePage.tsx`); the page number is never in the address.
-- **A social read** (Community: `videoMe`, `mySubscriptions`, `feed`) can fail while Catalog answers. Its control turns off with a short note, and the page stays (the menu's followed channels, which have no control, are simply absent); it never replaces the page with an error. `related` and `suggestions` answer 404 until Catalog has them: a failure is "none".
+- **Lists that grow** (the home grid, the subscriptions feed) are `useInfiniteQuery({ ...queries.videosGrid(filters) })` and `queries.feed()`: pages by number until Catalog's `total`, or by cursor until `nextCursor` is null. `queries.feed()` joins each page of Community's ids with Catalog's cards (`GET /api/videos?ids=`, at most `VIDEO_IDS_MAX` a call) in its query function, in the ids' order and without what Catalog left out, so a page arrives whole or fails whole. The home grid's next page is a button that an `IntersectionObserver` also presses when it scrolls into view (`useAutoPress`, `pages/home/HomePage.tsx`); the page number is never in the address.
+- **A social read** (Community: `videoMe`, `mySubscriptions`, `feed`) can fail while Catalog answers. Its control turns off with a short note, and the page stays (the menu's followed channels, which have no control, are simply absent); it never replaces the page with an error. The subscriptions page, whose list is the feed, shows `feed-error` with Try again in the list's place. `related` and `suggestions` answer 404 until Catalog has them: a failure is "none".
 - **Errors** are `application/problem+json` (ADR 0006). Show `problemTitle(error)` for an action that failed; decide by `isStatus(error, 404)` or `isProblem(error, '<slug>')` (the type `urn:newstore:problem:<slug>`), never by the title's text. A validation problem (400, `errors` by field) is shown at its fields: `fieldErrors(error)` into each `Field`'s `error`. A 401 needs no message from the page: see below.
 - **CSRF**: the gateway refuses a cookie-authenticated call without `X-CSRF: 1` (ADR 0015). `http.ts` adds it to this origin's `/api` and `/auth` calls and to nothing else. A call that must not carry it (a part PUT to S3's presigned URL) does not go through `http.ts`.
 - A call outside React (the uploader, the tracking client) uses `api.*` directly, so it still goes through `http.ts`.
@@ -189,7 +189,7 @@ Every component passes unknown props (`data-testid`, `aria-*`, `onClick`) to its
 
 `VideoCard`'s `layout="side"` is the same card below `lg` and, from `lg`, a row for the column beside a player (the watch page's "Up next"): a 168 px cover, then the title on two lines, the channel, "views · age" and the price. It only adds classes from `lg` up, so the grid card (the default) does not change with it; `VideoCardSkeleton` takes the same `layout`.
 
-Also shared: `editions/edition-state.ts` (`editionState`, `canEdit`, `canEndSale`, `EDITION_STATE_LABELS`: Inventory's `state` and `canChange` as the page shows them), `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles), `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`) and `social/use-optimistic-write.ts` (`useOptimisticWrite`, `writeScope`: the reaction's and the subscription's scope ids, `reaction:<videoId>` and `subscription:<channelId>`). Like `ui/` and `api/`, these folders are the base's: a page's task asks for a change there instead of making it.
+Also shared: `editions/edition-state.ts` (`editionState`, `canEdit`, `canEndSale`, `EDITION_STATE_LABELS`: Inventory's `state` and `canChange` as the page shows them), `maps/leaflet-map.ts` (`createMap`, `pinOptions` for a marker that is no keyboard stop, `COURIER_OPTIONS`, `PATH_OPTIONS`, dark tiles), `shipments/shipment-status.ts` (`SHIPMENT_STEPS`, `STATUS_LABELS`, `stepState`), `social/use-optimistic-write.ts` (`useOptimisticWrite`, `writeScope`: the reaction's and the subscription's scope ids, `reaction:<videoId>` and `subscription:<channelId>`) and `social/SubscribeButton.tsx` (`useSubscribe`, the subscription's write and its press, with each page's own `confirm`; `SubscribeButton`). Like `ui/` and `api/`, these folders are the base's: a page's task asks for a change there instead of making it.
 
 The home page (`src/pages/home/`) is the reference for how a page is put together. `docs/creator-tools.md` is the design of the creator's pages (a video's editions, the studio's filters, a channel's page): their routes, their reads and writes, an edition's states and their `data-testid`s.
 
@@ -381,7 +381,25 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 `docs/creator-tools.md` has the ids of `/studio/videos/:id` (`src/pages/manage/`), of the studio's filters and links, and of `/channels/:slug` (`src/pages/channel/`), each with its element and notes. None of them is used by `tests/e2e`. Added when the pages moved to the creator's own endpoints: `manage-description`, `edition-revenue`, `sales-total-sold`, `sales-total-revenue`, `sales-revenue-note`, `editions-refresh-error`, the video's edit (`edit-video`, `edit-video-form`, `edit-video-title`, `edit-video-description`, `save-video`, `cancel-edit-video`, `edit-video-error`), and the channel's owner (`channel-owner`, `edit-channel`, `edit-channel-form`, `edit-channel-name`, `edit-channel-description`, `save-channel`, `cancel-edit-channel`, `edit-channel-error`); `edition-load-error` went with the read per edition it reported.
 
-The pages' own components stay in their folders: `src/pages/manage/` has the editions list and row, the form dialog shared by create and change (`EditionFormDialog`), `EndSaleDialog`, `SoldCopiesDialog`, `EditVideoDialog`, `DraftNotice` and `SignedOut`; `src/pages/studio/` has `StudioFilters`, `useStudioFilters` and the pure `filters.ts`; `src/pages/channel/` has `ChannelHeader`, `ChannelVideos`, `ChannelOwner` and `EditChannelDialog`.
+The pages' own components stay in their folders: `src/pages/manage/` has the editions list and row, the form dialog shared by create and change (`EditionFormDialog`), `EndSaleDialog`, `SoldCopiesDialog`, `EditVideoDialog`, `DraftNotice` and `SignedOut`; `src/pages/studio/` has `StudioFilters`, `useStudioFilters` and the pure `filters.ts`; `src/pages/channel/` has `ChannelHeader`, `ChannelTabs`, `ChannelVideos`, `ChannelAbout`, `ChannelOwner` and `EditChannelDialog`.
+
+What Phase 8a adds to a channel's page (`src/pages/channel/`):
+
+| Id                 | Element                                                 | Notes                                                                                                                                    |
+| ------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `channel-tab`      | each tab, with `data-tab`: `videos`, `on-sale`, `about` | A link to its address, `?tab=` (none for `videos`); the open one has `aria-current="true"`. An unknown `tab` is `videos`.                |
+| `subscriber-count` | "1.2K subscribers" beside the video count               | `subscribers` of `GET /api/channels/{slug}`; absent when Catalog does not send it. Moves with a click on Subscribe.                      |
+| `subscribe`        | Subscribe / Subscribed                                  | Optimistic. "Subscribed" when the channel is in `GET /api/me/subscriptions`. Absent on the viewer's own channel (`GET /api/me/channel`). |
+| `social-off`       | "Subscriptions are not available right now."            | When `GET /api/me/subscriptions` failed: `subscribe` is disabled.                                                                        |
+
+### Subscriptions (`src/pages/feed/`)
+
+| Id           | Element                                      | Notes                                                                                                                                             |
+| ------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feed`       | the list of cards, a `<ul>` of `video-card`s | Community's order, newest first; an id Catalog left out is skipped, and a card shows once.                                                        |
+| `feed-empty` | "No videos from your subscriptions yet."     | The first page is empty and has no next.                                                                                                          |
+| `feed-error` | the failed read's message, with Try again    | Community's or Catalog's call failed: in the list's place before any card; where `load-more` was after, for a next page or a refresh that failed. |
+| `load-more`  | the button under the list                    | The next page, by Community's cursor; busy while it loads, disabled while the feed is read again. Absent after the last page.                     |
 
 ### My copies (`src/pages/copies/`)
 
