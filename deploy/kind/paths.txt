@@ -20,9 +20,11 @@ newstore/stranger gateway.newstore:8080 deny
 envoy-gateway-system/envoy web.newstore:8080 allow
 newstore/gateway web.newstore:8080 deny
 
-# Catalog: the gateway routes the shop's reads; Inventory looks up a video's owner.
+# Catalog: the gateway routes the shop's reads; Inventory looks up a video's owner, and Media does too before it
+# creates an upload.
 newstore/gateway catalog.newstore:8080 allow
 newstore/inventory catalog.newstore:8080 allow
+newstore/media catalog.newstore:8080 allow
 newstore/orders catalog.newstore:8080 deny
 
 # Inventory: the gateway (the warehouse, the copies) and Orders (reservations).
