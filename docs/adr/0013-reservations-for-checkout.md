@@ -33,7 +33,7 @@ In the checkout saga (Task 7) Orders reserves a copy, sends the buyer to pay, an
 - A retried reserve of an `Expired` or `Released` reservation returns 200 with that status. Orders must read `status`, not only the status code.
 - The same id for another edition or buyer is a caller bug and fails loudly with 409.
 - Reserve now runs one extra read (the id lookup) before taking a copy, and one more when it fails to take one. The load test (`tests/load/README.md`) shows the p99. For ConditionalUpdate the amendment below replaces both lookups and the edition read of a losing reserve with one read.
-- The hold's 45 minutes is a default in options. It is not tied to the payment page's deadline in code; Orders sets the Checkout Session's expiry no later than the hold (Task 7).
+- The hold's 45 minutes is a default in options. It is not tied to the payment page's 30 minutes in code; a check keeps the page inside the hold instead: Orders sends the hold's end as `payBy` when it creates the payment, Payments refuses a session that would end after it (ADR 0014, amendment of 2026-12), and Orders then releases the copy and ends the order (ADR 0017, amendment of 2026-12).
 - `ReservationTests` (both strategies) and `HoldTests` cover the rules; `Parallel_reserves_with_the_same_id_take_one_copy` sends 20 requests with one id and checks one reservation, one copy and no EF error record; `Parallel_reserves_with_the_same_id_for_the_last_copy` does it for an edition with one copy and expects one 201 and nineteen 200s, not `sold-out`.
 
 ## Amendment, 2026-11: ConditionalUpdate reserves in one statement

@@ -141,6 +141,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
   - Payment uses a fake provider first and Stripe test mode later.
   - Paying twice, or a payment provider retrying its callback, never charges twice or assigns two copies.
   - A declined card leaves the payment open, so I can try again until the payment session ends after 30 minutes.
+  - If I come back to pay too late for a payment session to fit inside the hold, the order ends, the copy goes back on sale, and I buy again.
 - **C-3** As a buyer, I receive a copy number when my payment succeeds.
   - Numbers are assigned in payment order, from 1 with no gaps, so an expired reservation never uses up a number.
 - **C-4** As the system, I never sell more copies than an edition has, even with 1,000 buyers at once.
@@ -254,7 +255,7 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 ### The checkout flow
 
 1. The buyer clicks Buy. Orders asks Inventory to reserve a copy and waits for the answer, so the buyer knows at once whether they got one.
-2. The buyer clicks Pay. Orders asks Inventory to hold the reservation, then asks Payments for a payment, and sends the buyer to the provider's page.
+2. The buyer clicks Pay. Orders asks Inventory to hold the reservation, then asks Payments for a payment, passing the hold's end, and sends the buyer to the provider's page.
 3. The provider calls Payments back. Payments publishes "payment succeeded" or "payment failed", once per payment however often the callback comes.
 4. On success, Orders asks Inventory to confirm the reservation. Inventory assigns the copy number and publishes "copy assigned". If the hold ran out first, Orders publishes "refund requested" instead, and Payments refunds.
 5. On failure, Orders asks Inventory to release the reservation. A reservation nobody starts paying for expires after 10 minutes, and a held one after 45.
