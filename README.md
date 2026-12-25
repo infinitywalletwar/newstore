@@ -329,7 +329,7 @@ The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is
 
 ### Community (from Phase 8)
 
-Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community runs as a skeleton so far: its container, its database with the outbox and the inbox, and no endpoint of its own (ADR 0039). The rest of this section describes the plan; Catalog's snapshots are built (ADR 0042).
+Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community runs as a skeleton so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB), its database with the outbox and the inbox, and no endpoint of its own (ADR 0039). The rest of this section describes the plan; Catalog's snapshots are built (ADR 0042).
 
 ```mermaid
 flowchart LR

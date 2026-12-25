@@ -40,7 +40,7 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 - The design's "What is not proven yet" names A9 for the viewer key and A7 for the popular sort; in the outline they are A11 and A8.
 - The design says the search box filters "as it does today". Today the box is the home page's (`web/src/pages/home/HomePage.tsx:84`), not the shell's. WA1 moves it and keeps the behaviour.
 - The quality menu the design lists for WA3 exists (`web/src/pages/video/VideoPlayer.tsx:63`, `:93-96`, `:130`). WA3 adds speed, the wide mode and the countdown.
-- The Compose limits of the 23 services that keep running add up to 11,872 MiB (`compose.yaml`). 12 GiB is 12,288 MiB, so a container at 256 or 384 MiB fits and one at Catalog's 512 MiB, the size the design tried, does not. A1 measures before anyone chooses.
+- The Compose limits of the 22 services that keep running add up to 11,840 MiB (`compose.yaml`; this plan first wrote 11,872 for 23, counting `web-files`, which only builds under `profiles: [kind]`, as A1 found). 12 GiB is 12,288 MiB, so a container at 256 or 384 MiB fits and one at Catalog's 512 MiB, the size the design tried, does not. A1 measures before anyone chooses.
 
 ## Global Constraints
 
@@ -110,7 +110,7 @@ Issue #274. Branch `phase-8/community-skeleton`. Lane M. Size M. It never touche
 - **Produces, for every later task:** project `NewStore.Community`, namespace `NewStore.Community`, context `CommunityDbContext` with `AddOutbox()` and `AddInbox()`, connection string `Community`, database and role `community`/`community`, `Auth:Audience` `community`, `OTEL_SERVICE_NAME` `community`, image `newstore/community:local`, ports **8108** in Compose and **5108** with `dotnet run`, `Meter` and `ActivitySource` `NewStore.Community`.
 - **Redis:** `ConnectionStrings:Redis`, one `IConnectionMultiplexer` registered as the gateway's is (`src/Gateway/Redis/RedisExtensions.cs:16-35`: `AbortOnConnectFail = false`, one-second timeouts, a readiness check that reports Degraded). Community stays ready when Redis is down.
 - **`Program.cs`:** `AddServiceDefaults`, `AddNewStoreAuth()` (no client policy), `AddPostgresDatabase<CommunityDbContext>("Community")`, `AddMessaging<CommunityDbContext>(m => { })` with no topic yet, the Redis registration, `RunDatabaseCommandsAsync`, `MapDefaultEndpoints`. No endpoint of its own and no gateway change.
-- **Compose:** `community` has `init: true`, `depends_on` postgres, `community-migrate`, kafka, redis and keycloak, Catalog's health check, and **a memory limit the owner chooses in step 5**; until then the file holds `256m`, which fits under 12 GiB (11,872 + 256).
+- **Compose:** `community` has `init: true`, `depends_on` postgres, `community-migrate`, kafka, redis and keycloak, Catalog's health check, and **a memory limit the owner chooses in step 5**; until then the file holds `256m`, which fits under 12 GiB (11,840 + 256 = 12,096).
 
 - [x] **Step 1: The first test is the measurement's baseline (design, "not proven" row 7)**
 
@@ -135,7 +135,7 @@ Run `dotnet test --project tests/Community.Tests`. Expected: the project does no
 
 Add the two Compose services, the three `init.sql` lines for `community`, and the audience mapper. The Dockerfile copies the same four `.csproj` files as Catalog's with Community's in place of Catalog's (`src/Services/Catalog/Dockerfile:3-8`). Expected: `docker compose config --quiet` exits 0, and `docker compose build community` succeeds. Commit: `feat(community): a container in Compose, a database role and the token audience`.
 
-- [ ] **Step 5: Measure, propose, stop for the owner**
+- [x] **Step 5: Measure, propose, stop for the owner**
 
 The numbers with Community come from CI: `compose-smoke` on this branch starts the whole stack, and its new `docker stats --no-stream` line gives every container's usage. Commit, then **stop** with NEEDS_CONTEXT: "A1 needs `compose-smoke`'s run of this branch". When the next dispatch brings that run's output, write into the report and the pull request:
 1. a table: container, limit, and two columns that stay apart: usage on the Mac before this change (step 1), and usage in CI with Community. They are two machines: never subtract one from the other, and say so under the table;
@@ -145,7 +145,7 @@ The numbers with Community come from CI: `compose-smoke` on this branch starts t
 
 **Stop** again: reply NEEDS_CONTEXT with the table and the options. No limit of another container and no rule in `AGENTS.md` or the README changes before a later dispatch brings the owner's choice. Then set the chosen numbers and, if the rule's sentence changes, the README's Constraints and `AGENTS.md`'s "Local stack" in the same pull request.
 
-- [ ] **Step 6: ADR 0039, AGENTS.md, pull request**
+- [x] **Step 6: ADR 0039, AGENTS.md, pull request**
 
 1. **ADR 0039, "Community is one service":** the three options of the design's "Where the new data lives" with their numbers; what Community may be asked (social reads and writes from the browser) and what it may never be (anything on the reserve, pay or confirm path; a call from another service); that it calls no service; and the accepted gap that copies sold more than 7 days before its first start are unknown to it (the design's call 10).
 2. **`AGENTS.md`:** rows 8108 and 5108 in the port table; one line for Community's local credentials (`community/community`, no Keycloak client).
