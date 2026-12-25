@@ -114,7 +114,7 @@ Issue #274. Branch `phase-8/community-skeleton`. Lane M. Size M. It never touche
 
 - [x] **Step 1: The first test is the measurement's baseline (design, "not proven" row 7)**
 
-Before any code, with the owner's stack as it runs: `docker stats --no-stream` for the project `newstore`, and the sum of the memory limits of the services that keep running in `compose.yaml` (expected: 11,872 MiB). Keep both for step 5. If the owner's stack is not running, write that down and go on; do not start it.
+Before any code, with the owner's stack as it runs: `docker stats --no-stream` for the project `newstore`, and the sum of the memory limits of the services that keep running in `compose.yaml` (expected: 11,840 MiB; see "Where the design and the code differ"). Keep both for step 5. If the owner's stack is not running, write that down and go on; do not start it.
 
 - [x] **Step 2: Failing tests for the skeleton**
 
@@ -140,7 +140,7 @@ Add the two Compose services, the three `init.sql` lines for `community`, and th
 The numbers with Community come from CI: `compose-smoke` on this branch starts the whole stack, and its new `docker stats --no-stream` line gives every container's usage. Commit, then **stop** with NEEDS_CONTEXT: "A1 needs `compose-smoke`'s run of this branch". When the next dispatch brings that run's output, write into the report and the pull request:
 1. a table: container, limit, and two columns that stay apart: usage on the Mac before this change (step 1), and usage in CI with Community. They are two machines: never subtract one from the other, and say so under the table;
 2. Community's own usage in CI at rest;
-3. the options, each with its new sum against 12,288 MiB: (a) Community at 256 MiB, sum 12,128; (b) Community at 384 MiB, sum 12,256; (c) Community at 512 MiB with a named container lowered by at least 128 MiB, naming the one whose measured usage leaves the most room; (d) a new sum above 12 GiB;
+3. the options, each with its new sum against 12,288 MiB: (a) Community at 256 MiB, sum 12,096; (b) Community at 384 MiB, sum 12,224; (c) Community at 512 MiB with a named container lowered by at least 128 MiB, naming the one whose measured usage leaves the most room; (d) a new sum above 12 GiB;
 4. what the main session must do with the owner before the merge, because this change adds a database role and a realm mapper: `docker compose down -v` once (it wipes local data), `docker compose up -d --wait`, and `docker stats --no-stream` after five minutes. The implementer runs none of these.
 
 **Stop** again: reply NEEDS_CONTEXT with the table and the options. No limit of another container and no rule in `AGENTS.md` or the README changes before a later dispatch brings the owner's choice. Then set the chosen numbers and, if the rule's sentence changes, the README's Constraints and `AGENTS.md`'s "Local stack" in the same pull request.
