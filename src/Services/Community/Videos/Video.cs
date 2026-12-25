@@ -11,7 +11,12 @@ public sealed class Video
 {
     /// <summary>
     /// The one rule for "this video is public", for every query that must leave out the others: published and public. A status or a
-    /// visibility this build does not know is not public. An expression, so EF Core turns it into SQL inside the query.
+    /// visibility this build does not know is not public. An expression, so EF Core turns it into SQL inside a LINQ query:
+    /// <c>db.Videos.Where(Video.IsPublic)</c>.
+    /// <para>
+    /// This property is the rule's only copy. Raw SQL cannot use it and must not repeat its two literals: a statement written in SQL
+    /// first reads the ids it may touch with <c>Where(Video.IsPublic)</c>, in the same transaction, and takes them as a parameter.
+    /// </para>
     /// </summary>
     public static Expression<Func<Video, bool>> IsPublic { get; } =
         video => video.Status == "Published" && video.Visibility == "Public";
