@@ -12,8 +12,8 @@ export interface ChannelVideosProps {
   heading: string;
   /** One page of the channel's published videos (all, or those on sale), newest first, as Catalog sent it. */
   videos: PagedResult<VideoSummary>;
-  /** What an answer with no videos at all says. */
-  empty: { title: string; description: string };
+  /** What an answer with no videos at all says, and where it leads. */
+  empty: { title: string; description: string; to: string; label: string };
   /** The address of the tab's first page. */
   firstPage: string;
   /** The page shown is the last one, kept while the next loads: dim it. */
@@ -43,8 +43,8 @@ export function ChannelVideos({ heading, videos, empty, firstPage, stale, onPage
           title={empty.title}
           description={empty.description}
           action={
-            <Link to="/" className={buttonClass()}>
-              See all videos
+            <Link to={empty.to} className={buttonClass()}>
+              {empty.label}
             </Link>
           }
         />

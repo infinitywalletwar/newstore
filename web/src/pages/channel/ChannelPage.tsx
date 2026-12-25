@@ -130,10 +130,14 @@ export function ChannelPage() {
                   ? {
                       title: 'Nothing of this channel is on sale right now.',
                       description: 'Its videos with copies for sale are listed here.',
+                      to: channelAddress(slug, 'videos'),
+                      label: 'See its videos',
                     }
                   : {
                       title: 'This channel has not published anything yet.',
                       description: 'Its videos are listed here once they are published.',
+                      to: '/',
+                      label: 'See all videos',
                     }
               }
               firstPage={channelAddress(slug, tab)}
