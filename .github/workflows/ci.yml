@@ -658,7 +658,8 @@ jobs:
     # The autoscalers' proof (Review Focus 5, ADR 0035) on a kind cluster of its own, installed with the load values, as
     # kind-smoke's is and as the proof's usage asks (they turn the gateway's rate limiter off for its 200 searches a
     # second). It ran in kind-smoke until kind-smoke took 46 to 55 of its 60 minutes (the owner, 2026-12-25). It needs
-    # only the cluster up, so nothing runs before it; with no load test's Job here, its wait for the minimum starts at once.
+    # only the cluster up, so no check or load runs before it, only the step that records the restart counts; with no
+    # load test's Job here, its wait for the minimum starts at once.
     runs-on: ubuntu-24.04
     # A new job: 60 minutes, as kind-smoke and kind-e2e (the owner, 2026-12-22). Measured: 25 minutes in one run
     # (51828601229), of which kind-up 751 s and the proof 754 s.
@@ -672,10 +673,12 @@ jobs:
         # In every namespace, for the step after the proof, with the jq of rollout-proof.sh's restart_counts. In
         # kind-smoke the rollout proof started right after this proof and failed on a restart in any namespace during its
         # own 2 minutes, so a pod this proof left crash-looping outside newstore and stubs (Tempo, Kafka, KEDA) would
-        # likely fail the job; here the proof's whole run is compared. Kept in RUNNER_TEMP, which a job's steps share.
+        # likely fail the job; here the proof's whole run is compared. Kept in RUNNER_TEMP, which a job's steps share:
+        # it is "emptied at the beginning and end of each job"
+        # (https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables).
         run: |
-          # The step's shell is bash -e without pipefail; with it, a kubectl that fails fails the step instead of leaving
-          # an empty list.
+          # The step's shell is bash -e without pipefail (the job log's "shell: /usr/bin/bash -e {0}" line, run
+          # 51828601229); with it, a kubectl that fails fails the step instead of leaving an empty list.
           set -o pipefail
           kubectl get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .metadata.name as $pod
             | .status.containerStatuses[]? | "\($ns)/\($pod)/\(.name) \(.restartCount) \(.lastState.terminated.reason // "unknown")"' \
@@ -691,8 +694,8 @@ jobs:
         # restarted, prints why (lib.sh, explain_restarts) and fails. A restart from before the proof is the next step's
         # business in newstore and stubs, as there.
         run: |
-          # The step's shell is bash -e without pipefail; with it, a kubectl that fails fails the step instead of leaving
-          # an empty list.
+          # The step's shell is bash -e without pipefail (the job log's "shell: /usr/bin/bash -e {0}" line, run
+          # 51828601229); with it, a kubectl that fails fails the step instead of leaving an empty list.
           set -o pipefail
           kubectl get pods -A -o json | jq -r '.items[] | .metadata.namespace as $ns | .metadata.name as $pod
             | .status.containerStatuses[]? | "\($ns)/\($pod)/\(.name) \(.restartCount) \(.lastState.terminated.reason // "unknown")"' \
