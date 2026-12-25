@@ -190,9 +190,9 @@ jobs:
           echo "$version" | head -n 2
           case "$version" in "ffmpeg version 6.1.1-3ubuntu5 "*) ;; *) echo "Unexpected FFmpeg version" >&2; exit 1 ;; esac
           echo "$version" | grep -q -- '--enable-libx264'
-      - name: Media, the worker, both Delivery instances and the courier are healthy
+      - name: Media, the worker, both Delivery instances, the courier and Community are healthy
         run: |
-          for service in media media-worker delivery delivery-b delivery-courier; do
+          for service in media media-worker delivery delivery-b delivery-courier community; do
             id="$(docker compose -f compose.yaml -f compose.load.yaml ps --quiet "$service")"
             health="$(docker inspect --format '{{.State.Health.Status}}' "$id")"
             echo "$service: $health"
