@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 using Microsoft.EntityFrameworkCore;
@@ -53,9 +54,14 @@ public static class PaymentEndpoints
 
         try
         {
-            var (attempt, created) = await payments.CreateAsync(request.OrderId, request.Amount, returnUrl!.AbsoluteUri, ct);
-            var response = PaymentResponse.From(attempt);
-            return created ? Results.Created($"/payments/{attempt.Id}", response) : Results.Ok(response);
+            return await payments.CreateAsync(request.OrderId, request.Amount, returnUrl!.AbsoluteUri, request.PayBy, ct) switch
+            {
+                CreatePaymentOutcome.Ready { Created: true } ready =>
+                    Results.Created($"/payments/{ready.Attempt.Id}", PaymentResponse.From(ready.Attempt)),
+                CreatePaymentOutcome.Ready ready => Results.Ok(PaymentResponse.From(ready.Attempt)),
+                CreatePaymentOutcome.HoldTooShort => Problems.Conflict("hold-too-short", "The hold ends before a payment session would."),
+                _ => throw new UnreachableException(),
+            };
         }
         catch (Exception ex) when (TransientFailures.IsTransient(ex))
         {
