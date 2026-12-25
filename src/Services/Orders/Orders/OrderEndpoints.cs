@@ -171,7 +171,7 @@ public static class OrderEndpoints
 
     private static async Task<IResult> PayAsync(
         Guid id, ClaimsPrincipal user, OrdersDbContext db, InventoryClient inventory, PaymentsClient payments,
-        IOptions<OrdersOptions> options, TimeProvider time, HttpContext http, CancellationToken ct)
+        IOptions<OrdersOptions> options, TimeProvider time, HttpContext http, ILoggerFactory loggers, CancellationToken ct)
     {
         var buyer = user.UserId();
         var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == id && o.BuyerId == buyer, ct);
@@ -203,9 +203,19 @@ public static class OrderEndpoints
                 return Answer(order);
             }
 
-            // Step 2: one payment per order, however many times this runs: Payments' unique order id decides.
+            // Step 2: one payment per order, however many times this runs: Payments' unique order id decides. payBy is the hold's
+            // end as Inventory answered it, and Payments refuses a session that would end after it (ADR 0014, amendment of 2026-12).
+            // A second hold does not move that end, so every create of this order carries the same payBy.
             var returnUrl = $"{options.Value.WebBaseUrl.TrimEnd('/')}/orders/{order.Id}";
-            var payment = await payments.CreateAsync(order.Id, order.Price, returnUrl, ct);
+            var result = await payments.CreateAsync(order.Id, order.Price, returnUrl, held.ExpiresAt, ct);
+            if (result is PaymentResult.Refused refused)
+            {
+                // Inside the try: a release that gets no answer is a 503, like every other call of Pay.
+                return await CloseRefusedAsync(
+                    db, inventory, order, refused, held.ExpiresAt, time, loggers.CreateLogger(typeof(OrderEndpoints)));
+            }
+
+            var payment = ((PaymentResult.Ready)result).Payment;
 
             // Step 3: record it. xmin makes this fail if a payment event or a parallel pay changed the order in the meantime.
             await SaveAsync(
@@ -222,9 +232,45 @@ public static class OrderEndpoints
         }
         catch (TransientFailureException)
         {
-            // The order stays Reserved. A second click repeats the hold and the create, and both are safe to repeat.
+            // The order stays Reserved. A second click repeats the hold, the create and, after a refusal, the release; each is safe
+            // to repeat.
             return Problems.DependencyUnavailable(http.Response);
         }
+    }
+
+    /// <summary>
+    /// Ends an order whose payment Payments refused, which asking again will not change (ADR 0017, amendment of 2026-12). The copy
+    /// goes back first, then the order closes: as <c>Expired</c> after <c>hold-too-short</c> (the buyer came back too late), as
+    /// <c>Failed</c> after any other refusal (a bug or bad data). A release that gets no answer throws
+    /// <see cref="TransientFailureException"/> before anything is saved, so the order stays <c>Reserved</c> and the next click repeats
+    /// hold, create and release. Closing first would risk a closed order whose copy stays held until the hold runs out. Neither call
+    /// takes the request's token: the buyer may be gone, and the copy must come back and the order close all the same.
+    /// </summary>
+    private static async Task<IResult> CloseRefusedAsync(
+        OrdersDbContext db, InventoryClient inventory, Order order, PaymentResult.Refused refused, DateTimeOffset holdEnds,
+        TimeProvider time, ILogger logger)
+    {
+        var tooLate = refused.Type == Problems.Type("hold-too-short");
+        if (tooLate)
+        {
+            OrdersLog.HoldTooShort(logger, order.Id, holdEnds);
+        }
+        else
+        {
+            OrdersLog.PaymentRefused(logger, order.Id, refused.Type, refused.Title);
+        }
+
+        await inventory.ReleaseAsync(order.ReservationId, CancellationToken.None);
+        if (!await SaveAsync(db, order, o => o.Status = tooLate ? OrderStatus.Expired : OrderStatus.Failed, time, CancellationToken.None))
+        {
+            // Another writer moved the order first: answer from what it stored, as the rest of Pay does.
+            return Answer(order);
+        }
+
+        // An expired order answers order-expired, as when the hold itself ran out, and a second click gets the same from Answer.
+        return tooLate
+            ? Answer(order)
+            : Problems.Conflict("payment-refused", "The payment could not be started. The copy went back on sale.");
     }
 
     /// <summary>

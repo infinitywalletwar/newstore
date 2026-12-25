@@ -106,6 +106,9 @@ internal sealed class InventoryStub
     /// <summary>The format of the edition every reservation answers with. <see cref="Reset"/> restores <c>Hd</c>, so a test that needs a DVD sets <c>Dvd</c>.</summary>
     public string Format { get; set; } = "Hd";
 
+    /// <summary>The price every reservation answers with. <see cref="Reset"/> restores <c>9.99</c>, so a test that needs an order priced 0 sets <c>0</c>.</summary>
+    public decimal Price { get; set; } = 9.99m;
+
     public Func<HttpRequestMessage, HttpResponseMessage> Reserve { get; set; } = null!;
 
     public Func<HttpRequestMessage, HttpResponseMessage> Hold { get; set; } = null!;
@@ -117,6 +120,7 @@ internal sealed class InventoryStub
     public void Reset()
     {
         Format = "Hd";
+        Price = 9.99m;
         Reserve = r =>
         {
             var body = StubReplies.Body(r);
@@ -143,7 +147,7 @@ internal sealed class InventoryStub
         buyerId,
         videoId = VideoId,
         format = Format,
-        price = 9.99m,
+        price = Price,
         status,
         reservedAt = WholeMicrosecond(DateTimeOffset.UtcNow),
         expiresAt = WholeMicrosecond(DateTimeOffset.UtcNow.AddMinutes(held ? 45 : 10)),

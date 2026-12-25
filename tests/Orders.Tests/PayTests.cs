@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 using NewStore.Orders.Orders;
 
@@ -28,6 +29,29 @@ public class PayTests
 
     private static async Task<string> TypeOfAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("type").GetString()!;
+
+    /// <summary>What Orders asked Inventory about one reservation, in order: <c>"hold"</c>, <c>"release"</c>, <c>"confirm"</c>.</summary>
+    private List<string> ReservationCalls(Guid reservationId) =>
+        [.. _fixture.Inventory.RequestsFor(reservationId).Select(r => r.RequestUri!.AbsolutePath.Split('/')[^1])];
+
+    /// <summary>The log records Pay writes itself, without the host's request lines (which name the order in their path).</summary>
+    private IEnumerable<CapturedLog> PayLogs(LogLevel level, Guid orderId) =>
+        _fixture.Logs.Snapshot().Where(l => l.Category == "NewStore.Orders.Orders.OrderEndpoints" && l.Level == level
+            && l.Message.Contains(orderId.ToString(), StringComparison.Ordinal));
+
+    /// <summary>A second click on a closed order answers <paramref name="type"/> from the stored order and calls neither Inventory nor Payments.</summary>
+    private async Task AssertSecondPayCallsNobodyAsync(Guid buyer, Order stored, string type)
+    {
+        var inventoryCalls = _fixture.Inventory.RequestsFor(stored.ReservationId).Count;
+        var paymentsCalls = _fixture.Payments.CreatesFor(stored.Id).Count;
+
+        var again = await PayAsync(buyer, stored.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal(type, await TypeOfAsync(again));
+        Assert.Equal(inventoryCalls, _fixture.Inventory.RequestsFor(stored.ReservationId).Count);
+        Assert.Equal(paymentsCalls, _fixture.Payments.CreatesFor(stored.Id).Count);
+    }
 
     [Fact]
     public async Task Pay_holds_then_creates_the_payment_and_returns_its_url()
@@ -261,6 +285,167 @@ public class PayTests
         var retry = await PayAsync(buyer, order.Id);
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         Assert.Equal(OrderStatus.Paying, (await _fixture.GetOrderAsync(order.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Paying_an_order_priced_0_closes_it_and_gives_the_copy_back()
+    {
+        // An edition priced 0 from before prices had to be above 0: the stub answers Payments' own 400 to an amount of 0.
+        _fixture.Inventory.Price = 0m;
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+
+        var response = await PayAsync(buyer, order.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:payment-refused", await TypeOfAsync(response));
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Failed, stored.Status);
+        // The copy went back once, after the hold: nobody waits 45 minutes for it.
+        Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId));
+        // A 400 is a bug or bad data, so it is logged as an error with Payments' own reason.
+        var error = Assert.Single(PayLogs(LogLevel.Error, order.Id));
+        Assert.Contains("urn:newstore:problem:validation", error.Message, StringComparison.Ordinal);
+        Assert.Contains("One or more validation errors occurred.", error.Message, StringComparison.Ordinal);
+
+        await AssertSecondPayCallsNobodyAsync(buyer, stored, "urn:newstore:problem:order-closed");
+    }
+
+    [Fact]
+    public async Task A_pay_that_Payments_refuses_with_a_409_closes_the_order_the_same_way()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        _fixture.Payments.Create = _ => StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
+
+        var response = await PayAsync(buyer, order.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:payment-refused", await TypeOfAsync(response));
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Failed, stored.Status);
+        Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId));
+
+        await AssertSecondPayCallsNobodyAsync(buyer, stored, "urn:newstore:problem:order-closed");
+    }
+
+    [Fact]
+    public async Task A_release_that_gets_no_answer_keeps_the_order_open_and_answers_503()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        _fixture.Payments.Create = _ => StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
+        var release = _fixture.Inventory.Release;
+        _fixture.Inventory.Release = _ => StubReplies.Unavailable();
+
+        var response = await PayAsync(buyer, order.Id);
+
+        // The copy could not be given back, so the order is not closed: the buyer is asked to click again.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(5, response.Headers.RetryAfter!.Delta!.Value.TotalSeconds);
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Reserved, stored.Status);
+        Assert.Contains("release", ReservationCalls(stored.ReservationId));
+
+        // Inventory is back: the next click repeats hold, create and release, and this time closes the order.
+        _fixture.Inventory.Release = release;
+        var before = ReservationCalls(stored.ReservationId).Count;
+        var retry = await PayAsync(buyer, order.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Equal("urn:newstore:problem:payment-refused", await TypeOfAsync(retry));
+        Assert.Equal(OrderStatus.Failed, (await _fixture.GetOrderAsync(order.Id)).Status);
+        Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId).Skip(before));
+    }
+
+    [Fact]
+    public async Task Two_pay_clicks_that_are_both_refused_close_the_order_once()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        // Both clicks reach Payments before either gets its answer, so both are refused and both go on to release and close.
+        var arrived = 0;
+        var both = new TaskCompletionSource();
+        _fixture.Payments.Create = _ =>
+        {
+            if (Interlocked.Increment(ref arrived) == 2)
+            {
+                both.SetResult();
+            }
+
+            Assert.True(both.Task.Wait(TimeSpan.FromSeconds(10)), "The second pay never reached Payments.");
+            return StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
+        };
+        using var recorder = new MetricRecorder("NewStore.Orders");
+
+        var replies = await Task.WhenAll(PayAsync(buyer, order.Id), PayAsync(buyer, order.Id));
+
+        // One click closed the order. The other lost the save on xmin, reloaded the closed order and answered from it.
+        Assert.All(replies, r => Assert.Equal(HttpStatusCode.Conflict, r.StatusCode));
+        var types = await Task.WhenAll(replies.Select(TypeOfAsync));
+        Assert.All(types, t => Assert.True(t is "urn:newstore:problem:payment-refused" or "urn:newstore:problem:order-closed", t));
+        Assert.Contains("urn:newstore:problem:payment-refused", types);
+        var orders = await _fixture.QueryAsync(db => db.Orders.AsNoTracking().Where(o => o.BuyerId == buyer).ToListAsync(Ct));
+        Assert.Equal(OrderStatus.Failed, Assert.Single(orders).Status);
+        Assert.Single(recorder.Measurements("orders.transitions"), m => (string)m.Tags["status"]! == "Failed");
+    }
+
+    [Fact]
+    public async Task Pay_sends_the_holds_deadline_as_payBy()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        // The hold's end with every microsecond digit set (.123456): a value rounded or reformatted on the way would differ.
+        var now = DateTimeOffset.UtcNow;
+        var holdEnds = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero)
+            .AddMinutes(45).AddTicks(1_234_560);
+        _fixture.Inventory.Hold = r => StubReplies.Json(HttpStatusCode.OK, new
+        {
+            id = StubReplies.IdAfter(r, "reservations"),
+            videoId = InventoryStub.VideoId,
+            format = "Hd",
+            price = 9.99m,
+            status = "Held",
+            expiresAt = holdEnds,
+        });
+
+        var response = await PayAsync(buyer, order.Id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var create = StubReplies.Body(Assert.Single(_fixture.Payments.CreatesFor(order.Id)));
+        Assert.True(create.TryGetProperty("payBy", out var payBy), $"The create request has no payBy: {create}");
+        // Written with its offset, so Payments reads the same instant whatever its own time zone.
+        Assert.Matches(@"(Z|[+-]\d{2}:\d{2})$", payBy.GetString());
+        Assert.Equal(holdEnds, payBy.GetDateTimeOffset());
+        Assert.Equal(holdEnds, (await _fixture.GetOrderAsync(order.Id)).ReservedUntil);
+    }
+
+    [Fact]
+    public async Task A_pay_that_no_session_fits_expires_the_order_and_frees_the_copy()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        // The buyer came back too late: a payment session asked for now would end after the hold, and Payments says so.
+        _fixture.Payments.Create = _ => StubReplies.Problem(HttpStatusCode.Conflict, "hold-too-short");
+
+        var response = await PayAsync(buyer, order.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:order-expired", await TypeOfAsync(response));
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Expired, stored.Status);
+        Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId));
+        // Not a bug: the buyer was too late. Information, not Error.
+        Assert.Single(PayLogs(LogLevel.Information, order.Id));
+        Assert.Empty(PayLogs(LogLevel.Error, order.Id));
+
+        // The buyer buys again and gets a new order for a new reservation, with a whole hold ahead: not a charge and a refund.
+        using var client = _fixture.BuyerClient(buyer);
+        var again = await client.PostAsJsonAsync("/orders", new { editionId = order.EditionId }, Ct);
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        var next = await _fixture.GetOrderAsync((await again.Content.ReadFromJsonAsync<OrderResponse>(Ct))!.Id);
+        Assert.NotEqual(order.Id, next.Id);
+        Assert.NotEqual(stored.ReservationId, next.ReservationId);
     }
 
     [Fact]

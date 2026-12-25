@@ -53,7 +53,8 @@ public class ClientTests
         var client = new PaymentsClient(ClientThatThrows(exception));
 
         await Assert.ThrowsAsync<TransientFailureException>(
-            () => client.CreateAsync(Guid.NewGuid(), 9.99m, "http://shop.test/orders/1", TestContext.Current.CancellationToken));
+            () => client.CreateAsync(
+                Guid.NewGuid(), 9.99m, "http://shop.test/orders/1", DateTimeOffset.UtcNow.AddMinutes(45), TestContext.Current.CancellationToken));
     }
 
     [Fact]
