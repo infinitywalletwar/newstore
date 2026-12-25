@@ -10,7 +10,7 @@ Accepted
 
 ## Context
 
-Story C-2: a buyer pays on a provider's hosted page, and "paying twice, or a payment provider retrying its callback, never charges twice or assigns two copies". A payment that succeeds after the reservation's hold ran out must be refunded (C-2, and the README's Decisions).
+Story C-2: a buyer pays on a provider's hosted page, and "paying twice, or a payment provider retrying its callback, never charges twice or assigns two copies". A payment that succeeds after the reservation's hold ran out must be refunded (C-2, and the README's Decisions). (Since 2026-12-25 only when no copy can be taken back or the buyer already has one of the edition: ADR 0013, "Amendment, 2026-12".)
 
 Three forces shape the design:
 
