@@ -84,6 +84,7 @@ public static class ReservationEndpoints
     private static async Task<IResult> FindLiveAsync(
         Guid editionId, Guid? buyerId, InventoryDbContext db, TimeProvider time, CancellationToken ct)
     {
+        // Null when the query has no buyerId. A value that is not a GUID never gets here: binding answers 400 first.
         if (buyerId is not { } buyer || buyer == Guid.Empty)
         {
             return Problems.Validation(new() { ["buyerId"] = ["buyerId is required."] });
@@ -104,7 +105,10 @@ public static class ReservationEndpoints
             return Problems.NotFound("Reservation");
         }
 
-        return Results.Ok(await ToResponseAsync(db, reservation, await CopyNumberAsync(db, reservation.Id, ct), ct));
+        // Only a confirmed reservation has a copy, so the others skip that read, and a confirm that commits between the two
+        // reads cannot give a Held answer a copy number.
+        var copyNumber = reservation.Status == ReservationStatus.Confirmed ? await CopyNumberAsync(db, reservation.Id, ct) : null;
+        return Results.Ok(await ToResponseAsync(db, reservation, copyNumber, ct));
     }
 
     private static async Task<IResult> HoldAsync(Guid id, ReservationService service, InventoryDbContext db, CancellationToken ct) =>
