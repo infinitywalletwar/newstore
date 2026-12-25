@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
-import type { VideoListParams, VideoSummary } from '../../api/models';
+import type { VideoListParams } from '../../api/models';
 import { queries } from '../../api/queries';
-import { VideoCard } from '../../ui/VideoCard';
+import { VideoCard, type VideoCardEdition } from '../../ui/VideoCard';
 
 export interface ShelfSpec {
   /** `data-shelf`. */
@@ -10,21 +10,21 @@ export interface ShelfSpec {
   title: string;
   /** Which of Catalog's lists fills it. */
   params: VideoListParams;
-  /** Whether a card carries what the shelf is about. */
-  about: (video: VideoSummary) => boolean;
+  /** Which edition its cards name: the cheapest unless given. */
+  edition?: VideoCardEdition;
 }
-
-// These tests and the chips' rule (HomePage.tsx) go once the fields are required: after A9, and A8's Catalog part for
-// `views` (api/models.ts).
-const onSale = (video: VideoSummary) => video.cheapestEdition != null;
-// No views and zero views alike: sorted by a count that is zero everywhere, the shelf is the grid's newest cards.
-const viewed = (video: VideoSummary) => (video.views ?? 0) > 0;
 
 /** The home page's shelves, in their order. */
 export const SHELVES = [
-  { id: 'scarce', title: 'Almost sold out', params: { onSale: true, sort: 'scarce' }, about: onSale },
-  { id: 'new-editions', title: 'New editions', params: { onSale: true, sort: 'new' }, about: onSale },
-  { id: 'popular', title: 'Popular this week', params: { sort: 'popular' }, about: viewed },
+  // Fewer than 10 copies left, and the card names that scarcest edition (the owner's decision, 2026-12-24).
+  {
+    id: 'scarce',
+    title: 'Almost sold out',
+    params: { onSale: true, sort: 'scarce', copiesLeftUnder: 10 },
+    edition: 'scarcest',
+  },
+  { id: 'new-editions', title: 'New editions', params: { onSale: true, sort: 'new' } },
+  { id: 'popular', title: 'Popular this week', params: { sort: 'popular' } },
 ] as const satisfies readonly ShelfSpec[];
 
 const SHELF_SIZE = 12;
@@ -32,10 +32,10 @@ const SHELF_SIZE = 12;
 /**
  * One row of up to 12 cards from one of Catalog's lists, which scrolls sideways.
  *
- * It shows only when its answer can differ from the grid: an empty answer, a failed call and an answer whose cards
- * carry none of what the shelf is about leave nothing, not an error. The last is today's Catalog, which sends no edition
- * and no views and ignores `onSale` and `sort` (api/models.ts), so every shelf would repeat the grid's newest cards.
- * Nothing is shown while it loads either: a placeholder for a shelf that may turn out absent would only collapse.
+ * It shows when its answer has cards, and leaves nothing otherwise: not while it loads (a placeholder for a shelf that
+ * may turn out absent would only collapse), not for an empty answer, and not for a failed call, which is no error of
+ * the page. Catalog refuses a sort it does not have yet with a 400 (`popular`, until it sorts by views), so that shelf
+ * stays away until Catalog answers it, with no rule of its own here.
  *
  * Its cards are `shelf-card`, not `video-card`: a shelf can show a video the grid shows too, and tests/e2e finds a
  * video by `video-card` and its title, which must match one element.
@@ -43,7 +43,7 @@ const SHELF_SIZE = 12;
 export function Shelf({ shelf }: { shelf: ShelfSpec }) {
   const headingId = useId();
   const { data } = useQuery(queries.videos({ ...shelf.params, pageSize: SHELF_SIZE }));
-  if (!data?.items.some(shelf.about)) {
+  if (!data?.items.length) {
     return null;
   }
   return (
@@ -55,7 +55,7 @@ export function Shelf({ shelf }: { shelf: ShelfSpec }) {
           scroll padding as wide snaps a card to the heading's edge, not to the padding's. */}
       <ul className="-m-2 grid snap-x scroll-px-2 auto-cols-[16rem] grid-flow-col gap-x-5 overflow-x-auto p-2 sm:auto-cols-[18rem] *:snap-start">
         {data.items.map((video) => (
-          <VideoCard key={video.id} video={video} data-testid="shelf-card" />
+          <VideoCard key={video.id} video={video} edition={shelf.edition} data-testid="shelf-card" />
         ))}
       </ul>
     </section>
