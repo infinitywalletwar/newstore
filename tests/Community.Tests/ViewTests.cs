@@ -5,9 +5,11 @@ namespace NewStore.Community.Tests;
 /// <summary>
 /// The view call: one view counts per viewer per video per 30 minutes, remembered in Redis, and the counted ones wait in
 /// <c>views:pending</c>. The call never reads PostgreSQL, so a test needs no video in Community's copy: a new id is a video no other
-/// test touches. Every answer is 202 with no body, counted or not.
+/// test touches. Every answer is 202 with no body, counted or not. The app's clock stands still, so no flush takes the pending
+/// counts away while a test reads them.
 /// </summary>
-public sealed class ViewTests(CommunityAppFactory factory, PostgresServer postgres, KafkaServer kafka) : IClassFixture<CommunityAppFactory>
+[Collection(ViewsCollectionDefinition.Name)]
+public sealed class ViewTests(ViewsAppFactory factory, PostgresServer postgres, KafkaServer kafka) : IClassFixture<ViewsAppFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

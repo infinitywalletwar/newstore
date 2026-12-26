@@ -10,6 +10,7 @@ using NewStore.Contracts.Catalog;
 using NewStore.Messaging;
 using NewStore.ServiceDefaults;
 using NewStore.ServiceDefaults.Data;
+using NewStore.ServiceDefaults.HealthChecks;
 using NewStore.ServiceDefaults.Security;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -33,9 +34,20 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ReactionWriter>();
 builder.Services.AddSingleton<ReactionMetrics>();
 builder.Services.AddScoped<SubscriptionWriter>();
-// Views: each viewer's 30-minute memory and the pending counts live in Redis (ADR 0041).
+// Views: each viewer's 30-minute memory and the pending counts live in Redis, and a pass on every copy moves the counts into
+// PostgreSQL every Community:Views:FlushInterval, once (ADR 0041).
+builder.Services.AddOptions<ViewOptions>()
+    .BindConfiguration(ViewOptions.SectionName)
+    // PeriodicTimer takes a period of 1 ms or more.
+    .Validate(o => o.FlushInterval >= TimeSpan.FromMilliseconds(1),
+        "Community:Views:FlushInterval must be at least 1 ms: it is how often the view flush runs.")
+    .ValidateOnStart();
 builder.Services.AddSingleton<ViewBuffer>();
 builder.Services.AddSingleton<ViewMetrics>();
+builder.Services.AddSingleton<ViewFlushHeartbeat>();
+builder.Services.AddHostedService<ViewFlusher>();
+builder.Services.AddHealthChecks()
+    .AddCheck<ViewFlushHealthCheck>("view-flush", tags: [HealthCheckExtensions.LiveTag]);
 
 var app = builder.Build();
 

@@ -15,9 +15,9 @@ namespace NewStore.Community.Tests;
 /// <summary>
 /// Community on its own database, migrated before the host starts, with the assembly's Kafka and a Redis container of its own.
 /// A class fixture: each test class that asks for it gets one app, one database and one Redis. A test that stops Redis makes a
-/// factory of its own, so that it stops only the container it started.
+/// factory of its own, so that it stops only the container it started. <see cref="ViewsAppFactory"/> adds a clock the test moves.
 /// </summary>
-public sealed class CommunityAppFactory(PostgresServer postgres, KafkaServer kafka) : NewStoreAppFactory<Program>, IAsyncLifetime
+public class CommunityAppFactory(PostgresServer postgres, KafkaServer kafka) : NewStoreAppFactory<Program>, IAsyncLifetime
 {
     /// <summary>This app's own Redis. The tag tests/Catalog.Tests/RedisCatalogAppFactory.cs passes.</summary>
     public RedisContainer Redis { get; } = new RedisBuilder("redis:8.10.3").Build();
@@ -91,5 +91,7 @@ public sealed class CommunityAppFactory(PostgresServer postgres, KafkaServer kaf
     {
         await base.DisposeAsync();
         await Redis.DisposeAsync();
+        // CA1816: the class is open to ViewsAppFactory now.
+        GC.SuppressFinalize(this);
     }
 }

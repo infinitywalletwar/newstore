@@ -18,12 +18,6 @@ public sealed class SubscriptionWriter(CommunityDbContext db, TimeProvider time)
     /// <summary>The most channels one user follows (the plan's decision 7).</summary>
     public const int Limit = 1_000;
 
-    /// <summary>
-    /// The first key of a user's advisory lock: what the lock is for. Locks on two keys are a key space apart from locks on one,
-    /// the form Catalog's and Inventory's snapshot passes take, so a pass added here the same way cannot meet a user's lock.
-    /// </summary>
-    private const int SubscriptionsLockSpace = 1;
-
     public async Task<SubscribeOutcome> SubscribeAsync(Guid userId, Guid channelId, CancellationToken cancellationToken)
     {
         // A read, not a foreign key: a channel whose snapshot has not arrived is a 404, never a constraint error.
@@ -48,7 +42,7 @@ public sealed class SubscriptionWriter(CommunityDbContext db, TimeProvider time)
         // would both count 999 and both insert. The lock is held until this transaction ends; the user's next request waits for
         // it, and its count, a statement that starts after this commit, sees this row.
         await db.Database.ExecuteSqlAsync(
-            $"SELECT pg_advisory_xact_lock({SubscriptionsLockSpace}, {UserKey(userId)})", cancellationToken);
+            $"SELECT pg_advisory_xact_lock({AdvisoryLocks.Subscriptions}, {UserKey(userId)})", cancellationToken);
 
         if (await db.Subscriptions.CountAsync(s => s.UserId == userId, cancellationToken) >= Limit
             && !await db.Subscriptions.AnyAsync(s => s.UserId == userId && s.ChannelId == channelId, cancellationToken))

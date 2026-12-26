@@ -1,0 +1,271 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using NewStore.Community.Views;
+
+namespace NewStore.Community.Tests;
+
+/// <summary>
+/// The flush (ADR 0041): a pass moves the pending counts into <c>video_stats.views</c> and today's <c>video_daily_stats.views</c>,
+/// once. It runs only when a test advances the app's clock by <see cref="ViewsAppFactory.Interval"/>, and a test knows the pass is
+/// over when the loop's heartbeat has the new time. Every test makes its own videos and starts on an empty buffer.
+/// </summary>
+[Collection(ViewsCollectionDefinition.Name)]
+public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<ViewsAppFactory>, IAsyncLifetime
+{
+    private static readonly TimeSpan s_limit = TimeSpan.FromSeconds(30);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Flushes what an earlier test left in Redis, so a test's pass sees only that test's views.</summary>
+    public async ValueTask InitializeAsync()
+    {
+        for (var tick = 0; await BufferHoldsAnythingAsync(); tick++)
+        {
+            Assert.True(tick < 5, "An earlier test left views that five passes did not flush.");
+            await TickAsync();
+        }
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public async Task The_flush_moves_pending_counts_into_the_total_and_the_day()
+    {
+        var (liked, plain) = (await factory.VideoAsync(), await factory.VideoAsync());
+        using var client = factory.CreateClient();
+        // A like first, so the liked video's row exists: the flush adds to it and leaves its likes alone.
+        (await client.PutReactionAsync(Viewer.New(), liked, "like")).Dispose();
+        await PostViewsAsync(client, liked, 3);
+        await PostViewsAsync(client, plain, 1);
+        using var recorder = new MetricRecorder("NewStore.Community");
+
+        var flushedAt = await TickAsync();
+
+        var likedRow = (await factory.StatsAsync(liked))!;
+        Assert.Equal((3L, 1L, flushedAt), (likedRow.Views, likedRow.Likes, likedRow.ChangedAt));
+        var plainRow = (await factory.StatsAsync(plain))!;
+        Assert.Equal((1L, 0L, flushedAt), (plainRow.Views, plainRow.Likes, plainRow.ChangedAt));
+        Assert.Equal(3, await DailyViewsAsync(liked, flushedAt));
+        Assert.Equal(1, await DailyViewsAsync(plain, flushedAt));
+        Assert.False(await BufferHoldsAnythingAsync());
+        Assert.Single(recorder.Measurements("community.views.flush.duration"));
+    }
+
+    [Fact]
+    public async Task A_view_of_a_video_that_is_not_public_is_dropped_at_the_flush()
+    {
+        var draft = await factory.VideoAsync(status: "Draft");
+        var unknown = Guid.NewGuid();
+        var published = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, draft, 2);
+        await PostViewsAsync(client, unknown, 2);
+        await PostViewsAsync(client, published, 1);
+
+        await TickAsync();
+
+        Assert.Null(await factory.StatsAsync(draft));
+        Assert.Null(await factory.StatsAsync(unknown));
+        Assert.Empty(await factory.DailyStatsAsync(draft));
+        Assert.Empty(await factory.DailyStatsAsync(unknown));
+        // The same pass counted the public video and cleared the whole batch: the dropped counts are gone, not waiting.
+        Assert.Equal(1, await ViewsAsync(published));
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
+    [Fact]
+    public async Task A_view_that_arrives_during_the_flush_is_counted_by_the_next_one()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 2);
+
+        // The pass stops at its claim of the batch: it has taken the counts out of views:pending and committed nothing yet.
+        using (var hold = factory.Hooks.Hold(sql => sql.Contains("INSERT INTO view_flushes", StringComparison.Ordinal)))
+        {
+            factory.Clock.Advance(ViewsAppFactory.Interval);
+            await hold.Reached.WaitAsync(s_limit, Ct);
+            await PostViewsAsync(client, video, 1);
+        }
+
+        await WaitForTickAsync(factory.Clock.GetUtcNow(), factory.Services);
+
+        Assert.Equal(2, await ViewsAsync(video));
+        Assert.Equal(1, await factory.PendingAsync(video));
+
+        await TickAsync();
+
+        Assert.Equal(3, await ViewsAsync(video));
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
+    [Fact]
+    public async Task A_flush_that_crashes_after_the_commit_does_not_count_twice()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 4);
+        var flushesBefore = await FlushRowsAsync();
+        factory.Hooks.CrashAfterNextFlushCommit();
+
+        var crashedAt = await TickAsync();
+
+        // Committed and not cleared: PostgreSQL holds the counts and the flush's id, and Redis still holds the batch.
+        Assert.Equal(4, await ViewsAsync(video));
+        Assert.Equal(flushesBefore + 1, await FlushRowsAsync());
+        Assert.True(await factory.Redis().KeyExistsAsync("views:flushing"));
+
+        await TickAsync();
+
+        Assert.Equal(4, await ViewsAsync(video));
+        Assert.Equal(4, await DailyViewsAsync(video, crashedAt));
+        Assert.Equal(flushesBefore + 1, await FlushRowsAsync());
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
+    [Fact]
+    public async Task Two_hosts_flush_one_buffer_once()
+    {
+        await using var second = factory.StartSecondHost();
+        // A second host of its own that runs on the fixture's clock: one advance wakes both flushes.
+        Assert.NotSame(factory.Services, second.Services);
+        Assert.Same(factory.Clock, second.Services.GetRequiredService<TimeProvider>());
+        var errorsBefore = ErrorCount();
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 500);
+        var flushesBefore = await FlushRowsAsync();
+
+        DateTimeOffset flushedAt = default;
+        for (var tick = 0; tick < 3; tick++)
+        {
+            flushedAt = await TickAsync(factory.Services, second.Services);
+        }
+
+        Assert.Equal(500, await ViewsAsync(video));
+        Assert.Equal(500, await DailyViewsAsync(video, flushedAt));
+        Assert.Equal(flushesBefore + 1, await FlushRowsAsync());
+        Assert.False(await BufferHoldsAnythingAsync());
+        Assert.Equal(errorsBefore, ErrorCount());
+    }
+
+    [Fact]
+    public async Task An_empty_buffer_writes_nothing()
+    {
+        var before = (await FlushRowsAsync(), await StatsRowsAsync());
+
+        await TickAsync();
+
+        Assert.Equal(before, (await FlushRowsAsync(), await StatsRowsAsync()));
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
+    /// <summary>
+    /// The lock order of the counters (A5): every writer takes a video's <c>video_stats</c> row before its
+    /// <c>video_daily_stats</c> row. A like of the middle video is stopped between the two, holding its <c>video_stats</c> row;
+    /// the flush of all three then waits for that row. A flush that took the day rows first would hold the one the like needs
+    /// next, and PostgreSQL would end one of the two with a deadlock.
+    /// </summary>
+    [Fact]
+    public async Task A_flush_of_several_videos_beside_a_like_of_one_of_them_does_not_deadlock()
+    {
+        Guid[] videos = [await factory.VideoAsync(), await factory.VideoAsync(), await factory.VideoAsync()];
+        using var client = factory.CreateClient();
+        foreach (var video in videos)
+        {
+            await PostViewsAsync(client, video, 1);
+        }
+
+        var errorsBefore = ErrorCount();
+        Task<HttpResponseMessage> like;
+        using (var hold = factory.Hooks.Hold(sql =>
+            sql.Contains("INSERT INTO video_daily_stats", StringComparison.Ordinal) && sql.Contains("likes", StringComparison.Ordinal)))
+        {
+            like = client.PutReactionAsync(Viewer.New(), videos[1], "like");
+            await hold.Reached.WaitAsync(s_limit, Ct);
+            factory.Clock.Advance(ViewsAppFactory.Interval);
+            await WaitForALockWaitAsync();
+        }
+
+        using var response = await like.WaitAsync(s_limit, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        await WaitForTickAsync(factory.Clock.GetUtcNow(), factory.Services);
+        foreach (var video in videos)
+        {
+            Assert.Equal(1, await ViewsAsync(video));
+        }
+
+        Assert.Equal(1, (await factory.StatsAsync(videos[1]))!.Likes);
+        Assert.Equal(errorsBefore, ErrorCount());
+    }
+
+    /// <summary>Sends <paramref name="count"/> views of the video, each from a viewer of its own, 50 at a time.</summary>
+    private static async Task PostViewsAsync(HttpClient client, Guid video, int count)
+    {
+        foreach (var chunk in Enumerable.Range(0, count).Chunk(50))
+        {
+            await Task.WhenAll(chunk.Select(async _ =>
+            {
+                using var response = await client.PostViewAsync(video, key: ViewApi.NewKey());
+                await response.AssertAcceptedAsync();
+            }));
+        }
+    }
+
+    /// <summary>Advances the clock by one interval and waits until each host's pass of that tick is over; returns the tick's time.</summary>
+    private async Task<DateTimeOffset> TickAsync(params IServiceProvider[] hosts)
+    {
+        factory.Clock.Advance(ViewsAppFactory.Interval);
+        var now = factory.Clock.GetUtcNow();
+        await WaitForTickAsync(now, hosts.Length == 0 ? [factory.Services] : hosts);
+        return now;
+    }
+
+    /// <summary>The loop stamps its heartbeat after every pass, failed or not, with the clock's time.</summary>
+    private static Task WaitForTickAsync(DateTimeOffset now, params IServiceProvider[] hosts) =>
+        EventuallyAsync(
+            () => Task.FromResult(hosts.All(h => h.GetRequiredService<ViewFlushHeartbeat>().LastBeat >= now)),
+            "every host's pass of the tick ended");
+
+    /// <summary>Some statement of this test's database waits for a row lock.</summary>
+    private Task WaitForALockWaitAsync() =>
+        EventuallyAsync(
+            async () => await factory.QueryAsync(db => db.Database
+                .SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'
+                    """)
+                .SingleAsync(Ct)) > 0,
+            "the flush waits for the like's row");
+
+    /// <summary>The video's total views; 0 while it has no <c>video_stats</c> row.</summary>
+    private async Task<long> ViewsAsync(Guid video) => (await factory.StatsAsync(video))?.Views ?? 0;
+
+    private async Task<bool> BufferHoldsAnythingAsync() =>
+        await factory.Redis().KeyExistsAsync("views:pending") || await factory.Redis().KeyExistsAsync("views:flushing");
+
+    private Task<long> DailyViewsAsync(Guid video, DateTimeOffset at)
+    {
+        var day = DateOnly.FromDateTime(at.UtcDateTime);
+        return factory.QueryAsync(db => db.VideoDailyStats.Where(d => d.VideoId == video && d.Day == day).Select(d => d.Views).SingleAsync(Ct));
+    }
+
+    private Task<int> FlushRowsAsync() => factory.QueryAsync(db => db.ViewFlushes.CountAsync(Ct));
+
+    private Task<int> StatsRowsAsync() => factory.QueryAsync(db => db.VideoStats.CountAsync(Ct));
+
+    /// <summary>Errors any host of this factory has logged so far; a test compares the count before and after.</summary>
+    private int ErrorCount() => factory.Logs.Snapshot().Count(l => l.Level >= LogLevel.Error);
+
+    private static async Task EventuallyAsync(Func<Task<bool>> condition, string what)
+    {
+        var deadline = DateTime.UtcNow + s_limit;
+        while (!await condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"Not within {s_limit.TotalSeconds} s: {what}.");
+            await Task.Delay(TimeSpan.FromMilliseconds(20), Ct);
+        }
+    }
+}
