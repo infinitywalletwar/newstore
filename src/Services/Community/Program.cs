@@ -5,6 +5,7 @@ using NewStore.Community.Reactions;
 using NewStore.Community.Redis;
 using NewStore.Community.Subscriptions;
 using NewStore.Community.Videos;
+using NewStore.Community.Views;
 using NewStore.Contracts.Catalog;
 using NewStore.Messaging;
 using NewStore.ServiceDefaults;
@@ -32,6 +33,9 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ReactionWriter>();
 builder.Services.AddSingleton<ReactionMetrics>();
 builder.Services.AddScoped<SubscriptionWriter>();
+// Views: each viewer's 30-minute memory and the pending counts live in Redis (ADR 0041).
+builder.Services.AddSingleton<ViewBuffer>();
+builder.Services.AddSingleton<ViewMetrics>();
 
 var app = builder.Build();
 
@@ -46,6 +50,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapReactionEndpoints();
 app.MapSubscriptionEndpoints();
+app.MapViewEndpoints();
 
 app.Run();
 return 0;
