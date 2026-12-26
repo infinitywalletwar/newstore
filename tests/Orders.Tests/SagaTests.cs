@@ -249,6 +249,26 @@ public class SagaTests
     }
 
     [Fact]
+    public async Task A_PaymentSucceeded_that_arrives_after_reservedUntil_still_asks_Inventory()
+    {
+        var paying = await _fixture.PayingOrderAsync();
+        // The order's copy of the hold's end has passed. Orders never judges lateness by its own clock: Inventory decides, and here
+        // it confirms.
+        await _fixture.QueryAsync(db => db.Orders.Where(o => o.Id == paying.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.ReservedUntil, DateTimeOffset.UtcNow.AddMinutes(-1)), Ct));
+
+        await PublishAsync(paying, Succeeded(paying));
+        await _fixture.WaitForStatusAsync(paying.Id, OrderStatus.Completed);
+
+        Assert.Equal(1, Calls(paying, "confirm"));
+        // The stub answers a repeated confirm with the same number, as Inventory does; calling it directly records no request.
+        using var repeat = new HttpRequestMessage(HttpMethod.Post, $"http://inventory.test/reservations/{paying.ReservationId}/confirm");
+        using var confirm = _fixture.Inventory.Confirm(repeat);
+        var copyNumber = (await confirm.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("copyNumber").GetInt32();
+        Assert.Equal(copyNumber, (await _fixture.GetOrderAsync(paying.Id)).CopyNumber);
+    }
+
+    [Fact]
     public async Task PaymentSucceeded_waits_while_inventory_is_down_and_completes_later()
     {
         var paying = await _fixture.PayingOrderAsync();
