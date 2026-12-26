@@ -133,6 +133,8 @@ describe('order page', () => {
     }
 
     expect(screen.getByTestId('poll-timeout')).toHaveTextContent('Still processing, refresh later');
+    // Polling has stopped, so the failed read is not "trying again": it offers the read instead.
+    expect(screen.getByTestId('refresh-failed')).toHaveTextContent(/^Couldn't refresh the status\.Try again$/);
     await advance(5000);
     expect(api.calls(ORDER)).toHaveLength(121);
   });

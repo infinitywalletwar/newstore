@@ -48,7 +48,11 @@ export function OrderDetails({ order, refreshFailed, onRefresh, refreshing, time
           </div>
           <StatusBody order={order} pay={pay} />
           {refreshFailed && (
-            <RefreshFailed polled={movesByItself(order.status)} onRetry={onRefresh} retrying={refreshing} />
+            <RefreshFailed
+              polled={movesByItself(order.status) && !timedOut}
+              onRetry={onRefresh}
+              retrying={refreshing}
+            />
           )}
           {timedOut && <Notice data-testid="poll-timeout">Still processing, refresh later.</Notice>}
         </Card>
@@ -154,9 +158,11 @@ function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
 const REFUND_REASON = 'It arrived after the hold had ended, and the copy could not be given to you.';
 
 /**
- * A read after the first one failed, so the status shown may be old. A status that moves by itself is asked for again
- * every second, so the page says it is trying again. Any other status is not polled (the read after a refused Pay is the
- * one way it is read again), so the page offers the read itself, as a failed read does elsewhere ("Try again").
+ * A read after the first one failed, so the status shown may be old. While the page polls (a status that moves by
+ * itself, inside the two-minute limit) it asks again every second, so it says it is trying again. Otherwise nothing will:
+ * an order is then read again only after a refused Pay, on this Try again, or when the network reconnects (TanStack
+ * Query's `refetchOnReconnect`, which the app leaves on). So the page offers the read itself, as a failed read does
+ * elsewhere ("Try again").
  */
 function RefreshFailed({ polled, onRetry, retrying }: { polled: boolean; onRetry: () => void; retrying: boolean }) {
   if (polled) {
