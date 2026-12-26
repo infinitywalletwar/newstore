@@ -126,7 +126,9 @@ public static class ViewFlush
     /// <para>
     /// No cycle can form with a writer that keeps the rule and locks only rows it reads: both lock committed rows in ascending order,
     /// totals first, and the only rows this pass holds out of that order are the ones it inserted, which such a writer cannot see
-    /// and so never waits for. While step 1 waits, this pass holds only those new rows. With a like, which takes one video's total
+    /// and so never waits for. While the totals' step 1 waits, this pass holds only those new rows. While the day rows' step 1 runs it
+    /// also holds every total of the batch, and nothing makes that step wait: a like that is creating a batch video's day row would
+    /// hold that video's total, which this pass holds. With a like, which takes one video's total
     /// and then its day row, none can form either: while this pass waits for a total a like holds, it holds no day row yet, and a
     /// day row is all the like still needs; when it waits for a day row a like holds, that like has taken its last row and needs
     /// nothing more. A like that waits for a total this pass inserted holds no counter row at all.
