@@ -1,4 +1,4 @@
-import { defaultScheduler, notifyManager } from '@tanstack/react-query';
+import { defaultScheduler, notifyManager, onlineManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
@@ -34,6 +34,16 @@ const summary = (over: Partial<ShipmentSummary> = {}): ShipmentSummary => ({
   ...over,
 });
 const completedDvd = () => order({ status: 'Completed', format: 'Dvd', copyNumber: 7 });
+
+// Orders' answers to a Pay that Payments refused (pull request #322): it has closed the order before it answers.
+const PAYMENT_REFUSED = {
+  type: 'urn:newstore:problem:payment-refused',
+  title: 'The payment could not be started. The copy went back on sale.',
+};
+const ORDER_EXPIRED = {
+  type: 'urn:newstore:problem:order-expired',
+  title: 'The reservation ran out of time. The copy went back on sale.',
+};
 
 const renderOrder = () => renderPage(<OrderPage />, { path: '/orders/:id', route: '/orders/o1' });
 
@@ -123,6 +133,8 @@ describe('order page', () => {
     }
 
     expect(screen.getByTestId('poll-timeout')).toHaveTextContent('Still processing, refresh later');
+    // Polling has stopped, so the failed read is not "trying again": it offers the read instead.
+    expect(screen.getByTestId('refresh-failed')).toHaveTextContent(/^Couldn't refresh the status\.Try again$/);
     await advance(5000);
     expect(api.calls(ORDER)).toHaveLength(121);
   });
@@ -182,6 +194,8 @@ describe('order page', () => {
     expect(error).toHaveTextContent('The hold has ended.');
     expect(error).toHaveAttribute('role', 'alert');
     expect(screen.getByTestId('pay')).toBeEnabled();
+    // Every 409 reads the order again, whatever its type, a 409 without one included: here it is still Reserved.
+    expect(api.calls(ORDER)).toHaveLength(2);
 
     // Trying again clears the old message while the new call is on its way.
     const again = api.hold(PAY);
@@ -202,6 +216,183 @@ describe('order page', () => {
     await waitFor(() => expect(screen.getByTestId('pay')).toBeEnabled());
     expect(screen.queryByTestId('pay-error')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each<[OrderStatus, string, { type: string; title: string }]>([
+    ['Failed', 'The payment failed.', PAYMENT_REFUSED],
+    ['Expired', 'The hold ended before the payment arrived.', ORDER_EXPIRED],
+  ])('Order_page_pay_reads_the_order_again_after_a_409: %s', async (status, headline, refusal) => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    const { user } = renderOrder();
+    const pay = await screen.findByTestId('pay');
+    api.on(PAY, problem(409, refusal));
+    api.on(ORDER, json(order({ status })));
+
+    await user.click(pay);
+
+    // The page shows the order as Orders has it now: closed, with its own headline and no Pay.
+    const heading = await screen.findByRole('heading', { name: headline });
+    expect(screen.getByTestId('order-status')).toHaveTextContent(status);
+    expect(screen.queryByTestId('pay')).toBeNull();
+    expect(api.calls(ORDER)).toHaveLength(2);
+    // The 409's title stays, under the headline: it says what became of the click, which the order cannot.
+    const error = await screen.findByTestId('pay-error');
+    expect(error).toHaveTextContent(refusal.title);
+    expect(error).toHaveAttribute('role', 'alert');
+    expect(heading.compareDocumentPosition(error)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('Order_page_pay_stays_busy_until_the_order_is_read_again_after_a_409', async () => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    const { user } = renderOrder();
+    const pay = await screen.findByTestId('pay');
+    api.on(PAY, problem(409, PAYMENT_REFUSED));
+    const reread = api.hold(ORDER);
+
+    await user.click(pay);
+    await reread.request;
+    // The 409 is in and the order is not: Pay stays busy, so no second click reaches an order Orders already closed.
+    expect(screen.getByTestId('pay')).toBeDisabled();
+    expect(screen.queryByTestId('pay-error')).toBeNull();
+
+    reread.respond(json(order({ status: 'Failed' })));
+    expect(await screen.findByTestId('pay-error')).toHaveTextContent(PAYMENT_REFUSED.title);
+    expect(screen.queryByTestId('pay')).toBeNull();
+    expect(api.calls(PAY)).toHaveLength(1);
+  });
+
+  it.each<[OrderStatus, { type: string; title: string }, Order, () => Promise<HTMLElement>]>([
+    [
+      'Paying',
+      // Orders' answer while another request is changing the order (`Answer` in OrderEndpoints.cs).
+      { type: 'urn:newstore:problem:order-busy', title: 'The order is being changed by another request. Try again.' },
+      order({ status: 'Paying' }),
+      () => screen.findByRole('heading', { name: 'Waiting for the payment.' }),
+    ],
+    [
+      'Completed',
+      { type: 'urn:newstore:problem:order-closed', title: 'The order is Completed.' },
+      order({ status: 'Completed', copyNumber: 7 }),
+      () => screen.findByTestId('copy-number'),
+    ],
+  ])('Order_page_pay_drops_the_409s_title_once_the_order_has_moved_on: %s', async (_status, refusal, now, shown) => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    const { user, queryClient } = renderOrder();
+    const pay = await screen.findByTestId('pay');
+    api.on(PAY, problem(409, refusal));
+    api.on(ORDER, json(now));
+
+    await user.click(pay);
+    await shown();
+    // Until the mutation has settled, its title could not show yet; once it has, React gets one more turn to render.
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    await act(async () => {});
+
+    // The order moved on: "Try again" or "The order is Completed." would contradict what the page now shows.
+    expect(screen.queryByTestId('pay-error')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Order_page_pay_keeps_a_503s_title_off_an_order_that_closed_later', async () => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    api.on(
+      PAY,
+      problem(503, {
+        type: 'urn:newstore:problem:dependency-unavailable',
+        title: 'A service this order depends on is unavailable. Try again.',
+      }),
+    );
+    const { user } = renderOrder();
+    await user.click(await screen.findByTestId('pay'));
+    expect(await screen.findByTestId('pay-error')).toBeInTheDocument();
+
+    // The network comes back after the hold ran out: TanStack Query reads the stale order again, and it is Expired.
+    api.on(ORDER, json(order({ status: 'Expired' })));
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: 'The hold ended before the payment arrived.' }),
+    ).toBeInTheDocument();
+    // The 503 said "Try again", and there is no Pay to press: only a 409 explains why an order closed.
+    expect(screen.queryByTestId('pay-error')).toBeNull();
+  });
+
+  it('Order_page_pay_offers_to_read_the_order_again_when_the_read_after_a_409_fails', async () => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    const { user } = renderOrder();
+    const pay = await screen.findByTestId('pay');
+    api.on(PAY, problem(409, PAYMENT_REFUSED));
+    api.on(ORDER, problem(503, { title: 'Down' }));
+
+    await user.click(pay);
+
+    // The read after the 409 failed, and a Reserved order is not polled: the notice says so and offers the read.
+    expect(await screen.findByTestId('pay-error')).toHaveTextContent(PAYMENT_REFUSED.title);
+    const notice = screen.getByTestId('refresh-failed');
+    expect(notice).toHaveTextContent(/^Couldn't refresh the status\.Try again$/);
+    expect(notice).toHaveAttribute('role', 'status');
+
+    api.on(ORDER, json(order({ status: 'Failed' })));
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('heading', { name: 'The payment failed.' })).toBeInTheDocument();
+    expect(screen.queryByTestId('refresh-failed')).toBeNull();
+    expect(screen.queryByTestId('pay')).toBeNull();
+    expect(api.calls(ORDER)).toHaveLength(3);
+  });
+
+  it.each<[string, Response | null, string]>([
+    [
+      'a_503',
+      // Orders' answer when Inventory or Payments does not answer (src/Services/Orders/Problems.cs).
+      problem(503, {
+        type: 'urn:newstore:problem:dependency-unavailable',
+        title: 'A service this order depends on is unavailable. Try again.',
+      }),
+      'A service this order depends on is unavailable. Try again.',
+    ],
+    // No route for Pay: the fake rejects the call as the browser does when nothing answers.
+    ['no_answer', null, 'Something went wrong. Try again.'],
+  ])('Order_page_pay_leaves_the_order_payable_after_%s', async (_case, reply, title) => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    if (reply) {
+      api.on(PAY, reply);
+    }
+    const { user } = renderOrder();
+
+    await user.click(await screen.findByTestId('pay'));
+
+    // Nothing changed at Orders: the title shows under Pay, the order is still payable, and it is not read again.
+    const error = await screen.findByTestId('pay-error');
+    expect(error).toHaveTextContent(title);
+    expect(screen.getByTestId('pay').compareDocumentPosition(error)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByTestId('pay')).toBeEnabled();
+    expect(screen.getByTestId('order-status')).toHaveTextContent('Reserved');
+    expect(api.calls(ORDER)).toHaveLength(1);
+  });
+
+  it.each<[OrderStatus, string]>([
+    ['Refunding', 'Your payment is being refunded.'],
+    ['Refunded', 'Your payment was refunded.'],
+  ])('Order_page_says_what_a_refund_means_without_naming_its_cause: %s', async (status, title) => {
+    fakeApi().on(ORDER, json(order({ status })));
+    renderOrder();
+
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+    // Since pull request #321 a late payment still gets the copy when one is on the shelf; the order does not say why
+    // this one could not, so the page names no cause.
+    expect(
+      screen.getByText('It arrived after the hold had ended, and the copy could not be given to you.'),
+    ).toBeInTheDocument();
   });
 
   it('Order_page_says_when_there_is_no_such_order', async () => {
