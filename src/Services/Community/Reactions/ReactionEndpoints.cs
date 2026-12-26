@@ -10,8 +10,12 @@ namespace NewStore.Community.Reactions;
 /// <summary>The body of <c>PUT /videos/{id}/reaction</c>: <c>"like"</c> or <c>"dislike"</c>.</summary>
 public sealed record ReactionRequest(string? Value);
 
-/// <summary>What the signed-in user has done to one video: <c>"like"</c>, <c>"dislike"</c> or null.</summary>
-public sealed record MyVideoResponse(string? Reaction);
+/// <summary>
+/// What the signed-in user has done to one video and its channel: <c>"like"</c>, <c>"dislike"</c> or null, and whether they follow
+/// the channel. <c>Subscribed</c> is false for the channel's owner, who cannot follow it, and for a video whose channel Community
+/// does not hold yet, which no subscription can name.
+/// </summary>
+public sealed record MyVideoResponse(string? Reaction, bool Subscribed);
 
 public static class ReactionEndpoints
 {
@@ -53,7 +57,9 @@ public static class ReactionEndpoints
         return outcome == ReactionOutcome.NotPublic ? Problems.VideoNotPublic() : Results.NoContent();
     }
 
-    /// <summary>One query: the public rule and the user's row together, so a video that is not public answers 404 whatever the row.</summary>
+    /// <summary>
+    /// One query: the public rule and the user's rows together, so a video that is not public answers 404 whatever the rows.
+    /// </summary>
     private static async Task<IResult> GetMineAsync(string id, ClaimsPrincipal user, CommunityDbContext db, CancellationToken ct)
     {
         if (!Guid.TryParse(id, out var videoId))
@@ -70,8 +76,9 @@ public static class ReactionEndpoints
                     .Where(r => r.UserId == userId && r.VideoId == v.VideoId)
                     .Select(r => (short?)r.Value)
                     .FirstOrDefault(),
+                Subscribed = db.Subscriptions.Any(s => s.UserId == userId && s.ChannelId == v.ChannelId),
             })
             .SingleOrDefaultAsync(ct);
-        return mine is null ? Problems.VideoNotPublic() : Results.Ok(new MyVideoResponse(Reaction.ToName(mine.Reaction)));
+        return mine is null ? Problems.VideoNotPublic() : Results.Ok(new MyVideoResponse(Reaction.ToName(mine.Reaction), mine.Subscribed));
     }
 }

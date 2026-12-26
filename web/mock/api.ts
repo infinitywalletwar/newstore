@@ -29,7 +29,16 @@ import {
 
 /** What a visitor can switch with `?mock=` in the address (README.md, "The mock API"). */
 export type Flag =
-  'signed-out' | 'empty' | 'error' | 'slow' | 'no-channel' | 'reserved' | 'catalog-down' | 'community-down';
+  | 'signed-out'
+  | 'empty'
+  | 'error'
+  | 'slow'
+  | 'no-channel'
+  | 'reserved'
+  | 'catalog-down'
+  | 'community-down'
+  | 'payment-refused'
+  | 'hold-too-short';
 export const FLAGS: readonly Flag[] = [
   'signed-out',
   'empty',
@@ -39,6 +48,8 @@ export const FLAGS: readonly Flag[] = [
   'reserved',
   'catalog-down',
   'community-down',
+  'payment-refused',
+  'hold-too-short',
 ];
 
 export interface MockRequest {
@@ -659,13 +670,24 @@ const ROUTES: [string, Handler][] = [
   ],
   [
     'POST /api/orders/:id/pay',
-    signedIn((_request, [id], world) => {
+    signedIn((request, [id], world) => {
       const order = world.orders.get(id ?? '');
       if (!order) {
         return notFound();
       }
       if (order.status !== 'Reserved') {
         return problem(409, 'not-payable', 'This order can no longer be paid.');
+      }
+      // `?mock=payment-refused` and `?mock=hold-too-short`: Payments refuses to open the checkout, and Orders closes the
+      // order before it answers 409 (#322): Failed after a refusal, Expired when the hold is too short for a payment
+      // session. Orders also gives the copy back; the mock leaves the edition's count as it is.
+      if (request.flags.has('payment-refused')) {
+        order.status = 'Failed';
+        return problem(409, 'payment-refused', 'The payment could not be started. The copy went back on sale.');
+      }
+      if (request.flags.has('hold-too-short')) {
+        order.status = 'Expired';
+        return problem(409, 'order-expired', 'The reservation ran out of time. The copy went back on sale.');
       }
       // FakePay's part: a page of the mock with one button (below).
       return json({ checkoutUrl: `/mock-checkout?order=${order.id}` });

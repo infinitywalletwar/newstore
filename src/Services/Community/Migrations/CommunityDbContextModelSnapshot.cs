@@ -49,6 +49,62 @@ namespace NewStore.Community.Migrations
                         });
                 });
 
+            modelBuilder.Entity("NewStore.Community.Stats.ChannelDailyStats", b =>
+                {
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("channel_id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<long>("SubscribersGained")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("subscribers_gained");
+
+                    b.Property<long>("SubscribersLost")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("subscribers_lost");
+
+                    b.HasKey("ChannelId", "Day")
+                        .HasName("pk_channel_daily_stats");
+
+                    b.ToTable("channel_daily_stats", (string)null);
+                });
+
+            modelBuilder.Entity("NewStore.Community.Stats.ChannelStatsRow", b =>
+                {
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("channel_id");
+
+                    b.Property<DateTimeOffset?>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<long>("PublishedVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("published_version");
+
+                    b.Property<long>("Subscribers")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("subscribers");
+
+                    b.HasKey("ChannelId")
+                        .HasName("pk_channel_stats");
+
+                    b.ToTable("channel_stats", (string)null);
+                });
+
             modelBuilder.Entity("NewStore.Community.Stats.VideoDailyStats", b =>
                 {
                     b.Property<Guid>("VideoId")
@@ -151,6 +207,29 @@ namespace NewStore.Community.Migrations
                         .HasName("pk_video_stats");
 
                     b.ToTable("video_stats", (string)null);
+                });
+
+            modelBuilder.Entity("NewStore.Community.Subscriptions.Subscription", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("channel_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.HasKey("UserId", "ChannelId")
+                        .HasName("pk_subscriptions");
+
+                    b.HasIndex("ChannelId")
+                        .HasDatabaseName("ix_subscriptions_channel_id");
+
+                    b.ToTable("subscriptions", (string)null);
                 });
 
             modelBuilder.Entity("NewStore.Community.Videos.Channel", b =>
