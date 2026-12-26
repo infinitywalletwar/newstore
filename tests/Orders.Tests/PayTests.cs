@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
-using NewStore.Contracts.Payments;
 using NewStore.Orders.Orders;
 
 namespace NewStore.Orders.Tests;
@@ -474,43 +473,25 @@ public class PayTests
         var buyer = Guid.NewGuid();
         var order = await _fixture.BuyAsync(buyer);
         _fixture.Payments.Create = _ => StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
-        // Between Pay's release and its save, a PaymentFailed for the order is handled: the saga releases too, and fails the order
-        // before Pay saves. Pay's release waits here until the saga has committed.
+        // Between Pay's release and its save, the saga closes the order: the row moves to Failed, as PaymentFailedHandler leaves it
+        // (SagaTests.PaymentFailed_on_a_reserved_order_releases_and_fails_it pins the handler itself). A write the test makes in the
+        // release makes the race certain: Pay's closing save is always the second writer.
         var release = _fixture.Inventory.Release;
-        var calls = 0;
-        var sagaFirst = false;
         _fixture.Inventory.Release = r =>
         {
-            if (Interlocked.Increment(ref calls) == 1)
-            {
-                _fixture.Kafka.PublishAsync(PaymentEvents.Topic, order.Id.ToString(), new PaymentFailed
-                {
-                    EventId = Guid.NewGuid(),
-                    OccurredAt = DateTimeOffset.UtcNow,
-                    OrderId = order.Id,
-                    PaymentId = Guid.NewGuid(),
-                    Reason = "session expired",
-                }, Ct).GetAwaiter().GetResult();
-                var until = DateTime.UtcNow.AddSeconds(8);
-                while (!sagaFirst && DateTime.UtcNow < until)
-                {
-                    sagaFirst = _fixture.GetOrderAsync(order.Id).GetAwaiter().GetResult().Status == OrderStatus.Failed;
-                    Task.Delay(50, Ct).GetAwaiter().GetResult();
-                }
-            }
-
+            _fixture.QueryAsync(db => db.Orders.Where(o => o.Id == order.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Failed), Ct)).GetAwaiter().GetResult();
             return release(r);
         };
 
         var response = await PayAsync(buyer, order.Id);
 
-        Assert.True(sagaFirst, "The saga did not fail the order within 8 s, so the race was not made.");
         // Pay's save lost on xmin, reloaded the order the saga closed, and answered from it, not with payment-refused.
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("urn:newstore:problem:order-closed", await TypeOfAsync(response));
         var stored = await _fixture.GetOrderAsync(order.Id);
         Assert.Equal(OrderStatus.Failed, stored.Status);
-        Assert.Equal(["hold", "release", "release"], ReservationCalls(stored.ReservationId));
+        Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId));
         // Pay did not close the order, so it logs no refusal as acted on.
         Assert.Empty(PayLogs(LogLevel.Error, order.Id));
     }
