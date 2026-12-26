@@ -12,12 +12,16 @@ import { Notice } from '../../ui/Notice';
  * Pay: Payments opens a checkout at the provider and answers with its address, and the browser goes there (a full-page
  * navigation; the provider sends the buyer back to this page).
  *
- * A 409 says the order is no longer what the page shows: Orders refused the Pay and closed the order (`Failed` after
- * `payment-refused`, `Expired` after `order-expired`), or the order had already moved on. So the order is read again,
- * and the page shows it as Orders has it now. The read is returned from `onError`, so TanStack Query awaits it before
- * the mutation leaves `pending` (`Mutation.execute` in `@tanstack/query-core`): Pay stays busy until the order is back,
- * and the buyer never gets a second click on an order that is already closed. Any other failure (a 503, no answer)
- * changed nothing at Orders: the order stays payable and is not read again.
+ * A 409 says the order may no longer be what the page shows: Orders refused the Pay and closed the order (`Failed`
+ * after `payment-refused`, `Expired` after `order-expired`), the order had already moved on (`order-closed`), or another
+ * request is changing it (`order-busy`). So the order is read again, and the page shows it as Orders has it now. The
+ * read is returned from `onError`, so TanStack Query awaits it before the mutation leaves `pending` (`Mutation.execute`
+ * in `@tanstack/query-core`): Pay stays busy while the order is read, so no second click goes out meanwhile. If that
+ * read fails, the page keeps the order it had, Pay included, and its notice offers to read it again (`RefreshFailed` in
+ * OrderDetails.tsx); a second Pay is safe, because Orders answers it from the order it stored.
+ *
+ * Any other failure (a 503, no answer) is not read again: the order stays payable, and Pay can be tried again for the
+ * same reason.
  *
  * The page holds the mutation (`OrderDetails`), not `PayAction`, because its message must outlive the button: a closed
  * order has no Pay, but the 409's title still says what became of the click.

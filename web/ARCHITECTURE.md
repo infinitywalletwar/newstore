@@ -334,7 +334,7 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 | `track-link`       | link to `/shipments/{id}`          | **e2e** clicks it. A completed DVD order whose shipment was found.                                                       |
 | `shipment-pending` | "Preparing your shipment…"         | While looking for the shipment.                                                                                          |
 | `shipment-late`    | "Your shipment isn't listed yet…"  | After a minute of looking.                                                                                               |
-| `refresh-failed`   | "Couldn't refresh the status…"     | `role="status"`.                                                                                                         |
+| `refresh-failed`   | "Couldn't refresh the status…"     | `role="status"`. "…; trying again." while the status is polled; otherwise a Try again that reads the order.              |
 | `poll-timeout`     | "Still processing, refresh later." | After two minutes of polling.                                                                                            |
 | `pay-error`        | the failed payment's message       | `role="alert"`. Under Pay; after a 409 the order is read again, and the message stays under the closed order's headline. |
 

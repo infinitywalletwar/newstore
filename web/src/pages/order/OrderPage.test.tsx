@@ -259,6 +259,31 @@ describe('order page', () => {
     expect(api.calls(PAY)).toHaveLength(1);
   });
 
+  it('Order_page_pay_offers_to_read_the_order_again_when_the_read_after_a_409_fails', async () => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    const { user } = renderOrder();
+    const pay = await screen.findByTestId('pay');
+    api.on(PAY, problem(409, PAYMENT_REFUSED));
+    api.on(ORDER, problem(503, { title: 'Down' }));
+
+    await user.click(pay);
+
+    // The read after the 409 failed, and a Reserved order is not polled: the notice says so and offers the read.
+    expect(await screen.findByTestId('pay-error')).toHaveTextContent(PAYMENT_REFUSED.title);
+    const notice = screen.getByTestId('refresh-failed');
+    expect(notice).toHaveTextContent(/^Couldn't refresh the status\.Try again$/);
+    expect(notice).toHaveAttribute('role', 'status');
+
+    api.on(ORDER, json(order({ status: 'Failed' })));
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('heading', { name: 'The payment failed.' })).toBeInTheDocument();
+    expect(screen.queryByTestId('refresh-failed')).toBeNull();
+    expect(screen.queryByTestId('pay')).toBeNull();
+    expect(api.calls(ORDER)).toHaveLength(3);
+  });
+
   it.each<[string, Response | null, string]>([
     [
       'a_503',

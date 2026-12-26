@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Order } from '../../api/models';
 import { Badge } from '../../ui/Badge';
+import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { formatDateTime, formatLabel } from '../../ui/format';
 import { NARROW_PAGE } from '../../ui/layout';
@@ -10,6 +11,7 @@ import { Price } from '../../ui/Price';
 import { ORDER_STATUS, StatusChip } from '../../ui/StatusChip';
 import { OrderSteps } from './OrderSteps';
 import { PayAction, PayError, usePay, type Pay } from './PayAction';
+import { movesByItself } from './polling';
 import { ShipmentLine } from './ShipmentLine';
 import { TextLink } from './TextLink';
 
@@ -18,14 +20,18 @@ export const ORDER_GRID = 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18
 
 export interface OrderDetailsProps {
   order: Order;
-  /** The last poll failed: the status shown is the last one that arrived. */
+  /** The last read failed (a poll, or the read after a refused Pay): the status shown is the last one that arrived. */
   refreshFailed: boolean;
+  /** Reads the order again: the Try again of a failed read that no poll will repeat. */
+  onRefresh: () => void;
+  /** The order is being read. */
+  refreshing: boolean;
   /** The page stopped asking (two minutes) while the status still moves by itself. */
   timedOut: boolean;
 }
 
 /** An order that loaded: what happens now on the left, what was bought on the right. */
-export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsProps) {
+export function OrderDetails({ order, refreshFailed, onRefresh, refreshing, timedOut }: OrderDetailsProps) {
   const { tone, live } = ORDER_STATUS[order.status];
   // Held here, not in `PayAction`, so a failed Pay's title outlives the button (PayAction.tsx says why).
   const pay = usePay(order.id);
@@ -43,9 +49,7 @@ export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsPro
           <StatusBody order={order} pay={pay} />
           <PayError pay={pay} />
           {refreshFailed && (
-            <Notice tone="warning" data-testid="refresh-failed">
-              Couldn&apos;t refresh the status; trying again.
-            </Notice>
+            <RefreshFailed polled={movesByItself(order.status)} onRetry={onRefresh} retrying={refreshing} />
           )}
           {timedOut && <Notice data-testid="poll-timeout">Still processing, refresh later.</Notice>}
         </Card>
@@ -142,6 +146,34 @@ function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
  * closed), and the order carries no reason (`Order` in api/models.ts), so the page names none.
  */
 const REFUND_REASON = 'It arrived after the hold had ended, and the copy could not be given to you.';
+
+/**
+ * A read after the first one failed, so the status shown may be old. A status that moves by itself is asked for again
+ * every second, so the page says it is trying again. Any other status is not polled (the read after a refused Pay is the
+ * one way it is read again), so the page offers the read itself, as a failed read does elsewhere ("Try again").
+ */
+function RefreshFailed({ polled, onRetry, retrying }: { polled: boolean; onRetry: () => void; retrying: boolean }) {
+  if (polled) {
+    return (
+      <Notice tone="warning" data-testid="refresh-failed">
+        Couldn&apos;t refresh the status; trying again.
+      </Notice>
+    );
+  }
+  return (
+    <Notice
+      tone="warning"
+      data-testid="refresh-failed"
+      action={
+        <Button size="sm" variant="ghost" onClick={onRetry} loading={retrying}>
+          Try again
+        </Button>
+      }
+    >
+      Couldn&apos;t refresh the status.
+    </Notice>
+  );
+}
 
 function Headline({ title, children }: { title: string; children: ReactNode }) {
   return (
