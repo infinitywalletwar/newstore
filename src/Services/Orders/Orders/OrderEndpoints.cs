@@ -8,6 +8,8 @@ using NewStore.Messaging;
 using NewStore.Orders.Clients;
 using NewStore.ServiceDefaults.Security;
 
+using Npgsql;
+
 namespace NewStore.Orders.Orders;
 
 public static class OrderEndpoints
@@ -50,6 +52,7 @@ public static class OrderEndpoints
         }
 
         // Chosen before the call and sent on every retry: a reserve whose answer was lost is recovered by asking again (ADR 0013).
+        // The id lives as long as this request; a later Buy has a new one and finds a lost reservation by (edition, buyer) below.
         var reservationId = Guid.CreateVersion7();
         ReserveResult result;
         try
@@ -61,28 +64,54 @@ public static class OrderEndpoints
             return Problems.DependencyUnavailable(http.Response);
         }
 
+        ReservationInfo reservation;
         if (result is ReserveResult.Rejected rejected)
         {
+            if (rejected.Type != Problems.Type("already-holding"))
+            {
+                // Sold out, sale ended, no such edition: the buyer sees Inventory's answer, and no order is kept.
+                return Problems.Passed(rejected.StatusCode, rejected.Type, rejected.Title);
+            }
+
             // Two clicks at the same instant both passed the check above. Inventory kept the first reservation and answered the
             // second "already holding"; by now the first request has probably saved its order, so look again before saying no.
-            if (rejected.Type == Problems.Type("already-holding")
-                && await FindOpenOrderAsync(db, buyer, request.EditionId, now, ct) is { } winner)
+            if (await FindOpenOrderAsync(db, buyer, request.EditionId, now, ct) is { } winner)
             {
                 return Results.Ok(OrderResponse.From(winner));
             }
 
-            // Sold out, sale ended, already holding, no such edition: the buyer sees Inventory's answer, and no order is kept.
-            return Problems.Passed(rejected.StatusCode, rejected.Type, rejected.Title);
-        }
+            // No order has it: an earlier Buy lost Inventory's answer (its pipeline gave up, its request was cancelled, Orders
+            // crashed), and its id went with it. Inventory finds the reservation by (edition, buyer). A Pending one is adopted as if
+            // this call had made it (ADR 0017, amendment of 2026-12). A Held one belongs to an order that Pay moved on, and a
+            // Confirmed one is a copy the buyer has: neither is adopted.
+            ReservationInfo? live;
+            try
+            {
+                live = await inventory.FindLiveAsync(request.EditionId, buyer, ct);
+            }
+            catch (TransientFailureException)
+            {
+                return Problems.DependencyUnavailable(http.Response);
+            }
 
-        var reservation = ((ReserveResult.Reserved)result).Reservation;
+            if (live is not { Status: "Pending" })
+            {
+                return Problems.Passed(rejected.StatusCode, rejected.Type, rejected.Title);
+            }
+
+            reservation = live;
+        }
+        else
+        {
+            reservation = ((ReserveResult.Reserved)result).Reservation;
+        }
 
         // Orders learns the format only from Inventory's answer, so the check comes after the reservation, and a mismatch gives the
         // copy back at once. No order is kept.
         var isDvd = reservation.Format == EditionFormats.Dvd;
         if (isDvd != (request.Delivery is not null))
         {
-            await ReleaseQuietlyAsync(inventory, reservationId, loggers.CreateLogger("NewStore.Orders.Orders.OrderEndpoints"));
+            await ReleaseQuietlyAsync(inventory, reservation.Id, loggers.CreateLogger("NewStore.Orders.Orders.OrderEndpoints"));
             return isDvd
                 ? Problems.BadRequest("delivery-required", "A DVD needs a delivery address and a pin.")
                 : Problems.BadRequest("delivery-not-allowed", "Only a physical copy is delivered.");
@@ -96,7 +125,7 @@ public static class OrderEndpoints
             VideoId = reservation.VideoId,
             Format = reservation.Format,
             Price = reservation.Price,
-            ReservationId = reservationId,
+            ReservationId = reservation.Id,
             ReservedUntil = reservation.ExpiresAt,
             DeliveryAddress = request.Delivery?.Address!.Trim(),
             DeliveryLatitude = request.Delivery?.Latitude,
@@ -105,14 +134,35 @@ public static class OrderEndpoints
             CreatedAt = now,
             UpdatedAt = now,
         };
-        // The request span carries the order, so this Buy click's trace and the Pay click's are found from one order (ADR 0026).
-        Activity.Current?.SetTag("order.id", order.Id.ToString());
         db.Orders.Add(order);
-        // Not the request's token: Inventory already holds the copy, and a buyer who closed the tab must not leave a reservation
-        // without an order. What still leaks is a crash between the two calls (ADR 0017).
-        await db.SaveChangesAsync(CancellationToken.None);
+        try
+        {
+            // Not the request's token: Inventory already holds the copy, and a buyer who closed the tab must not leave a
+            // reservation without an order. A crash between the reserve and this save still leaves one; the buyer's next Buy adopts it.
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolationOnOrders(ex))
+        {
+            // Another Buy of this buyer recorded this reservation first: both adopted it, or one adopted it while this one waited
+            // for its 201. Answer with that order, found as the open-order check finds it.
+            return await FindOpenOrderAsync(db, buyer, request.EditionId, now, ct) is { } first
+                ? Results.Ok(OrderResponse.From(first))
+                : Problems.Conflict("already-holding", "This buyer already holds a copy of this edition.");
+        }
+
+        // The request span carries the order, so this Buy click's trace and the Pay click's are found from one order (ADR 0026).
+        // Set once the order is stored, so a save that lost leaves no id of an order that does not exist.
+        Activity.Current?.SetTag("order.id", order.Id.ToString());
         return Results.Created($"/orders/{order.Id}", OrderResponse.From(order));
     }
+
+    /// <summary>
+    /// True when the insert broke a unique constraint of <c>orders</c>, recognised as Inventory recognises one on
+    /// <c>reservations</c> (<c>ReserveSupport.IsReservationConflict</c>). The order's id is new, so it is
+    /// <c>ix_orders_reservation_id</c>: the reservation already belongs to an order.
+    /// </summary>
+    private static bool IsUniqueViolationOnOrders(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "orders" };
 
     private const int MaxAddressLength = 200;
 
