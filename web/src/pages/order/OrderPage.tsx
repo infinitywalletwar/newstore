@@ -67,7 +67,13 @@ export function OrderPage() {
   return (
     <>
       <title>Your order · newstore</title>
-      <OrderDetails order={order.data} refreshFailed={order.isRefetchError} timedOut={timedOut} />
+      <OrderDetails
+        order={order.data}
+        refreshFailed={order.isRefetchError}
+        onRefresh={() => void order.refetch()}
+        refreshing={order.isFetching}
+        timedOut={timedOut}
+      />
     </>
   );
 }
