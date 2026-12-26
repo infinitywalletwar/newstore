@@ -1,4 +1,7 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 using NewStore.Community;
+using NewStore.Community.Reactions;
 using NewStore.Community.Redis;
 using NewStore.Community.Videos;
 using NewStore.Contracts.Catalog;
@@ -22,6 +25,11 @@ builder.AddMessaging<CommunityDbContext>(m => m
     .AddHandler<VideoSnapshot, VideoSnapshotHandler>(CatalogEvents.Topic)
     .AddHandler<ChannelSnapshot, ChannelSnapshotHandler>(CatalogEvents.Topic));
 builder.AddCommunityRedis();
+// Likes and dislikes, and the counters they move in the same transaction. The writer reads the time from TimeProvider, which
+// AddMessaging also registers when nothing else has.
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddScoped<ReactionWriter>();
+builder.Services.AddSingleton<ReactionMetrics>();
 
 var app = builder.Build();
 
@@ -34,6 +42,7 @@ if (await app.RunDatabaseCommandsAsync<CommunityDbContext>(args) is { } exitCode
 app.MapDefaultEndpoints();
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapReactionEndpoints();
 
 app.Run();
 return 0;

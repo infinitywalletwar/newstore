@@ -1,3 +1,13 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+
+using NewStore.Contracts.Catalog;
+using NewStore.Messaging.Inbox;
+
 using Testcontainers.Redis;
 
 namespace NewStore.Community.Tests;
@@ -11,6 +21,9 @@ public sealed class CommunityAppFactory(PostgresServer postgres, KafkaServer kaf
     // The tag tests/Catalog.Tests/RedisCatalogAppFactory.cs passes.
     private readonly RedisContainer _redis = new RedisBuilder("redis:8.10.3").Build();
 
+    /// <summary>Every log record the app writes, whatever the configured log levels.</summary>
+    public LogCapture Logs { get; } = new();
+
     public async ValueTask InitializeAsync()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -19,6 +32,55 @@ public sealed class CommunityAppFactory(PostgresServer postgres, KafkaServer kaf
         Settings["ConnectionStrings:Redis"] = _redis.GetConnectionString();
         this.UseKafka(kafka);
         MigrateBeforeStart<CommunityDbContext>();
+    }
+
+    /// <summary>
+    /// A new video in Community's copy, as Catalog's snapshot of it reads: public unless the test says otherwise. Produced to the
+    /// assembly's Kafka and returned once the app's inbox holds it, so the row is there.
+    /// </summary>
+    public async Task<Guid> VideoAsync(string status = "Published", string visibility = "Public")
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var snapshot = new VideoSnapshot
+        {
+            EventId = Guid.NewGuid(),
+            OccurredAt = DateTimeOffset.UtcNow,
+            VideoId = Guid.NewGuid(),
+            ChannelId = Guid.NewGuid(),
+            CreatorId = Guid.NewGuid(),
+            Title = "A video",
+            DurationSeconds = 60,
+            Status = status,
+            Visibility = visibility,
+            CommentsEnabled = true,
+            PublishedAt = status == "Published" ? DateTimeOffset.UtcNow : null,
+            Version = 1,
+        };
+        // Starts the app and waits until it has made its topics, so the broker does not create the topic itself.
+        await Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
+        await kafka.PublishAsync(CatalogEvents.Topic, snapshot.VideoId.ToString(), snapshot, ct);
+
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!await QueryAsync(db => db.Set<InboxMessage>().AnyAsync(m => m.MessageId == snapshot.EventId, ct)))
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"Video {snapshot.VideoId} was not handled within 30 seconds.");
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+        }
+
+        return snapshot.VideoId;
+    }
+
+    /// <summary>Runs <paramref name="query"/> on a context of its own, as a reader outside the app would.</summary>
+    public async Task<T> QueryAsync<T>(Func<CommunityDbContext, Task<T>> query)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        return await query(scope.ServiceProvider.GetRequiredService<CommunityDbContext>());
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services => services.AddLogging(logging => logging.AddProvider(Logs)));
     }
 
     public override async ValueTask DisposeAsync()

@@ -1,16 +1,27 @@
 using Microsoft.EntityFrameworkCore;
 
+using NewStore.Community.Reactions;
+using NewStore.Community.Stats;
 using NewStore.Community.Videos;
 using NewStore.Messaging;
 
 namespace NewStore.Community;
 
-/// <summary>Community's own database: the outbox, the inbox and the copy of Catalog's videos and channels so far; each feature adds its tables.</summary>
+/// <summary>
+/// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions and the video counters
+/// so far; each feature adds its tables.
+/// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
     public DbSet<Video> Videos => Set<Video>();
 
     public DbSet<Channel> Channels => Set<Channel>();
+
+    public DbSet<Reaction> Reactions => Set<Reaction>();
+
+    public DbSet<VideoStatsRow> VideoStats => Set<VideoStatsRow>();
+
+    public DbSet<VideoDailyStats> VideoDailyStats => Set<VideoDailyStats>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -25,5 +36,35 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
         });
 
         modelBuilder.Entity<Channel>(channel => channel.Property(c => c.ChannelId).ValueGeneratedNever());
+
+        modelBuilder.Entity<Reaction>(reaction =>
+        {
+            reaction.HasKey(r => new { r.UserId, r.VideoId });
+            reaction.ToTable(t => t.HasCheckConstraint("ck_reactions_value", $"value IN ({Reaction.Like}, {Reaction.Dislike})"));
+        });
+
+        // Every counter defaults to 0, so a statement that inserts a row names only the counters it moves.
+        modelBuilder.Entity<VideoStatsRow>(stats =>
+        {
+            stats.HasKey(s => s.VideoId);
+            stats.Property(s => s.VideoId).ValueGeneratedNever();
+            stats.Property(s => s.Views).HasDefaultValue(0L);
+            stats.Property(s => s.Likes).HasDefaultValue(0L);
+            stats.Property(s => s.Dislikes).HasDefaultValue(0L);
+            stats.Property(s => s.Comments).HasDefaultValue(0L);
+            stats.Property(s => s.RatingCount).HasDefaultValue(0L);
+            stats.Property(s => s.RatingSum).HasDefaultValue(0L);
+            stats.Property(s => s.PublishedVersion).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<VideoDailyStats>(daily =>
+        {
+            daily.HasKey(d => new { d.VideoId, d.Day });
+            daily.Property(d => d.Views).HasDefaultValue(0L);
+            daily.Property(d => d.Likes).HasDefaultValue(0L);
+            daily.Property(d => d.Dislikes).HasDefaultValue(0L);
+            daily.Property(d => d.Comments).HasDefaultValue(0L);
+            daily.Property(d => d.CopiesSold).HasDefaultValue(0L);
+        });
     }
 }
