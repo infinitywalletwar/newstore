@@ -21,8 +21,17 @@ public class ClientTests
             throw exception;
     }
 
+    private sealed class AnsweringHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status));
+    }
+
     private static HttpClient ClientThatThrows(Exception exception) =>
         new(new ThrowingHandler(exception)) { BaseAddress = new Uri("http://inventory.test") };
+
+    private static InventoryClient InventoryThatAnswers(HttpStatusCode status) =>
+        new(new HttpClient(new AnsweringHandler(status)) { BaseAddress = new Uri("http://inventory.test") });
 
     public static TheoryData<Exception> NoAnswer => new()
     {
@@ -44,6 +53,40 @@ public class ClientTests
         await Assert.ThrowsAsync<TransientFailureException>(() => client.HoldAsync(Guid.NewGuid(), ct));
         await Assert.ThrowsAsync<TransientFailureException>(() => client.ConfirmAsync(Guid.NewGuid(), ct));
         await Assert.ThrowsAsync<TransientFailureException>(() => client.ReleaseAsync(Guid.NewGuid(), ct));
+        await Assert.ThrowsAsync<TransientFailureException>(() => client.FindLiveAsync(Guid.NewGuid(), Guid.NewGuid(), ct));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task A_lookup_answered_5xx_408_or_429_is_a_transient_failure(HttpStatusCode status)
+    {
+        await Assert.ThrowsAsync<TransientFailureException>(
+            () => InventoryThatAnswers(status).FindLiveAsync(Guid.NewGuid(), Guid.NewGuid(), TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task A_lookup_answered_400_401_or_403_throws_an_HttpRequestException_with_that_status(HttpStatusCode status)
+    {
+        // As every call of the client: a bug in Orders or in the setup, not a transient failure and not an answer for the buyer.
+        var thrown = await Assert.ThrowsAsync<HttpRequestException>(
+            () => InventoryThatAnswers(status).FindLiveAsync(Guid.NewGuid(), Guid.NewGuid(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(status, thrown.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.MethodNotAllowed)]
+    public async Task A_lookup_answered_404_or_405_finds_nothing(HttpStatusCode status)
+    {
+        Assert.Null(
+            await InventoryThatAnswers(status).FindLiveAsync(Guid.NewGuid(), Guid.NewGuid(), TestContext.Current.CancellationToken));
     }
 
     [Theory]

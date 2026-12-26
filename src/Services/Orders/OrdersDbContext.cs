@@ -60,6 +60,10 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options, OrdersMe
             // The open-order lookup of "buy".
             order.HasIndex(o => new { o.BuyerId, o.EditionId });
 
+            // One reservation belongs to one order. Two Buys that adopt the same reservation both pass the open-order lookup, so
+            // the database decides: the second insert fails, and that Buy answers with the first one's order (ADR 0017).
+            order.HasIndex(o => o.ReservationId).IsUnique();
+
             // "My copies".
             order.HasIndex(o => new { o.BuyerId, o.Status });
         });

@@ -93,6 +93,22 @@ public sealed class InventoryClient(HttpClient http)
         }
     }
 
+    /// <summary>
+    /// The buyer's live reservation of the edition, which Inventory finds by (edition, buyer) for a Buy that lost the id of its
+    /// own. Null for 404 (none, or one past its deadline by Inventory's clock) and for 405, which an Inventory from before the
+    /// lookup answers for a GET on a path it maps for POST only. Only the fields an order needs are read; a copy number is not.
+    /// </summary>
+    public async Task<ReservationInfo?> FindLiveAsync(Guid editionId, Guid buyerId, CancellationToken ct)
+    {
+        using var response = await ServiceCall.GetAsync(http, $"/editions/{editionId}/reservations?buyerId={buyerId}", ct);
+        return response.StatusCode switch
+        {
+            HttpStatusCode.OK => await ReadInfoAsync(response, ct),
+            HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => null,
+            _ => throw new HttpRequestException($"Find live answered {(int)response.StatusCode}.", null, response.StatusCode),
+        };
+    }
+
     public async Task<HoldResult> HoldAsync(Guid reservationId, CancellationToken ct)
     {
         using var response = await ServiceCall.PostAsync(http, $"/reservations/{reservationId}/hold", null, ct);

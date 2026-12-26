@@ -79,8 +79,8 @@ internal sealed class CallLog
 /// <summary>
 /// Stands in for Inventory's reservation endpoints. The defaults behave like Inventory (ADR 0013): a first reserve is 201 and a repeat
 /// of the same id is 200 <c>Pending</c>; hold and confirm answer 200; a repeated hold answers the first hold's deadline, which Inventory
-/// moves once (ADR 0013); confirm repeats give the same copy number; release is 204. A test replaces one delegate to change the
-/// answer. The stub sits below the resilience handler, so it sees every retry.
+/// moves once (ADR 0013); confirm repeats give the same copy number; release is 204; the lookup of a buyer's live reservation is 404.
+/// A test replaces one delegate to change the answer. The stub sits below the resilience handler, so it sees every retry.
 /// </summary>
 internal sealed class InventoryStub
 {
@@ -93,6 +93,7 @@ internal sealed class InventoryStub
     {
         Handler = new StubHttpHandler()
             .On(HttpMethod.Post, "/editions/{id}/reservations", r => Reserve(r))
+            .On(HttpMethod.Get, "/editions/{id}/reservations", r => Live(r))
             .On(HttpMethod.Post, "/reservations/{id}/hold", r =>
             {
                 log.Add($"hold {StubReplies.IdAfter(r, "reservations")}");
@@ -118,6 +119,9 @@ internal sealed class InventoryStub
     public Func<HttpRequestMessage, HttpResponseMessage> Confirm { get; set; } = null!;
 
     public Func<HttpRequestMessage, HttpResponseMessage> Release { get; set; } = null!;
+
+    /// <summary><c>GET /editions/{id}/reservations?buyerId=</c>: the buyer's live reservation of the edition (F4), or 404.</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage> Live { get; set; } = null!;
 
     public void Reset()
     {
@@ -145,7 +149,16 @@ internal sealed class InventoryStub
             return StubReplies.Json(HttpStatusCode.OK, Reservation(id, Guid.Empty, Guid.Empty, "Confirmed", copy));
         };
         Release = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
+        Live = _ => StubReplies.Problem(HttpStatusCode.NotFound, "not-found", "Reservation not found.");
     }
+
+    /// <summary>
+    /// Inventory's 200 for the lookup: a reservation in <paramref name="status"/> that ends at <paramref name="expiresAt"/>. A
+    /// <c>Confirmed</c> one carries a copy number, as Inventory's does.
+    /// </summary>
+    public HttpResponseMessage Found(Guid reservationId, string status, DateTimeOffset expiresAt) =>
+        StubReplies.Json(
+            HttpStatusCode.OK, Reservation(reservationId, Guid.Empty, Guid.Empty, status, status == "Confirmed" ? 1 : null, expiresAt));
 
     private object Reservation(Guid id, Guid editionId, Guid buyerId, string status, int? copyNumber, DateTimeOffset? expiresAt = null) => new
     {
@@ -163,15 +176,21 @@ internal sealed class InventoryStub
 
     public static readonly Guid VideoId = Guid.NewGuid();
 
-    private static DateTimeOffset WholeMicrosecond(DateTimeOffset v) => new(v.UtcTicks - (v.UtcTicks % 10), TimeSpan.Zero);
+    /// <summary>A time as PostgreSQL stores it: whole microseconds.</summary>
+    public static DateTimeOffset WholeMicrosecond(DateTimeOffset v) => new(v.UtcTicks - (v.UtcTicks % 10), TimeSpan.Zero);
 
     /// <summary>The requests Orders sent for one reservation, as <c>"POST /reservations/{id}/hold"</c>.</summary>
     public List<HttpRequestMessage> RequestsFor(Guid reservationId) =>
         [.. Handler.Requests.Where(r => r.RequestUri!.AbsolutePath.Contains(reservationId.ToString()))];
 
     /// <summary>The reserve requests for an edition, which a test gave an id of its own.</summary>
-    public List<HttpRequestMessage> ReservesFor(Guid editionId) =>
-        [.. Handler.Requests.Where(r => r.RequestUri!.AbsolutePath == $"/editions/{editionId}/reservations")];
+    public List<HttpRequestMessage> ReservesFor(Guid editionId) => EditionRequests(HttpMethod.Post, editionId);
+
+    /// <summary>The lookups of a buyer's live reservation of an edition.</summary>
+    public List<HttpRequestMessage> LookupsFor(Guid editionId) => EditionRequests(HttpMethod.Get, editionId);
+
+    private List<HttpRequestMessage> EditionRequests(HttpMethod method, Guid editionId) =>
+        [.. Handler.Requests.Where(r => r.Method == method && r.RequestUri!.AbsolutePath == $"/editions/{editionId}/reservations")];
 }
 
 /// <summary>
