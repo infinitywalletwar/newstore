@@ -180,7 +180,7 @@ Finding P2, Payments' side. Issue #314. Branch `fix/pay-by`. Lane P. Size S.
 - **Contracts.** An Orders that sends no `payBy` gets today's behaviour: the parameter is filled with its default when the JSON has no such property ("constructor-based deserialization treats all constructor parameters as optional by default, filling missing parameters with default values", [`RespectRequiredConstructorParameters`](https://learn.microsoft.com/dotnet/api/system.text.json.jsonserializeroptions.respectrequiredconstructorparameters)). An Orders that sends `payBy` to a Payments without this change is served as today: "By default, System.Text.Json ignores extra properties in the JSON" ([Handle missing members](https://learn.microsoft.com/dotnet/standard/serialization/system-text-json/migrate-from-newtonsoft#handle-missing-members)). No event, no table and no stored row changes.
 - **What the check cannot know.** If FakePay made a session and Payments timed out before storing it, a later create with a `payBy` that no longer fits is refused, although the provider would have returned that first session. The buyer never got its URL; it expires unpaid, and its webhook is answered as an unknown session (`WebhookEndpoint.cs:60-66`). The refusal is the safe side. This is P6's "late session commit", unchanged.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `PayByTests` (collection `payments`, the shared `PaymentsFixture`; real time, so the distances are minutes wide):
 - `A_create_whose_session_would_outlive_payBy_is_409_and_makes_nothing`: `payBy` = now + 29 min. Assert 409 with type `urn:newstore:problem:hold-too-short`; no row in `payment_attempts` for the order; `Provider.SessionRequestsFor(orderId)` is empty. **Fails today:** 201 and a session that ends 30 min 30 s from now, the review's "nothing enforces it".
@@ -194,11 +194,11 @@ Finding P2, Payments' side. Issue #314. Branch `fix/pay-by`. Lane P. Size S.
 
 Run `dotnet test --project tests/Payments.Tests --filter-class "*PayByTests"`. Expected: it does not compile, then the first test fails with 201.
 
-- [ ] **Step 2: Implement**
+- [x] **Step 2: Implement**
 
 Expected: `dotnet build NewStore.slnx` and `dotnet test --project tests/Payments.Tests` pass. `Create_payment_returns_the_checkout_url` passes unchanged: it sends no `payBy` and is the proof for an Orders that does not send one. `tests/FakePay.Tests` is not touched. Commit: `fix(payments): refuse a session that would end after the hold`.
 
-- [ ] **Step 3: ADR 0014, pull request**
+- [x] **Step 3: ADR 0014, pull request**
 
 **ADR 0014, "Amendment, 2026-12: the session ends no later than the caller's deadline":** the rule and where it lives; why Payments and not Orders (decision 1); why refuse and not shorten (decision 2); that a repeat returns the stored session whatever the deadline; what the check cannot know.
 
@@ -232,7 +232,7 @@ Findings P2 (Orders' side) and what is left of P1. Issue #315. Branch `fix/refus
 - **Old rows.** An order already `Reserved` with a hold is treated by the new rule at its next Pay. An order already `Paying` is not touched: Pay answers its stored URL before any call (`OrderEndpoints.cs:185-188`).
 - **`InventoryStub.Price`** (settable, `Reset` restores `9.99m`), so a test can make an order priced 0.
 
-- [ ] **Step 1: Failing tests for a refusal**
+- [x] **Step 1: Failing tests for a refusal**
 
 `PayTests`:
 - `Paying_an_order_priced_0_closes_it_and_gives_the_copy_back`: `Inventory.Price = 0m`; Buy; Pay. The stub answers Payments' own 400 (`Stubs.cs:181-183`). Assert 409 with type `urn:newstore:problem:payment-refused`; the order is `Failed`; exactly one `/release` request for its reservation, after the `/hold`; a second Pay is 409 `order-closed` and calls neither Inventory nor Payments. **Fails today:** 500, no release, the order `Reserved` with the 45-minute deadline, which is P1 as the review wrote it.
@@ -242,7 +242,7 @@ Findings P2 (Orders' side) and what is left of P1. Issue #315. Branch `fix/refus
 
 Run `dotnet test --project tests/Orders.Tests --filter-class "*PayTests"`. Expected: the new tests fail, the first with 500.
 
-- [ ] **Step 2: Failing tests for the deadline**
+- [x] **Step 2: Failing tests for the deadline**
 
 `PayTests`:
 - `Pay_sends_the_holds_deadline_as_payBy`: the create request's `payBy` equals the `expiresAt` of the stub's hold answer, to the microsecond, and the stored `ReservedUntil` equals both. **Fails today:** the body has no `payBy`.
@@ -252,11 +252,11 @@ Run `dotnet test --project tests/Orders.Tests --filter-class "*PayTests"`. Expec
 `SagaTests`, a pin that passes today and must keep passing (Review Focus 4):
 - `A_PaymentSucceeded_that_arrives_after_reservedUntil_still_asks_Inventory`: a `Paying` order whose `ReservedUntil` is set one minute into the past; publish `PaymentSucceeded`. Assert one `/confirm` request and the order `Completed` with the stub's copy number. Orders never decides lateness itself; Inventory does.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Expected: `dotnet test --project tests/Orders.Tests` passes. Commit: `fix(orders): a refused Pay frees the copy and closes the order; Pay sends the hold's deadline`.
 
-- [ ] **Step 4: Documents, pull request**
+- [x] **Step 4: Documents, pull request**
 
 - **ADR 0013, line 36:** replace "Orders sets the Checkout Session's expiry no later than the hold (Task 7)" with what is now true: Orders sends the hold's end as `payBy`, Payments refuses a session that would end after it (ADR 0014's amendment), and Orders then releases the copy and ends the order.
 - **ADR 0017, "Amendment, 2026-12":** a refused create is an outcome like the others: release first, then `Expired` or `Failed`; why release comes first (decision 4); why no new status (decision 5); that a failed first Pay can be retried while a 30 min 30 s session still fits, which is 14 min 30 s with today's numbers, and what the buyer gets after that. Say that 401 and 403 are still a 500 and why (question 4).
@@ -299,7 +299,7 @@ Finding P3. Issue #316. Branch `fix/late-confirm`. Lane I. Size M. Deeper walkth
 - **Lock order: unchanged** for confirm (the reservation row, then the edition row, then the reservation's update). One new cycle is possible and must be written into the comment and the ADR: the sweep is expiring **another** live reservation of the same buyer and edition (it holds that row and waits for the edition row) while the retake holds the edition row and its unique check waits for the sweep's uncommitted row ("the would-be inserter must wait", [Index Uniqueness Checks](https://www.postgresql.org/docs/current/index-unique-checks.html), ADR 0013's S3). PostgreSQL "automatically detects deadlock situations and resolves them by aborting one of the transactions involved" ([Deadlocks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)). An aborted sweep runs again on its next tick; an aborted confirm is a 500, which Orders' client turns into a transient failure (`ServiceCall.cs:36-41`), so the handler runs again and finds the settled state. Do not add a retry in Inventory.
 - **Metrics** (`NewStore.Inventory`): counter `inventory.confirms` with one tag, `outcome`: `confirmed`, `retaken`, `expired`, `released`, `not-found`. Histogram `inventory.confirm.lateness`, unit `s`, recorded for a confirm of a held reservation that arrives after `ExpiresAt`, whatever its outcome; buckets `[1, 5, 15, 60, 300, 900, 1800, 3600]`. They are the measurement question 2 asks for.
 
-- [ ] **Step 1: Failing tests for the rule**
+- [x] **Step 1: Failing tests for the rule**
 
 `LateConfirmTests` on `NoSweepFixture` (the background sweeper never ticks; a test calls `SweepAsync` itself, as `HoldTests` does at `:155-159`). Each test uses its own edition and only moves the clock forward.
 - `A_buyer_who_paid_in_time_gets_the_copy_when_the_confirm_arrives_after_the_sweep`: 3 copies; reserve; hold; advance 45 min + 1 s; sweep. First assert what the outage left: the reservation `Expired`, `CopiesLeft` 3. Then confirm. Assert 200, `CopyNumber` 1, the reservation `Confirmed`, `CopiesLeft` 2, `CopiesSold` 1, and one `CopyAssigned` row in the outbox. **Fails today:** 409 `reservation-expired` (`ReservationService.cs:103-104`), which is the review's Inventory-down scenario at the moment the confirm gets through.
@@ -312,7 +312,7 @@ Finding P3. Issue #316. Branch `fix/late-confirm`. Lane I. Size M. Deeper walkth
 
 Run `dotnet test --project tests/Inventory.Tests --filter-class "*LateConfirmTests"`. Expected: the first two fail with 409.
 
-- [ ] **Step 2: Failing tests for the races**
+- [x] **Step 2: Failing tests for the races**
 
 `LateConfirmTests`, on `ConditionalUpdateFixture` or with the sweep called by hand, as `LockOrderTests` does (`tests/Inventory.Tests/LockOrderTests.cs:19-58`):
 - `Late_confirms_and_the_sweep_at_once_end_confirmed_without_a_deadlock` (Review Focus 1): 50 copies, 50 buyers reserve and hold; advance 45 min + 1 s; 50 confirms against 5 sweeps, started together; 20 rounds. Assert every confirm answers `Confirmed`; 50 reservations `Confirmed`; `CopiesLeft` 0; `CopiesAssigned` 50; the copy numbers are 1 to 50, each once; no exception with SQLSTATE `40P01`. Whichever of the two reaches a row first, the copy ends with its buyer, because nobody else is reserving.
@@ -320,7 +320,7 @@ Run `dotnet test --project tests/Inventory.Tests --filter-class "*LateConfirmTes
 
 Expected: the first fails today (every confirm is `Expired`). The second passes today, with no late confirm winning, and must keep passing once some do: it is the guard on the new branch, not a failing test.
 
-- [ ] **Step 3: The two tests that pinned the old rule**
+- [x] **Step 3: The two tests that pinned the old rule**
 
 Change them in the same commit as the rule, and name them in the pull request under "what the owner agreed to in question 1":
 - `HoldTests.Held_reservation_expires_at_the_hard_limit` (`:37-54`): keep everything up to `CopiesLeft` 3 (the sweep still expires a hold at 45 minutes and returns the copy); remove its last three lines, the confirm that expected 409.
@@ -328,11 +328,11 @@ Change them in the same commit as the rule, and name them in the pull request un
 
 `LockOrderTests` and every test in `ReservationTests` stay as they are: their reservations were never held.
 
-- [ ] **Step 4: Implement**
+- [x] **Step 4: Implement**
 
 Expected: `dotnet test --project tests/Inventory.Tests` passes, 10 runs in a row for the two race tests. Commit: `fix(inventory): a late confirm of a held reservation takes the copy when it is still on the shelf`.
 
-- [ ] **Step 5: ADR 0013, ADR 0017, README, pull request**
+- [x] **Step 5: ADR 0013, ADR 0017, README, pull request**
 
 - **ADR 0013, "Amendment, 2026-12: a late confirm takes the copy that is still there":** the table above; that this replaces "a payment that succeeds at minute 46 is refused" with "is refused when the copy has gone"; why no payment time and no grace (decision 6, and the paragraph "P3's proposed fix" above); the yield rule (decision 7); the lock order with the one new cycle and how it ends; what the hold's 45 minutes still mean (the copy is guaranteed until then, and best effort after); the two instruments and question 2.
 - **ADR 0017, line 28:** the last sentence becomes: a payment whose confirm arrives after the hold ended gets the copy when it is still on the shelf; when it is gone, confirm answers 409 and the compensation is a refund.

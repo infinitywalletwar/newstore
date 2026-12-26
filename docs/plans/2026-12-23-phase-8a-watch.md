@@ -315,13 +315,13 @@ Issue #278. Branch `phase-8/reactions`. Lane M. Size M. Deeper walkthrough: this
 - **Metric:** counter `community.reactions`, tags `value` (like, dislike, none) and `outcome` (changed, unchanged, refused).
 - The dislike count is in `video_stats` only; it never leaves Community in 8a.
 
-- [ ] **Step 1: The first test is the burst (design, "not proven" row 1)**
+- [x] **Step 1: The first test is the burst (design, "not proven" row 1)**
 
 `ReactionBurstTests.A_thousand_users_like_one_video_at_once`: one public video; 1,000 users, each with its own token, send `PUT /videos/{id}/reaction` with `like` through the test server, all started together (`Task.WhenAll`). Assert: every answer is 204; `video_stats.likes` is exactly 1,000; `reactions` has 1,000 rows; today's `video_daily_stats.likes` is 1,000; no log line at Error (`LogCapture`). Then the same 1,000 send it again: `likes` is still 1,000. Record the wall time and the slowest answer in the pull request.
 
 Run it against an empty implementation: expected FAIL. If, once implemented, it fails with timeouts on the Mac, **stop**: the design's fallback is to count likes as views are counted (a buffer and a pass, with the row in `reactions` still written in a transaction), and that changes ADR 0041, so it goes to the owner.
 
-- [ ] **Step 2: Failing tests for the rules**
+- [x] **Step 2: Failing tests for the rules**
 
 `ReactionTests`:
 - `A_like_counts_once`, `The_same_like_twice_changes_nothing`, `Taking_a_like_back_lowers_the_count`, `Taking_back_nothing_changes_nothing`.
@@ -335,11 +335,11 @@ Run it against an empty implementation: expected FAIL. If, once implemented, it 
 
 `VideoMeTests`: `My_reaction_is_null_then_like_then_null`; `Another_users_reaction_is_not_mine`.
 
-- [ ] **Step 3: Implement, run**
+- [x] **Step 3: Implement, run**
 
 Expected: `dotnet test --project tests/Community.Tests` passes; the burst test passes 5 times in a row. Commit: `feat(community): like and dislike, counted once in the transaction that writes them`.
 
-- [ ] **Step 4: Pull request**
+- [x] **Step 4: Pull request**
 
 Walkthrough, step by step: the transaction of one like, with its SQL; what PostgreSQL does when 1,000 transactions want one row (link the documentation you rely on); the burst's numbers. A sequence diagram of two users liking at the same moment. Hands-on change for the owner: replace the difference with `count(*)` and run the burst. Interview questions: "How do you keep a counter right under concurrent writes, and what does it cost?"; "Why is this `PUT` and not `POST`, and what makes it safe to repeat?"; "When would you stop counting in the database?"
 
