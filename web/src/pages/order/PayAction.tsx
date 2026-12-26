@@ -24,7 +24,9 @@ import { Notice } from '../../ui/Notice';
  * same reason.
  *
  * The page holds the mutation (`OrderDetails`), not `PayAction`, because its message must outlive the button: a closed
- * order has no Pay, but the 409's title still says what became of the click.
+ * order has no Pay, but the 409's title still says what became of the click. `useMutation` keeps its observer in the
+ * calling component's state (`React.useState` in `@tanstack/react-query`'s `useMutation.ts`), and React discards a
+ * component's state when it stops rendering it (react.dev, "Preserving and Resetting State").
  */
 export function usePay(orderId: string) {
   const queryClient = useQueryClient();
@@ -40,25 +42,29 @@ export function usePay(orderId: string) {
 
 export type Pay = ReturnType<typeof usePay>;
 
-/** The Pay button of a `Reserved` order. */
+/** The Pay button of a `Reserved` order, and a failed Pay's title right under it. */
 export function PayAction({ pay, price }: { pay: Pay; price: number }) {
   // After a success the browser is on its way out: the button stays busy, so a second click cannot open a second
   // checkout before the provider's page replaces this one.
   const busy = pay.isPending || pay.isSuccess;
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-      <Button variant="primary" size="lg" data-testid="pay" loading={busy} onClick={() => pay.mutate()}>
-        Pay {formatPrice(price)}
-      </Button>
-      <p className="text-sm text-ink-muted">You pay on the payment provider&apos;s page, then come back here.</p>
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <Button variant="primary" size="lg" data-testid="pay" loading={busy} onClick={() => pay.mutate()}>
+          Pay {formatPrice(price)}
+        </Button>
+        <p className="text-sm text-ink-muted">You pay on the payment provider&apos;s page, then come back here.</p>
+      </div>
+      <PayError pay={pay} />
     </div>
   );
 }
 
 /**
- * The failed Pay's title, under what the order shows: Pay while it is still payable, the closed order's headline after
- * a 409 closed it. Nothing for a 401: the shell already says the session ended. A new Pay clears it while it is on its
- * way (the mutation is `pending` again).
+ * The failed Pay's title. Only three statuses show it: `Reserved` under Pay (`PayAction`), and `Failed` and `Expired`
+ * under their headline, where it says why the order closed. Any other status means the order moved on, and a title such
+ * as `order-busy`'s "Try again." or "The order is Completed." would contradict the page. Nothing for a 401: the shell
+ * already says the session ended. A new Pay clears it while it is on its way (the mutation is `pending` again).
  */
 export function PayError({ pay }: { pay: Pay }) {
   if (!pay.isError || isStatus(pay.error, 401)) {

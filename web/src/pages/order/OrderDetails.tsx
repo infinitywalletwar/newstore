@@ -47,7 +47,6 @@ export function OrderDetails({ order, refreshFailed, onRefresh, refreshing, time
             <OrderSteps status={order.status} />
           </div>
           <StatusBody order={order} pay={pay} />
-          <PayError pay={pay} />
           {refreshFailed && (
             <RefreshFailed polled={movesByItself(order.status)} onRetry={onRefresh} retrying={refreshing} />
           )}
@@ -120,17 +119,24 @@ function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
           {order.format === 'Dvd' && <ShipmentLine orderId={order.id} />}
         </>
       );
+    // A Pay that Orders refused with a 409 closes the order as one of these two; its title stays under the headline.
     case 'Expired':
       return (
-        <Headline title="The hold ended before the payment arrived.">
-          Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
-        </Headline>
+        <>
+          <Headline title="The hold ended before the payment arrived.">
+            Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
+          </Headline>
+          <PayError pay={pay} />
+        </>
       );
     case 'Failed':
       return (
-        <Headline title="The payment failed.">
-          Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
-        </Headline>
+        <>
+          <Headline title="The payment failed.">
+            Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
+          </Headline>
+          <PayError pay={pay} />
+        </>
       );
     case 'Refunding':
       return <Headline title="Your payment is being refunded.">{REFUND_REASON}</Headline>;

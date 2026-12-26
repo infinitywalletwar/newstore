@@ -259,6 +259,39 @@ describe('order page', () => {
     expect(api.calls(PAY)).toHaveLength(1);
   });
 
+  it.each<[OrderStatus, { type: string; title: string }, Order, () => Promise<HTMLElement>]>([
+    [
+      'Paying',
+      // Orders' answer while another request is changing the order (`Answer` in OrderEndpoints.cs).
+      { type: 'urn:newstore:problem:order-busy', title: 'The order is being changed by another request. Try again.' },
+      order({ status: 'Paying' }),
+      () => screen.findByRole('heading', { name: 'Waiting for the payment.' }),
+    ],
+    [
+      'Completed',
+      { type: 'urn:newstore:problem:order-closed', title: 'The order is Completed.' },
+      order({ status: 'Completed', copyNumber: 7 }),
+      () => screen.findByTestId('copy-number'),
+    ],
+  ])('Order_page_pay_drops_the_409s_title_once_the_order_has_moved_on: %s', async (_status, refusal, now, shown) => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    const { user, queryClient } = renderOrder();
+    const pay = await screen.findByTestId('pay');
+    api.on(PAY, problem(409, refusal));
+    api.on(ORDER, json(now));
+
+    await user.click(pay);
+    await shown();
+    // Until the mutation has settled, its title could not show yet; once it has, React gets one more turn to render.
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    await act(async () => {});
+
+    // The order moved on: "Try again" or "The order is Completed." would contradict what the page now shows.
+    expect(screen.queryByTestId('pay-error')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('Order_page_pay_offers_to_read_the_order_again_when_the_read_after_a_409_fails', async () => {
     const api = fakeApi();
     api.on(ORDER, json(order()));
