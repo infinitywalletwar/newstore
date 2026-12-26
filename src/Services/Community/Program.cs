@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using NewStore.Community;
 using NewStore.Community.Reactions;
 using NewStore.Community.Redis;
+using NewStore.Community.Subscriptions;
 using NewStore.Community.Videos;
 using NewStore.Contracts.Catalog;
 using NewStore.Messaging;
@@ -25,11 +26,12 @@ builder.AddMessaging<CommunityDbContext>(m => m
     .AddHandler<VideoSnapshot, VideoSnapshotHandler>(CatalogEvents.Topic)
     .AddHandler<ChannelSnapshot, ChannelSnapshotHandler>(CatalogEvents.Topic));
 builder.AddCommunityRedis();
-// Likes and dislikes, and the counters they move in the same transaction. The writer reads the time from TimeProvider, which
-// AddMessaging also registers when nothing else has.
+// Likes and dislikes, subscriptions, and the counters they move in the same transaction. The writers read the time from
+// TimeProvider, which AddMessaging also registers when nothing else has.
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ReactionWriter>();
 builder.Services.AddSingleton<ReactionMetrics>();
+builder.Services.AddScoped<SubscriptionWriter>();
 
 var app = builder.Build();
 
@@ -43,6 +45,7 @@ app.MapDefaultEndpoints();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapReactionEndpoints();
+app.MapSubscriptionEndpoints();
 
 app.Run();
 return 0;
