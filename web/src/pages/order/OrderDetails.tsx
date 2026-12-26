@@ -123,14 +123,14 @@ function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
           {order.format === 'Dvd' && <ShipmentLine orderId={order.id} />}
         </>
       );
-    // A Pay that Orders refused with a 409 closes the order as one of these two; its title stays under the headline.
+    // A Pay that Orders refused with a 409 closes the order as one of these two; that title stays under the headline.
     case 'Expired':
       return (
         <>
           <Headline title="The hold ended before the payment arrived.">
             Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
           </Headline>
-          <PayError pay={pay} />
+          <PayError pay={pay} closed />
         </>
       );
     case 'Failed':
@@ -139,7 +139,7 @@ function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
           <Headline title="The payment failed.">
             Start again from <TextLink to={`/videos/${order.videoId}`}>the video&apos;s page</TextLink>.
           </Headline>
-          <PayError pay={pay} />
+          <PayError pay={pay} closed />
         </>
       );
     case 'Refunding':

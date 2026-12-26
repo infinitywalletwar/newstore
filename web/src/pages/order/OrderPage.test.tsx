@@ -1,4 +1,4 @@
-import { defaultScheduler, notifyManager } from '@tanstack/react-query';
+import { defaultScheduler, notifyManager, onlineManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
@@ -294,6 +294,32 @@ describe('order page', () => {
     // The order moved on: "Try again" or "The order is Completed." would contradict what the page now shows.
     expect(screen.queryByTestId('pay-error')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Order_page_pay_keeps_a_503s_title_off_an_order_that_closed_later', async () => {
+    const api = fakeApi();
+    api.on(ORDER, json(order()));
+    api.on(
+      PAY,
+      problem(503, {
+        type: 'urn:newstore:problem:dependency-unavailable',
+        title: 'A service this order depends on is unavailable. Try again.',
+      }),
+    );
+    const { user } = renderOrder();
+    await user.click(await screen.findByTestId('pay'));
+    expect(await screen.findByTestId('pay-error')).toBeInTheDocument();
+
+    // The network comes back after the hold ran out: TanStack Query reads the stale order again, and it is Expired.
+    api.on(ORDER, json(order({ status: 'Expired' })));
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+
+    expect(await screen.findByRole('heading', { name: 'The hold ended before the payment arrived.' })).toBeInTheDocument();
+    // The 503 said "Try again", and there is no Pay to press: only a 409 explains why an order closed.
+    expect(screen.queryByTestId('pay-error')).toBeNull();
   });
 
   it('Order_page_pay_offers_to_read_the_order_again_when_the_read_after_a_409_fails', async () => {

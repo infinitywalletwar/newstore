@@ -62,12 +62,14 @@ export function PayAction({ pay, price }: { pay: Pay; price: number }) {
 
 /**
  * The failed Pay's title. Only three statuses show it: `Reserved` under Pay (`PayAction`), and `Failed` and `Expired`
- * under their headline, where it says why the order closed. Any other status means the order moved on, and a title such
- * as `order-busy`'s "Try again." or "The order is Completed." would contradict the page. Nothing for a 401: the shell
- * already says the session ended. A new Pay clears it while it is on its way (the mutation is `pending` again).
+ * under their headline (`closed`), where only a 409's title shows, because it says why Orders closed the order. Another
+ * failure there (a 503's "Try again.", no answer) happened while the order was payable, and a later read (a reconnect)
+ * found it closed for some other reason. Any other status means the order moved on, and a title such as `order-busy`'s
+ * "Try again." or "The order is Completed." would contradict the page. Nothing for a 401: the shell already says the
+ * session ended. A new Pay clears it while it is on its way (the mutation is `pending` again).
  */
-export function PayError({ pay }: { pay: Pay }) {
-  if (!pay.isError || isStatus(pay.error, 401)) {
+export function PayError({ pay, closed = false }: { pay: Pay; closed?: boolean }) {
+  if (!pay.isError || isStatus(pay.error, 401) || (closed && !isStatus(pay.error, 409))) {
     return null;
   }
   return (
