@@ -190,8 +190,10 @@ public sealed class ViewTests(ViewsAppFactory factory, PostgresServer postgres, 
     /// <summary>
     /// The call waits for Redis at most as long as the app's client lets it: a command is given up after <c>AsyncTimeout</c>, and
     /// the client looks for commands past it on each heartbeat ("A heartbeat includes: Evaluating if any messages have timed
-    /// out", <c>ConfigurationOptions.HeartbeatInterval</c>, StackExchange.Redis 2.7.27). The test reads both from the app's own
-    /// connection and allows one second more for a busy machine.
+    /// out", <c>ConfigurationOptions.HeartbeatInterval</c>, StackExchange.Redis 2.7.27). <c>AsyncTimeout</c> is read from the app's
+    /// own connection, whose configuration text carries it. The heartbeat interval is not in that text, so the test takes the
+    /// library's default ("This defaults to 1000 milliseconds"), which the app does not change (<c>RedisExtensions.cs:30-35</c>);
+    /// if the app ever sets it, the limit here must use the app's value. One second more is for a busy machine.
     /// </summary>
     [Fact]
     public async Task Redis_down_answers_202_and_drops_the_view()
@@ -204,8 +206,9 @@ public sealed class ViewTests(ViewsAppFactory factory, PostgresServer postgres, 
         // A first view while Redis is up, so the app's connection has been made before Redis goes.
         (await client.PostViewAsync(video, key: ViewApi.NewKey())).Dispose();
         Assert.Equal(1, await app.PendingAsync(video));
-        var redisOptions = ConfigurationOptions.Parse(app.Services.GetRequiredService<IConnectionMultiplexer>().Configuration);
-        var limit = TimeSpan.FromMilliseconds(redisOptions.AsyncTimeout) + redisOptions.HeartbeatInterval + TimeSpan.FromSeconds(1);
+        var asyncTimeout = ConfigurationOptions.Parse(app.Services.GetRequiredService<IConnectionMultiplexer>().Configuration).AsyncTimeout;
+        var defaultHeartbeat = new ConfigurationOptions().HeartbeatInterval;
+        var limit = TimeSpan.FromMilliseconds(asyncTimeout) + defaultHeartbeat + TimeSpan.FromSeconds(1);
         await app.Redis.StopAsync(Ct);
         using var recorder = new MetricRecorder("NewStore.Community");
 
