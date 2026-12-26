@@ -1,4 +1,9 @@
+using System.Diagnostics;
+
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+
+using StackExchange.Redis;
 
 namespace NewStore.Community.Tests;
 
@@ -96,6 +101,44 @@ public sealed class ViewTests(ViewsAppFactory factory, PostgresServer postgres, 
         Assert.Equal(1, await factory.PendingAsync(video));
     }
 
+    /// <summary>
+    /// The viewer is the token's <c>sub</c> only when the call carries a valid token. A token that expired an hour ago, or one whose
+    /// signature belongs to another token, leaves the call anonymous: the endpoint allows anonymous callers, so it still answers
+    /// 202, and the gateway's key decides, or nobody does.
+    /// </summary>
+    [Theory]
+    [InlineData("expired", true)]
+    [InlineData("expired", false)]
+    [InlineData("forged", true)]
+    [InlineData("forged", false)]
+    public async Task A_token_that_is_not_valid_leaves_the_viewer_to_the_header(string token, bool withKey)
+    {
+        var video = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var viewer = new Viewer(id, token == "expired"
+            ? TestTokens.User(id, "community", lifetime: TimeSpan.FromHours(-1))
+            : Forged(TestTokens.User(id, "community")));
+        var key = withKey ? ViewApi.NewKey() : null;
+        using var client = factory.CreateClient();
+        using var recorder = new MetricRecorder("NewStore.Community");
+
+        using var response = await client.PostViewAsync(video, viewer, key);
+
+        await response.AssertAcceptedAsync();
+        Assert.False(await factory.Redis().KeyExistsAsync(ViewApi.MemoryKey(video, id.ToString())));
+        if (key is not null)
+        {
+            Assert.True(await factory.Redis().KeyExistsAsync(ViewApi.MemoryKey(video, key)));
+            Assert.Equal(1, await factory.PendingAsync(video));
+            Assert.Equal(["counted"], Outcomes(recorder));
+        }
+        else
+        {
+            Assert.Null(await factory.PendingAsync(video));
+            Assert.Equal(["dropped"], Outcomes(recorder));
+        }
+    }
+
     [Fact]
     public async Task An_anonymous_viewer_is_the_gateways_key()
     {
@@ -144,27 +187,47 @@ public sealed class ViewTests(ViewsAppFactory factory, PostgresServer postgres, 
         Assert.Equal(["dropped"], Outcomes(recorder));
     }
 
+    /// <summary>
+    /// The call waits for Redis at most as long as the app's client lets it: a command is given up after <c>AsyncTimeout</c>, and
+    /// the client looks for commands past it on each heartbeat ("A heartbeat includes: Evaluating if any messages have timed
+    /// out", <c>ConfigurationOptions.HeartbeatInterval</c>, StackExchange.Redis 2.7.27). The test reads both from the app's own
+    /// connection and allows one second more for a busy machine.
+    /// </summary>
     [Fact]
     public async Task Redis_down_answers_202_and_drops_the_view()
     {
-        // An app of its own, so the test stops only the Redis container it started.
-        await using var app = new CommunityAppFactory(postgres, kafka);
+        // An app of its own, so the test stops only the Redis container it started; on the test clock, so its flush stays still.
+        await using var app = new ViewsAppFactory(postgres, kafka);
         await app.InitializeAsync();
         using var client = app.CreateClient();
         var video = Guid.NewGuid();
         // A first view while Redis is up, so the app's connection has been made before Redis goes.
         (await client.PostViewAsync(video, key: ViewApi.NewKey())).Dispose();
         Assert.Equal(1, await app.PendingAsync(video));
+        var redisOptions = ConfigurationOptions.Parse(app.Services.GetRequiredService<IConnectionMultiplexer>().Configuration);
+        var limit = TimeSpan.FromMilliseconds(redisOptions.AsyncTimeout) + redisOptions.HeartbeatInterval + TimeSpan.FromSeconds(1);
         await app.Redis.StopAsync(Ct);
         using var recorder = new MetricRecorder("NewStore.Community");
 
+        var waited = Stopwatch.StartNew();
         using var response = await client.PostViewAsync(video, key: ViewApi.NewKey());
+        waited.Stop();
 
         await response.AssertAcceptedAsync();
         Assert.Equal(["dropped"], Outcomes(recorder));
+        TestContext.Current.TestOutputHelper?.WriteLine($"The call with Redis down took {waited.ElapsedMilliseconds} ms; the limit is {limit.TotalMilliseconds} ms.");
+        Assert.True(waited.Elapsed < limit, $"The call with Redis down took {waited.Elapsed.TotalMilliseconds:F0} ms; the limit is {limit.TotalMilliseconds:F0} ms.");
         // Readiness answers 200: Redis is a Degraded check, never an Unhealthy one (ADR 0039).
         await app.Services.WaitForCheckAsync("redis", HealthStatus.Degraded);
         await client.WaitForReadinessAsync(HealthStatus.Degraded);
+    }
+
+    /// <summary>The token's header and claims with another token's signature: well formed, signed by the test key, and not valid.</summary>
+    private static string Forged(string token)
+    {
+        var other = TestTokens.User(Guid.NewGuid(), "community").Split('.');
+        var parts = token.Split('.');
+        return $"{parts[0]}.{parts[1]}.{other[2]}";
     }
 
     /// <summary>The <c>outcome</c> of every view this test's calls recorded, in order.</summary>
