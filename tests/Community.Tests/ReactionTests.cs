@@ -10,6 +10,7 @@ namespace NewStore.Community.Tests;
 /// The rules of a like and a dislike: a counter moves by the difference the write made, in the transaction that writes the row,
 /// and only for a public video. Every test makes its own video and users, so it sees only its own rows.
 /// </summary>
+[Collection(ReactionsCollectionDefinition.Name)]
 public sealed class ReactionTests(CommunityAppFactory factory) : IClassFixture<CommunityAppFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

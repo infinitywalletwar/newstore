@@ -11,6 +11,7 @@ namespace NewStore.Community.Tests;
 /// The design's first unproven assumption: one hot <c>video_stats</c> row takes 1,000 like transactions in a burst without a
 /// timeout. Every request goes through the test server and Community's own pool, as a burst behind the gateway would.
 /// </summary>
+[Collection(ReactionsCollectionDefinition.Name)]
 public sealed class ReactionBurstTests(CommunityAppFactory factory) : IClassFixture<CommunityAppFactory>
 {
     private const int Users = 1_000;

@@ -1,6 +1,7 @@
 namespace NewStore.Community.Tests;
 
 /// <summary><c>GET /videos/{id}/me</c>: what the signed-in user has done to one video, read from their own row only.</summary>
+[Collection(ReactionsCollectionDefinition.Name)]
 public sealed class VideoMeTests(CommunityAppFactory factory) : IClassFixture<CommunityAppFactory>
 {
     [Fact]
