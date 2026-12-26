@@ -192,6 +192,8 @@ describe('order page', () => {
     expect(error).toHaveTextContent('The hold has ended.');
     expect(error).toHaveAttribute('role', 'alert');
     expect(screen.getByTestId('pay')).toBeEnabled();
+    // Every 409 reads the order again, whatever its type, a 409 without one included: here it is still Reserved.
+    expect(api.calls(ORDER)).toHaveLength(2);
 
     // Trying again clears the old message while the new call is on its way.
     const again = api.hold(PAY);
