@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 
 using NewStore.Community.Reactions;
 
@@ -100,13 +102,22 @@ public sealed class ReactionTests(CommunityAppFactory factory) : IClassFixture<C
         var video = await factory.VideoAsync();
         var viewer = Viewer.New();
         using var client = factory.CreateClient();
+        (await client.PutReactionAsync(viewer, video, "like")).Dispose();
 
-        // Two tabs: a like and a dislike sent together, 50 times. The row ends as whichever committed last, and the counters must
-        // say the same thing after every round.
+        // Two tabs: a like and a dislike sent together, 50 times. In every round the test holds the user's row until both wait for
+        // it, so the two overlap: the second writes after the first has committed, and a difference taken from a value read before
+        // that commit would leave the counters apart from the row. Which one commits last is the scheduler's choice; that the
+        // counters match the row is certain.
         for (var round = 0; round < 50; round++)
         {
-            var answers = await Task.WhenAll(
-                client.PutReactionAsync(viewer, video, "like"), client.PutReactionAsync(viewer, video, "dislike"));
+            Task<HttpResponseMessage>[] requests;
+            await using (var held = await RowLock.TakeAsync(factory, viewer.Id, video))
+            {
+                requests = [client.PutReactionAsync(viewer, video, "like"), client.PutReactionAsync(viewer, video, "dislike")];
+                await held.WaitUntilWaitedForAsync(requests);
+            }
+
+            var answers = await Task.WhenAll(requests);
             Assert.All(answers, answer => Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode));
             Array.ForEach(answers, answer => answer.Dispose());
 
@@ -121,17 +132,20 @@ public sealed class ReactionTests(CommunityAppFactory factory) : IClassFixture<C
     public async Task A_counter_never_goes_below_zero()
     {
         var video = await factory.VideoAsync();
-        var viewer = Viewer.New();
+        var (stays, leaves) = (Viewer.New(), Viewer.New());
         using var client = factory.CreateClient();
-        (await client.PutReactionAsync(viewer, video, "like")).Dispose();
+        (await client.PutReactionAsync(stays, video, "like")).Dispose();
+        (await client.PutReactionAsync(leaves, video, "like")).Dispose();
 
-        // Twenty takebacks of one like at once: only the one that deleted the row may lower the count.
-        var answers = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => client.DeleteReactionAsync(viewer, video)));
+        // Twenty takebacks of one like at once: only the one that deleted the row may lower the count. The other user's like keeps
+        // the right answer at 1, so a count that went past 0 and was held there would show as 0.
+        var answers = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => client.DeleteReactionAsync(leaves, video)));
 
         Assert.All(answers, answer => Assert.Equal(HttpStatusCode.NoContent, answer.StatusCode));
         Array.ForEach(answers, answer => answer.Dispose());
-        Assert.Equal((0L, 0L), await LikesAndDislikesAsync(video));
-        Assert.Empty(await factory.ReactionsAsync(video));
+        Assert.Equal((1L, 0L), await LikesAndDislikesAsync(video));
+        Assert.Equal((1L, 0L), await DailyLikesAndDislikesAsync(video));
+        Assert.Equal(stays.Id, Assert.Single(await factory.ReactionsAsync(video)).UserId);
     }
 
     [Fact]
@@ -238,5 +252,57 @@ public sealed class ReactionTests(CommunityAppFactory factory) : IClassFixture<C
     {
         var days = await factory.DailyStatsAsync(video);
         return (days.Sum(d => d.Likes), days.Sum(d => d.Dislikes));
+    }
+
+    /// <summary>
+    /// Holds a user's <c>reactions</c> row with <c>SELECT … FOR UPDATE</c>, in a transaction on a connection of its own, until it is
+    /// disposed, which rolls the transaction back. A request's upsert of that row waits for it.
+    /// </summary>
+    private sealed class RowLock(AsyncServiceScope scope, CommunityDbContext db, IDbContextTransaction transaction) : IAsyncDisposable
+    {
+        public static async Task<RowLock> TakeAsync(CommunityAppFactory factory, Guid userId, Guid videoId)
+        {
+            var scope = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
+            var transaction = await db.Database.BeginTransactionAsync(Ct);
+            await db.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM reactions WHERE user_id = {userId} AND video_id = {videoId} FOR UPDATE", Ct);
+            return new RowLock(scope, db, transaction);
+        }
+
+        /// <summary>
+        /// Returns once every one of <paramref name="requests"/> waits in its upsert, and fails if one answers first. The first waits
+        /// for this transaction; the second waits behind the first, so <c>pg_blocking_pids(pid)</c>, which lists the sessions that
+        /// block <c>pid</c>, names the first one for it. Only this transaction holds the row, so an upsert blocked by anyone is
+        /// waiting for it. This session's transaction stays open, and PostgreSQL keeps one snapshot of the activity statistics per
+        /// transaction, so each look clears it first, as Payments' tests do.
+        /// </summary>
+        public async Task WaitUntilWaitedForAsync(Task<HttpResponseMessage>[] requests)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (true)
+            {
+                Assert.DoesNotContain(requests, request => request.IsCompleted);
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()", Ct);
+                var waiting = await db.Database.SqlQuery<int>(
+                    $"""
+                    SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                    WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE '%INSERT INTO reactions%'
+                    """).SingleAsync(Ct);
+                if (waiting == requests.Length)
+                {
+                    return;
+                }
+
+                Assert.True(DateTime.UtcNow < deadline, $"{waiting} of {requests.Length} requests waited for the row within 30 seconds.");
+                await Task.Delay(TimeSpan.FromMilliseconds(10), Ct);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await transaction.DisposeAsync();
+            await scope.DisposeAsync();
+        }
     }
 }
