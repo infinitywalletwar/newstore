@@ -68,6 +68,19 @@ public class ClientTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task A_lookup_answered_400_401_or_403_throws_an_HttpRequestException_with_that_status(HttpStatusCode status)
+    {
+        // As every call of the client: a bug in Orders or in the setup, not a transient failure and not an answer for the buyer.
+        var thrown = await Assert.ThrowsAsync<HttpRequestException>(
+            () => InventoryThatAnswers(status).FindLiveAsync(Guid.NewGuid(), Guid.NewGuid(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(status, thrown.StatusCode);
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.MethodNotAllowed)]
     public async Task A_lookup_answered_404_or_405_finds_nothing(HttpStatusCode status)

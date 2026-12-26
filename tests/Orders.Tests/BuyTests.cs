@@ -433,6 +433,26 @@ public class BuyTests
         Assert.Equal(0, await CountOrdersAsync(buyer));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task A_lookup_answered_400_401_or_403_is_a_500_from_buy_and_keeps_no_order(HttpStatusCode status)
+    {
+        var buyer = Guid.NewGuid();
+        var edition = Guid.NewGuid();
+        _fixture.Inventory.Reserve = _ => AlreadyHolding();
+        _fixture.Inventory.Live = _ => new HttpResponseMessage(status);
+
+        var response = await BuyAsync(buyer, edition);
+
+        // A fault in Orders or in the setup (its request, its credentials, the realm), as for every other call to Inventory: a 500
+        // an operator sees, not a 503 that asks the buyer to try again. The lookup is a read, so nothing is left to give back.
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Single(_fixture.Inventory.LookupsFor(edition));
+        Assert.Equal(0, await CountOrdersAsync(buyer));
+    }
+
     [Fact]
     public async Task Two_clicks_that_adopt_one_reservation_end_with_one_order()
     {

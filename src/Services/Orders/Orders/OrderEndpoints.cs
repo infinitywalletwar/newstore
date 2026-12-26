@@ -69,9 +69,10 @@ public static class OrderEndpoints
         {
             if (rejected.Type != Problems.Type("already-holding"))
             {
-                // Sold out, sale ended, no such edition: the buyer sees Inventory's answer, and no order is kept. A buyer whose
-                // lost reservation took the last copy is told sold-out here too, because a reserve that takes no copy never meets
-                // the (edition, buyer) index (ADR 0017, amendment of 2026-12, "What it does not cover yet").
+                // Sold out, sale ended, no such edition: the buyer sees Inventory's answer, and no order is kept. A buyer who holds a
+                // reservation an earlier Buy lost is told sold-out here too when the edition has no copy left at this retry, whichever
+                // copy it took: a reserve that takes no copy never meets the (edition, buyer) index. Issue #326 is to change that
+                // answer in Inventory (ADR 0017, amendment of 2026-12, "What it does not cover yet").
                 return Problems.Passed(rejected.StatusCode, rejected.Type, rejected.Title);
             }
 
@@ -143,8 +144,12 @@ public static class OrderEndpoints
             // reservation without an order. A crash between the reserve and this save still leaves one; the buyer's next Buy adopts it.
             await db.SaveChangesAsync(CancellationToken.None);
         }
-        catch (DbUpdateException ex) when (IsUniqueViolationOnOrders(ex))
+        catch (DbUpdateException ex) when (IsReservationAlreadyOrdered(ex))
         {
+            // The failed insert leaves this order tracked as Added. Detached, it cannot be sent again by a later save in this
+            // request, which would fail on the same index.
+            db.Entry(order).State = EntityState.Detached;
+
             // Another Buy of this buyer recorded this reservation first: both adopted it, or one adopted it while this one waited
             // for its 201. Answer with that order, found as the open-order check finds it.
             return await FindOpenOrderAsync(db, buyer, request.EditionId, now, ct) is { } first
@@ -158,13 +163,19 @@ public static class OrderEndpoints
         return Results.Created($"/orders/{order.Id}", OrderResponse.From(order));
     }
 
+    /// <summary>The name migration <c>UniqueReservation</c> gives the unique index on <c>orders.reservation_id</c>.</summary>
+    private const string ReservationIndex = "ix_orders_reservation_id";
+
     /// <summary>
-    /// True when the insert broke a unique constraint of <c>orders</c>, recognised as Inventory recognises one on
-    /// <c>reservations</c> (<c>ReserveSupport.IsReservationConflict</c>). The order's id is new, so it is
-    /// <c>ix_orders_reservation_id</c>: the reservation already belongs to an order.
+    /// True when the insert broke <see cref="ReservationIndex"/>: the reservation already belongs to an order. Recognised as
+    /// Inventory recognises a conflict on <c>reservations</c> (<c>ReserveSupport.IsReservationConflict</c>), and by the
+    /// constraint's name as well, so a unique index that a later migration adds to <c>orders</c> is not taken for this one.
     /// </summary>
-    private static bool IsUniqueViolationOnOrders(DbUpdateException ex) =>
-        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "orders" };
+    private static bool IsReservationAlreadyOrdered(DbUpdateException ex) =>
+        ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation, TableName: "orders", ConstraintName: ReservationIndex,
+        };
 
     private const int MaxAddressLength = 200;
 
