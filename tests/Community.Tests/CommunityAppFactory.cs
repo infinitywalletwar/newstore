@@ -21,7 +21,10 @@ public sealed class CommunityAppFactory(PostgresServer postgres, KafkaServer kaf
     // The tag tests/Catalog.Tests/RedisCatalogAppFactory.cs passes.
     private readonly RedisContainer _redis = new RedisBuilder("redis:8.10.3").Build();
 
-    /// <summary>Every log record the app writes, whatever the configured log levels.</summary>
+    /// <summary>
+    /// Every log record the app writes at the levels its configuration lets through: <c>Logging:LogLevel</c> in appsettings.json
+    /// (Information, and Warning for <c>Microsoft.AspNetCore</c>) names no provider, so it applies to this one too.
+    /// </summary>
     public LogCapture Logs { get; } = new();
 
     public async ValueTask InitializeAsync()

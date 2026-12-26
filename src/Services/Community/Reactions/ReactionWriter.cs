@@ -23,13 +23,14 @@ public sealed class ReactionWriter(CommunityDbContext db, TimeProvider time)
     public async Task<ReactionOutcome> WriteAsync(Guid userId, Guid videoId, short? value, CancellationToken cancellationToken)
     {
         // The public rule, read by its one copy. The statements below are SQL and take only the id this check approved, so they
-        // never repeat the rule's literals (Video.IsPublic). A snapshot that hides the video after this read lets this one write
-        // land; the video then answers 404 to the next one.
+        // never repeat the rule's literals (Video.IsPublic). Nothing locks the video row, so a snapshot that hides the video after
+        // this read stops no write already past it: every like past its check by then lands, and the next check answers 404.
         if (!await db.Videos.Where(Video.IsPublic).AnyAsync(v => v.VideoId == videoId, cancellationToken))
         {
             return ReactionOutcome.NotPublic;
         }
 
+        // The request's start: updated_at, changed_at and the day come from it, before the waits for a connection and for the row.
         var now = time.GetUtcNow();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 

@@ -20,7 +20,12 @@ public sealed class VideoStatsRow
 
     public long RatingSum { get; init; }
 
-    /// <summary>When a counter last changed; null means nothing to publish. Every write that changes a counter sets it.</summary>
+    /// <summary>
+    /// Set by every write that changes a counter; null means nothing to publish. The value is the time the request that wrote it
+    /// started, read before it waited for a connection and for this row's lock, so a later commit can write an earlier time. A flag,
+    /// not a clock: a reader must not take it for the last change's time, nor clear it by comparing times. Clear it under the row's
+    /// lock, in the transaction that read the counters.
+    /// </summary>
     public DateTimeOffset? ChangedAt { get; init; }
 
     /// <summary>The version of the last stats published for this video; 0 before the first.</summary>
