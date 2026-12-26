@@ -115,8 +115,9 @@ public static class ViewFlush
     /// <list type="number">
     /// <item>Insert the rows the batch needs and the table lacks, <c>ON CONFLICT DO NOTHING</c>. A row this inserts stays
     /// uncommitted, so no other transaction's read sees it until the commit, and an insert of the same key by another transaction
-    /// waits for this one. PostgreSQL documents no lock that <c>DO NOTHING</c> takes on a row that is there; the insert may
-    /// wait for another transaction that is inserting or changing that key
+    /// waits for this one. PostgreSQL documents no lock that <c>DO NOTHING</c> takes on a row that is there; measured on the
+    /// tests' postgres:18.6, it went past a row another transaction held <c>FOR UPDATE</c>, a mode that blocks every row lock, so
+    /// it takes none. The insert may wait for another transaction that is inserting or changing that key
     /// (https://www.postgresql.org/docs/18/index-unique-checks.html).</item>
     /// <item>Lock every row of the batch, ascending: now every one exists, and no other transaction can add one of these keys
     /// before this pass ends.</item>
