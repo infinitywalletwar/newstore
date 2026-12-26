@@ -421,6 +421,26 @@ public class PayTests
     }
 
     [Fact]
+    public async Task A_retried_Pay_sends_the_same_payBy()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        _fixture.Payments.Create = _ => StubReplies.Unavailable();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await PayAsync(buyer, order.Id)).StatusCode);
+
+        // Payments is back. The retry holds again, and a second hold answers the first one's end, so every create of the order
+        // carries one deadline: what lets Payments promise that one refusal means every later create is refused too.
+        _fixture.Payments.Reset();
+        Assert.Equal(HttpStatusCode.OK, (await PayAsync(buyer, order.Id)).StatusCode);
+
+        var payBys = _fixture.Payments.CreatesFor(order.Id)
+            .Select(r => StubReplies.Body(r).GetProperty("payBy").GetDateTimeOffset()).ToList();
+        Assert.True(payBys.Count >= 2, $"Expected the failed create and the retry, got {payBys.Count} create(s).");
+        Assert.Single(payBys.Distinct());
+        Assert.Equal(payBys[0], (await _fixture.GetOrderAsync(order.Id)).ReservedUntil);
+    }
+
+    [Fact]
     public async Task A_pay_that_no_session_fits_expires_the_order_and_frees_the_copy()
     {
         var buyer = Guid.NewGuid();

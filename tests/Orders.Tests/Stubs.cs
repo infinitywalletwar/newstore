@@ -78,12 +78,14 @@ internal sealed class CallLog
 
 /// <summary>
 /// Stands in for Inventory's reservation endpoints. The defaults behave like Inventory (ADR 0013): a first reserve is 201 and a repeat
-/// of the same id is 200 <c>Pending</c>; hold and confirm answer 200; confirm repeats give the same copy number; release is 204. A
-/// test replaces one delegate to change the answer. The stub sits below the resilience handler, so it sees every retry.
+/// of the same id is 200 <c>Pending</c>; hold and confirm answer 200; a repeated hold answers the first hold's deadline, which Inventory
+/// moves once (ADR 0013); confirm repeats give the same copy number; release is 204. A test replaces one delegate to change the
+/// answer. The stub sits below the resilience handler, so it sees every retry.
 /// </summary>
 internal sealed class InventoryStub
 {
     private readonly ConcurrentDictionary<Guid, int> _copies = new();
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _holdEnds = new();
     private readonly ConcurrentDictionary<Guid, (Guid EditionId, Guid BuyerId)> _reserved = new();
     private int _nextCopy;
 
@@ -130,7 +132,12 @@ internal sealed class InventoryStub
             var first = _reserved.TryAdd(id, (edition, buyer));
             return StubReplies.Json(first ? HttpStatusCode.Created : HttpStatusCode.OK, Reservation(id, edition, buyer, "Pending", null));
         };
-        Hold = r => StubReplies.Json(HttpStatusCode.OK, Reservation(StubReplies.IdAfter(r, "reservations"), Guid.Empty, Guid.Empty, "Held", null, held: true));
+        Hold = r =>
+        {
+            var id = StubReplies.IdAfter(r, "reservations");
+            var end = _holdEnds.GetOrAdd(id, _ => WholeMicrosecond(DateTimeOffset.UtcNow.AddMinutes(45)));
+            return StubReplies.Json(HttpStatusCode.OK, Reservation(id, Guid.Empty, Guid.Empty, "Held", null, end));
+        };
         Confirm = r =>
         {
             var id = StubReplies.IdAfter(r, "reservations");
@@ -140,7 +147,8 @@ internal sealed class InventoryStub
         Release = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
-    private object Reservation(Guid id, Guid editionId, Guid buyerId, string status, int? copyNumber, bool held = false) => new
+    private object Reservation(
+        Guid id, Guid editionId, Guid buyerId, string status, int? copyNumber, DateTimeOffset? expiresAt = null) => new
     {
         id,
         editionId,
@@ -150,7 +158,7 @@ internal sealed class InventoryStub
         price = Price,
         status,
         reservedAt = WholeMicrosecond(DateTimeOffset.UtcNow),
-        expiresAt = WholeMicrosecond(DateTimeOffset.UtcNow.AddMinutes(held ? 45 : 10)),
+        expiresAt = expiresAt ?? WholeMicrosecond(DateTimeOffset.UtcNow.AddMinutes(10)),
         copyNumber,
     };
 
