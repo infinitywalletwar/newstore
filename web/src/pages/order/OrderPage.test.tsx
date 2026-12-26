@@ -317,7 +317,9 @@ describe('order page', () => {
       onlineManager.setOnline(true);
     });
 
-    expect(await screen.findByRole('heading', { name: 'The hold ended before the payment arrived.' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'The hold ended before the payment arrived.' }),
+    ).toBeInTheDocument();
     // The 503 said "Try again", and there is no Pay to press: only a 409 explains why an order closed.
     expect(screen.queryByTestId('pay-error')).toBeNull();
   });
