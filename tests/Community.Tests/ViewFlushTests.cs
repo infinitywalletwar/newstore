@@ -125,6 +125,31 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
         Assert.False(await BufferHoldsAnythingAsync());
     }
 
+    /// <summary>
+    /// A Redis that restarts from a snapshot (Compose's takes them) brings back <c>views:pending</c> as it was when the snapshot
+    /// was saved, though a pass has applied and deleted it since. <c>DUMP</c> serialises a key "in the same format used by RDB"
+    /// and <c>RESTORE</c> makes the key again from it (https://redis.io/docs/latest/commands/dump/), so the test saves the buffer
+    /// before a pass and puts it back after, as the restart would.
+    /// </summary>
+    [Fact]
+    public async Task A_buffer_that_comes_back_from_an_older_snapshot_is_not_counted_twice()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 3);
+        var snapshot = await factory.Redis().KeyDumpAsync("views:pending");
+        Assert.NotNull(snapshot);
+        var flushedAt = await TickAsync();
+        Assert.Equal(3, await ViewsAsync(video));
+
+        await factory.Redis().KeyRestoreAsync("views:pending", snapshot);
+        await TickAsync();
+
+        Assert.Equal(3, await ViewsAsync(video));
+        Assert.Equal(3, await DailyViewsAsync(video, flushedAt));
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
     [Fact]
     public async Task Two_hosts_flush_one_buffer_once()
     {

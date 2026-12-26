@@ -26,12 +26,13 @@ public readonly record struct ViewFlushResult(ViewFlushOutcome Outcome, int Vide
 /// <summary>
 /// One pass of the view flush (ADR 0041), on a static type so the loop and a reader of the code see one place.
 /// <list type="number">
-/// <item>Take the batch from Redis: the one an earlier pass left, or the pending counts under a new id. Nothing pending, nothing
-/// else happens.</item>
+/// <item>Take the batch from Redis: the one an earlier pass left, or the pending counts, renamed with the id their buffer was
+/// made with. Nothing pending, nothing else happens.</item>
 /// <item>In one PostgreSQL transaction: the flush's advisory lock, so one copy writes at a time; the batch's id into
 /// <c>view_flushes</c>; the views of its public videos into <c>video_stats</c>, then into today's <c>video_daily_stats</c>.</item>
-/// <item>After the commit, clear the batch in Redis. A crash before the clear leaves the batch there with its id; the next pass
-/// finds the id committed and only clears it, so no count is added twice.</item>
+/// <item>After the commit, clear the batch in Redis. A crash before the clear leaves the batch there with its id, and a Redis that
+/// comes back from an older snapshot brings back the buffer or the batch with theirs; either way the next pass finds the id
+/// committed and only clears it, so no count is added twice.</item>
 /// </list>
 /// </summary>
 public static class ViewFlush
@@ -42,7 +43,7 @@ public static class ViewFlush
         ArgumentNullException.ThrowIfNull(buffer);
 
         // Before the lock: the take is one atomic script, so two copies that take at once get the same batch and the same id, and
-        // a pass with nothing to do sends PostgreSQL nothing.
+        // a pass with nothing to do sends PostgreSQL nothing. The new id names only a buffer that has none.
         var batch = await buffer.TakeAsync(Guid.CreateVersion7(now));
         if (batch is null)
         {

@@ -4,11 +4,12 @@ namespace NewStore.Community.Views;
 
 /// <summary>
 /// The Redis side of views (ADR 0041): each viewer's 30-minute memory of a video, <c>view:{video}:{viewer}</c>, and the counts
-/// that wait for the flush, the hash <c>views:pending</c> with one field per video. A view never touches PostgreSQL here. The flush
-/// takes the pending counts as one batch, <c>views:flushing</c>: the same hash under another name, with the batch's id in its field
-/// <c>id</c>, until the pass that applied it clears it.
+/// that wait for the flush, the hash <c>views:pending</c> with one field per video and the field <c>id</c>, the buffer's flush id,
+/// set when the hash is made. A view never touches PostgreSQL here. The flush renames the buffer to <c>views:flushing</c>, its
+/// batch, and the id goes with it into PostgreSQL. So a copy of the buffer that comes back from a Redis snapshot after it was
+/// applied carries the id PostgreSQL already holds, and is deleted without being counted again.
 /// </summary>
-public sealed class ViewBuffer(IConnectionMultiplexer redis)
+public sealed class ViewBuffer(IConnectionMultiplexer redis, TimeProvider time)
 {
     /// <summary>How long a counted viewer is remembered: one view per viewer per video per 30 minutes.</summary>
     public static readonly TimeSpan Memory = TimeSpan.FromMinutes(30);
@@ -18,13 +19,16 @@ public sealed class ViewBuffer(IConnectionMultiplexer redis)
     private const string IdField = "id";
 
     /// <summary>
-    /// The two commands in one script, so they are one call to Redis and nothing runs between them. <c>SET … NX</c> answers OK only
+    /// The commands in one script, so they are one call to Redis and nothing runs between them. <c>SET … NX</c> answers OK only
     /// when it set the key, and nil when the key was there; in Lua the first is a table and the second <c>false</c>, so the
-    /// <c>if</c> holds only for a viewer Redis did not remember. <c>HINCRBY</c> makes the hash and the field when they are missing.
-    /// KEYS[1] is the viewer's memory, KEYS[2] the pending counts; ARGV[1] the memory in seconds, ARGV[2] the video id.
+    /// <c>if</c> holds only for a viewer Redis did not remember. <c>HSETNX</c> gives the buffer ARGV[3] as its id only when it has
+    /// none, so the view that makes the hash names it and every later one leaves the name alone; <c>HINCRBY</c> adds the view. Both
+    /// make the hash when it is missing. KEYS[1] is the viewer's memory, KEYS[2] the pending counts; ARGV[1] the memory in seconds,
+    /// ARGV[2] the video id, ARGV[3] a new flush id.
     /// </summary>
     private const string RecordScript = """
         if redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then
+            redis.call('HSETNX', KEYS[2], 'id', ARGV[3])
             redis.call('HINCRBY', KEYS[2], ARGV[2], 1)
             return 1
         end
@@ -32,11 +36,12 @@ public sealed class ViewBuffer(IConnectionMultiplexer redis)
         """;
 
     /// <summary>
-    /// The batch a pass left behind, or else the pending counts renamed into a new batch with ARGV[1] as its id. Redis runs a
-    /// script whole, with every other command blocked meanwhile, so a view's increment lands either before the rename, in the
-    /// batch, or after it, in a new <c>views:pending</c> that <c>HINCRBY</c> makes: none is lost and none is taken twice. A batch
-    /// that exists is never replaced, so counts a pass committed and did not clear are taken again with their id. <c>RENAME</c>
-    /// fails on a missing key, hence the <c>EXISTS</c>. KEYS[1] is the pending counts, KEYS[2] the batch.
+    /// The batch a pass left behind, or else the pending counts renamed into the batch, their id with them. Redis runs a script
+    /// whole, with every other command blocked meanwhile, so a view's increment lands either before the rename, in the batch, or
+    /// after it, in a new <c>views:pending</c> with a new id: none is lost and none is taken twice. A batch that exists is never
+    /// replaced, so counts a pass committed and did not clear are taken again with their id. <c>RENAME</c> fails on a missing key,
+    /// hence the <c>EXISTS</c>. The <c>HSETNX</c> names only a buffer that has no id, one made before ids came with the buffer; it
+    /// changes no id that exists. KEYS[1] is the pending counts, KEYS[2] the batch; ARGV[1] a new id for that case.
     /// </summary>
     private const string TakeScript = """
         if redis.call('EXISTS', KEYS[2]) == 0 then
@@ -44,8 +49,8 @@ public sealed class ViewBuffer(IConnectionMultiplexer redis)
                 return {}
             end
             redis.call('RENAME', KEYS[1], KEYS[2])
-            redis.call('HSET', KEYS[2], 'id', ARGV[1])
         end
+        redis.call('HSETNX', KEYS[2], 'id', ARGV[1])
         return redis.call('HGETALL', KEYS[2])
         """;
 
@@ -69,10 +74,11 @@ public sealed class ViewBuffer(IConnectionMultiplexer redis)
         var video = videoId.ToString();
         try
         {
+            // A new id each call; only the view that makes the buffer keeps it.
             var counted = await redis.GetDatabase().ScriptEvaluateAsync(
                 RecordScript,
                 [$"view:{video}:{viewer}", PendingKey],
-                [(long)Memory.TotalSeconds, video]);
+                [(long)Memory.TotalSeconds, video, Guid.CreateVersion7(time.GetUtcNow()).ToString()]);
             return (long)counted == 1 ? ViewOutcome.Counted : ViewOutcome.Repeated;
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)
@@ -83,8 +89,8 @@ public sealed class ViewBuffer(IConnectionMultiplexer redis)
     }
 
     /// <summary>
-    /// The batch to flush, or null when nothing is pending. <paramref name="newId"/> becomes the id of a new batch; a batch left by
-    /// an earlier pass keeps its own. Redis errors propagate: the flush tries again on its next tick.
+    /// The batch to flush, or null when nothing is pending. The batch keeps the id its buffer was made with; <paramref name="newId"/>
+    /// names only a buffer that has none. Redis errors propagate: the flush tries again on its next tick.
     /// </summary>
     public async Task<ViewBatch?> TakeAsync(Guid newId)
     {
@@ -94,7 +100,8 @@ public sealed class ViewBuffer(IConnectionMultiplexer redis)
             return null;
         }
 
-        // HGETALL answers field, value, field, value. Every field but the id is a video id the view call parsed.
+        // HGETALL answers field, value, field, value. Every field but the id is a video id the view call parsed; the id is never
+        // counted as a video.
         Guid? id = null;
         var counts = new Dictionary<Guid, long>();
         for (var i = 0; i < fields.Length; i += 2)
