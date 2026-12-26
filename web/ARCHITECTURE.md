@@ -325,18 +325,18 @@ From `tests/e2e` and the app's own unit tests. **e2e** marks what the Playwright
 
 ### Order (`src/pages/order/`)
 
-| Id                 | Element                            | Notes                                                                           |
-| ------------------ | ---------------------------------- | ------------------------------------------------------------------------------- |
-| `order-status`     | the status                         | Its text is the status as the API sends it ("Reserved").                        |
-| `reserved-until`   | the `<time>` of the hold           | In Reserved and Paying.                                                         |
-| `pay`              | Pay                                | **e2e** clicks it and waits for `POST /api/orders/{id}/pay`. Reserved only.     |
-| `copy-number`      | the copy number                    | **e2e**: its whole text is the digits (`/^\d+$/` after trim). No "#", no label. |
-| `track-link`       | link to `/shipments/{id}`          | **e2e** clicks it. A completed DVD order whose shipment was found.              |
-| `shipment-pending` | "Preparing your shipment…"         | While looking for the shipment.                                                 |
-| `shipment-late`    | "Your shipment isn't listed yet…"  | After a minute of looking.                                                      |
-| `refresh-failed`   | "Couldn't refresh the status…"     | `role="status"`.                                                                |
-| `poll-timeout`     | "Still processing, refresh later." | After two minutes of polling.                                                   |
-| `pay-error`        | the failed payment's message       | `role="alert"`.                                                                 |
+| Id                 | Element                            | Notes                                                                                                                    |
+| ------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `order-status`     | the status                         | Its text is the status as the API sends it ("Reserved").                                                                 |
+| `reserved-until`   | the `<time>` of the hold           | In Reserved and Paying.                                                                                                  |
+| `pay`              | Pay                                | **e2e** clicks it and waits for `POST /api/orders/{id}/pay`. Reserved only.                                              |
+| `copy-number`      | the copy number                    | **e2e**: its whole text is the digits (`/^\d+$/` after trim). No "#", no label.                                          |
+| `track-link`       | link to `/shipments/{id}`          | **e2e** clicks it. A completed DVD order whose shipment was found.                                                       |
+| `shipment-pending` | "Preparing your shipment…"         | While looking for the shipment.                                                                                          |
+| `shipment-late`    | "Your shipment isn't listed yet…"  | After a minute of looking.                                                                                               |
+| `refresh-failed`   | "Couldn't refresh the status…"     | `role="status"`.                                                                                                         |
+| `poll-timeout`     | "Still processing, refresh later." | After two minutes of polling.                                                                                            |
+| `pay-error`        | the failed payment's message       | `role="alert"`. Under Pay; after a 409 the order is read again, and the message stays under the closed order's headline. |
 
 ### Tracking (`src/pages/tracking/`)
 

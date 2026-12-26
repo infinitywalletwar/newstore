@@ -9,7 +9,7 @@ import { PageHeader } from '../../ui/PageHeader';
 import { Price } from '../../ui/Price';
 import { ORDER_STATUS, StatusChip } from '../../ui/StatusChip';
 import { OrderSteps } from './OrderSteps';
-import { PayAction } from './PayAction';
+import { PayAction, PayError, usePay, type Pay } from './PayAction';
 import { ShipmentLine } from './ShipmentLine';
 import { TextLink } from './TextLink';
 
@@ -27,6 +27,8 @@ export interface OrderDetailsProps {
 /** An order that loaded: what happens now on the left, what was bought on the right. */
 export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsProps) {
   const { tone, live } = ORDER_STATUS[order.status];
+  // Held here, not in `PayAction`, so a failed Pay's title outlives the button (PayAction.tsx says why).
+  const pay = usePay(order.id);
   return (
     <div className={NARROW_PAGE}>
       <PageHeader back={{ to: `/videos/${order.videoId}`, label: 'Back to the video' }} title="Your order" />
@@ -38,7 +40,8 @@ export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsPro
             </StatusChip>
             <OrderSteps status={order.status} />
           </div>
-          <StatusBody order={order} />
+          <StatusBody order={order} pay={pay} />
+          <PayError pay={pay} />
           {refreshFailed && (
             <Notice tone="warning" data-testid="refresh-failed">
               Couldn&apos;t refresh the status; trying again.
@@ -70,7 +73,7 @@ export function OrderDetails({ order, refreshFailed, timedOut }: OrderDetailsPro
 }
 
 /** What the status means for the buyer, and what they can do about it. */
-function StatusBody({ order }: { order: Order }) {
+function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
   switch (order.status) {
     case 'Reserved':
       return (
@@ -78,7 +81,7 @@ function StatusBody({ order }: { order: Order }) {
           <Headline title="Your copy is on hold.">
             Held for you until <HeldUntil order={order} />. Pay before then and the copy number is yours.
           </Headline>
-          <PayAction orderId={order.id} price={order.price} />
+          <PayAction pay={pay} price={order.price} />
         </div>
       );
     case 'Paying':
