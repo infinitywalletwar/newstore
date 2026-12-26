@@ -290,6 +290,21 @@ describe('order page', () => {
     expect(api.calls(ORDER)).toHaveLength(1);
   });
 
+  it.each<[OrderStatus, string]>([
+    ['Refunding', 'Your payment is being refunded.'],
+    ['Refunded', 'Your payment was refunded.'],
+  ])('Order_page_says_what_a_refund_means_without_naming_its_cause: %s', async (status, title) => {
+    fakeApi().on(ORDER, json(order({ status })));
+    renderOrder();
+
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+    // Since pull request #321 a late payment still gets the copy when one is on the shelf; the order does not say why
+    // this one could not, so the page names no cause.
+    expect(
+      screen.getByText('It arrived after the hold had ended, and the copy could not be given to you.'),
+    ).toBeInTheDocument();
+  });
+
   it('Order_page_says_when_there_is_no_such_order', async () => {
     fakeApi().on(ORDER, problem(404, { title: 'Not Found' }));
     renderOrder();

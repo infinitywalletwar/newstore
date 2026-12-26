@@ -129,11 +129,19 @@ function StatusBody({ order, pay }: { order: Order; pay: Pay }) {
         </Headline>
       );
     case 'Refunding':
-      return <Headline title="Your payment is being refunded.">It arrived after the hold had ended.</Headline>;
+      return <Headline title="Your payment is being refunded.">{REFUND_REASON}</Headline>;
     case 'Refunded':
-      return <Headline title="Your payment was refunded.">It arrived after the hold had ended.</Headline>;
+      return <Headline title="Your payment was refunded.">{REFUND_REASON}</Headline>;
   }
 }
+
+/**
+ * Why money goes back, in words true of every refund. Lateness alone no longer causes one: a payment that arrives after
+ * the hold still gets the copy when it is on the shelf (ADR 0013, "Amendment, 2026-12"). The refund comes when the copy
+ * could not be given (another buyer has it, the sale ended, the buyer already has one of the edition, or the order had
+ * closed), and the order carries no reason (`Order` in api/models.ts), so the page names none.
+ */
+const REFUND_REASON = 'It arrived after the hold had ended, and the copy could not be given to you.';
 
 function Headline({ title, children }: { title: string; children: ReactNode }) {
   return (
