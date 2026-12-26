@@ -26,7 +26,9 @@ public sealed class ReactionBurstTests(CommunityAppFactory factory) : IClassFixt
         var viewers = Enumerable.Range(0, Users).Select(_ => Viewer.New()).ToArray();
         Report($"{Users} tokens signed in {signing.ElapsedMilliseconds} ms");
         var pool = new NpgsqlConnectionStringBuilder(factory.Services.GetRequiredService<NpgsqlDataSource>().ConnectionString);
-        Report($"the app's pool: at most {pool.MaxPoolSize} connections");
+        // Npgsql's own error for a request that finds no free connection in time names both: "either raise 'Max Pool Size' (...)
+        // or 'Timeout' (...)".
+        Report($"the app's pool: at most {pool.MaxPoolSize} connections, Timeout {pool.Timeout} s");
         using var client = factory.CreateClient();
         var firstDay = DateOnly.FromDateTime(DateTime.UtcNow);
         // The app's start logs errors of its own (the migration's first look for its history table, the topics check before the
