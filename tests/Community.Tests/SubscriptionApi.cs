@@ -83,10 +83,11 @@ internal static class SubscriptionApi
 
     /// <summary>
     /// Videos of a channel in Community's copy, one per publish time, public unless the test says otherwise; returns their ids in
-    /// the same order. A video that is not published has no publish time, as Catalog sends it.
+    /// the same order. The time is stored as given, whatever the status, as the snapshot handler stores a snapshot's: a draft has
+    /// none (Catalog sets it when it publishes), a removed video keeps its own.
     /// </summary>
     public static async Task<List<Guid>> VideosAsync(
-        this CommunityAppFactory factory, Guid channelId, IEnumerable<DateTimeOffset> publishedAt, string status = "Published",
+        this CommunityAppFactory factory, Guid channelId, IEnumerable<DateTimeOffset?> publishedAt, string status = "Published",
         string visibility = "Public")
     {
         var videos = publishedAt.Select(at => new Video
@@ -99,7 +100,7 @@ internal static class SubscriptionApi
             Status = status,
             Visibility = visibility,
             CommentsEnabled = true,
-            PublishedAt = status == "Published" ? at : null,
+            PublishedAt = at,
             Version = 1,
         }).ToList();
         await factory.QueryAsync(db =>
@@ -111,7 +112,7 @@ internal static class SubscriptionApi
     }
 
     public static async Task<Guid> VideoAsync(
-        this CommunityAppFactory factory, Guid channelId, DateTimeOffset publishedAt, string status = "Published",
+        this CommunityAppFactory factory, Guid channelId, DateTimeOffset? publishedAt, string status = "Published",
         string visibility = "Public") =>
         (await factory.VideosAsync(channelId, [publishedAt], status, visibility))[0];
 

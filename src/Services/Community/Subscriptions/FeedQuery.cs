@@ -34,7 +34,8 @@ public static class FeedQuery
         // in its WHERE becomes a plain join, and its Take becomes ROW_NUMBER() over every public video of every channel: measured,
         // a sequential scan of videos and a sort of all of them. A reference outside the WHERE makes EF Core run the subquery once
         // per subscription, as JOIN LATERAL, which walks that channel's index backwards and stops after take rows. EF Core drops
-        // the unused column from the SQL. FeedTests.The_feed_query_uses_the_index fails if the plan changes.
+        // the unused column from the SQL. FeedTests.The_feed_query_uses_the_index fails when the SQL has no JOIN LATERAL, or when
+        // the plan does not walk ix_videos_channel_id_published_at_video_id backwards once per channel for at most a page.
         return db.Subscriptions
             .Where(s => s.UserId == userId)
             .SelectMany(s => videos
