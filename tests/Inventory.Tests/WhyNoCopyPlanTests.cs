@@ -65,10 +65,16 @@ public sealed class WhyNoCopyPlanTests(PostgresServer postgres)
         TestContext.Current.TestOutputHelper?.WriteLine(command.CommandText);
         TestContext.Current.TestOutputHelper?.WriteLine(plan.ToString());
 
-        // The index's own condition, as its filter has it (InventoryDbContext): the case PostgreSQL's documentation promises a
-        // partial index is usable in.
-        Assert.Contains("status IN ('Pending', 'Held', 'Confirmed')", command.CommandText, StringComparison.Ordinal);
+        // The index's own condition, taken from the model: the case PostgreSQL's documentation promises a partial index is usable
+        // in, and the same set of statuses, so the holder check and the index cannot drift apart.
+        Assert.Contains(OneHoldingPerBuyerFilter(db), command.CommandText, StringComparison.Ordinal);
         Assert.Contains("ix_reservations_edition_id_buyer_id", plan.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("Seq Scan on reservations", plan.ToString(), StringComparison.Ordinal);
     }
+
+    /// <summary>The filter of the unique index on (edition, buyer), as the model has it (InventoryDbContext).</summary>
+    internal static string OneHoldingPerBuyerFilter(InventoryDbContext db) =>
+        db.Model.FindEntityType(typeof(Reservation))!.GetIndexes()
+            .Single(i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual([nameof(Reservation.EditionId), nameof(Reservation.BuyerId)]))
+            .GetFilter()!;
 }

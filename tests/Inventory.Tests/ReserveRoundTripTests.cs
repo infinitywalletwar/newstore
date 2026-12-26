@@ -157,9 +157,11 @@ public sealed class ConcurrencyTokenRoundTripTests(ConcurrencyTokenFixture fixtu
         var statements = fixture.Statements.Of(buyer);
         Assert.Equal("SELECT, SELECT, SELECT", ReserveRoundTripTests.FirstWords(statements));
 
-        // The last one reads the id's row and the buyer's together, with the one-per-buyer index's own condition.
+        // The last one reads the id's row and the buyer's together, with the one-per-buyer index's own condition from the model.
         Assert.Contains("UNION ALL", statements[2], StringComparison.Ordinal);
-        Assert.Contains("status IN ('Pending', 'Held', 'Confirmed')", statements[2], StringComparison.Ordinal);
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+        Assert.Contains(WhyNoCopyPlanTests.OneHoldingPerBuyerFilter(db), statements[2], StringComparison.Ordinal);
     }
 
     [Fact]
