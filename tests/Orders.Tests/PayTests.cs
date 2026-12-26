@@ -364,6 +364,29 @@ public class PayTests
     }
 
     [Fact]
+    public async Task A_refusal_that_arrives_after_the_buyer_left_still_frees_the_copy()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        // The buyer closes the tab while Payments is answering: the browser's request is cancelled before the refusal reaches Orders.
+        using var leave = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        _fixture.Payments.Create = _ =>
+        {
+            leave.Cancel();
+            return StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
+        };
+        using var client = _fixture.BuyerClient(buyer);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.PostAsync($"/orders/{order.Id}/pay", null, leave.Token));
+
+        // Orders acts on the refusal all the same: the copy goes back and the order closes, instead of the copy staying held until
+        // the hold runs out.
+        await OrdersFixture.WaitAsync(
+            async () => (await _fixture.GetOrderAsync(order.Id)).Status == OrderStatus.Failed, "the order is Failed", TimeSpan.FromSeconds(10));
+        Assert.Equal(["hold", "release"], ReservationCalls((await _fixture.GetOrderAsync(order.Id)).ReservationId));
+    }
+
+    [Fact]
     public async Task Two_pay_clicks_that_are_both_refused_close_the_order_once()
     {
         var buyer = Guid.NewGuid();

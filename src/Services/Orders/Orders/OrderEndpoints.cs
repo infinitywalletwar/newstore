@@ -206,8 +206,11 @@ public static class OrderEndpoints
             // Step 2: one payment per order, however many times this runs: Payments' unique order id decides. payBy is the hold's
             // end as Inventory answered it, and Payments refuses a session that would end after it (ADR 0014, amendment of 2026-12).
             // A second hold does not move that end, so every create of this order carries the same payBy.
+            // Not the request's token, for the reason Buy gives for its save: the copy is held now, and a buyer who leaves while the
+            // create is in flight must not leave a refusal nobody acts on, with the copy held until the hold ends. The client's own
+            // timeouts still bound the call.
             var returnUrl = $"{options.Value.WebBaseUrl.TrimEnd('/')}/orders/{order.Id}";
-            var result = await payments.CreateAsync(order.Id, order.Price, returnUrl, held.ExpiresAt, ct);
+            var result = await payments.CreateAsync(order.Id, order.Price, returnUrl, held.ExpiresAt, CancellationToken.None);
             if (result is PaymentResult.Refused refused)
             {
                 // Inside the try: a release that gets no answer is a 503, like every other call of Pay.
