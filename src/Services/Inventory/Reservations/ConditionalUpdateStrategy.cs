@@ -80,20 +80,35 @@ public sealed class ConditionalUpdateStrategy(
     /// <summary>
     /// The statement took no copy: sold out, sale ended or no such edition, or a request with this id took the last copy
     /// while ours waited on the edition row. A new statement starts with a new snapshot under Read Committed, so this read
-    /// sees that request's reservation. It reads the edition and the id together; an unknown edition costs one more read.
+    /// sees that request's reservation. It reads the edition, the id and the buyer's holding together; an unknown edition
+    /// costs one more read. Sold out to a buyer who holds a copy is already-holding, the answer that buyer gets while a copy
+    /// is left (the insert breaks the one-per-buyer index then).
     /// </summary>
     private async Task<ReserveOutcome> WhyNoCopyAsync(Guid reservationId, Guid editionId, Guid buyerId, CancellationToken ct)
     {
-        var found = await db.Editions.AsNoTracking()
-            .Where(e => e.Id == editionId)
-            .Select(e => new { e.EndedAt, Existing = db.Reservations.FirstOrDefault(r => r.Id == reservationId) })
-            .FirstOrDefaultAsync(ct);
+        var found = await WhyNoCopyQuery(db, reservationId, editionId, buyerId).FirstOrDefaultAsync(ct);
         return found switch
         {
             null => await ReserveSupport.ExistingOrAsync(db, reservationId, editionId, buyerId, new ReserveOutcome.NotFound(), ct),
             { Existing: { } existing } => ReserveSupport.ForKnownId(existing, editionId, buyerId),
             { EndedAt: not null } => new ReserveOutcome.SaleEnded(),
+            { Holding: true } => new ReserveOutcome.AlreadyHolding(),
             _ => new ReserveOutcome.SoldOut(),
         };
     }
+
+    /// <summary>The one read of <see cref="WhyNoCopyAsync"/>. Public so a test can read the statement's plan (WhyNoCopyPlanTests).</summary>
+    public static IQueryable<WhyNoCopyRow> WhyNoCopyQuery(InventoryDbContext db, Guid reservationId, Guid editionId, Guid buyerId)
+    {
+        var holdings = ReserveSupport.Holdings(db, editionId, buyerId);
+        return db.Editions.AsNoTracking()
+            .Where(e => e.Id == editionId)
+            .Select(e => new WhyNoCopyRow(e.EndedAt, db.Reservations.FirstOrDefault(r => r.Id == reservationId), holdings.Any()));
+    }
 }
+
+/// <summary>
+/// The edition's end of sale, the reservation under the request's id if any, and whether the buyer holds a reservation of the
+/// edition (<see cref="ReserveSupport.Holdings"/>).
+/// </summary>
+public sealed record WhyNoCopyRow(DateTimeOffset? EndedAt, Reservation? Existing, bool Holding);
