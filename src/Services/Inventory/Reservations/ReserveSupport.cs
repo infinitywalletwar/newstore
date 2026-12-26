@@ -70,19 +70,18 @@ internal static class ReserveSupport
         InventoryDbContext db, Guid reservationId, Guid editionId, Guid buyerId, ReserveOutcome failure, CancellationToken ct) =>
         await FindByIdAsync(db, reservationId, editionId, buyerId, ct) ?? failure;
 
-    /// <summary>The statuses of the one-per-buyer index's filter, <c>status IN ('Pending', 'Held', 'Confirmed')</c> (<see cref="InventoryDbContext"/>).</summary>
-    private static readonly ReservationStatus[] HoldingStatuses =
-        [ReservationStatus.Pending, ReservationStatus.Held, ReservationStatus.Confirmed];
-
     /// <summary>
-    /// The buyer's reservations of the edition that the one-per-buyer index covers, so at most one row. <c>EF.Constant</c> makes EF
-    /// write the statuses as literals, the index's own <c>IN</c> list: PostgreSQL uses a partial index only when the query's
-    /// condition implies the index's at planning time (ADR 0013, amendment of 2026-12-26; WhyNoCopyPlanTests). No deadline is
-    /// read: an overdue Pending or Held reservation the sweep has not reached is still in the index, and still refuses a second one.
+    /// The buyer's reservations of the edition that the one-per-buyer index covers, so at most one row. The statuses are the
+    /// index's filter, <c>status IN ('Pending', 'Held', 'Confirmed')</c> (<see cref="InventoryDbContext"/>), written into the
+    /// query so that EF sends that very list as literals and keeps the SQL cached: PostgreSQL uses a partial index only when the
+    /// query's condition implies the index's at planning time. A collection in a variable would go out as a parameter, and
+    /// <c>EF.Constant</c> makes EF build the SQL again on every call (ADR 0013, amendment of 2026-12-26). WhyNoCopyPlanTests
+    /// compares the list with the model's filter. No deadline is read: an overdue Pending or Held reservation the sweep has not
+    /// reached is still in the index, and still refuses a second one.
     /// </summary>
     public static IQueryable<Reservation> Holdings(InventoryDbContext db, Guid editionId, Guid buyerId) =>
         db.Reservations.AsNoTracking().Where(r => r.EditionId == editionId && r.BuyerId == buyerId
-            && EF.Constant(HoldingStatuses).Contains(r.Status));
+            && new[] { ReservationStatus.Pending, ReservationStatus.Held, ReservationStatus.Confirmed }.Contains(r.Status));
 
     /// <summary>
     /// A reserve found no copy left. The reservation under this id answers first, as in <see cref="ExistingOrAsync"/>. Then a
