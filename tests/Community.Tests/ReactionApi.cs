@@ -18,7 +18,8 @@ internal sealed record Viewer(Guid Id, string Token)
     }
 }
 
-internal sealed record MeDto(string? Reaction);
+/// <summary><c>GET /videos/{id}/me</c>. <c>Subscribed</c> is nullable so that an answer without the field reads as null, not false.</summary>
+internal sealed record MeDto(string? Reaction, bool? Subscribed);
 
 internal sealed record ProblemDto(string? Type, int Status);
 
@@ -56,7 +57,8 @@ internal static class ReactionApi
     public static Task<List<Reaction>> ReactionsAsync(this CommunityAppFactory factory, Guid videoId) =>
         factory.QueryAsync(db => db.Reactions.AsNoTracking().Where(r => r.VideoId == videoId).ToListAsync(Ct));
 
-    private static HttpRequestMessage Request(HttpMethod method, string url, Viewer? viewer, HttpContent? content = null) =>
+    /// <summary>A request with the viewer's token, or none for a null viewer.</summary>
+    public static HttpRequestMessage Request(HttpMethod method, string url, Viewer? viewer, HttpContent? content = null) =>
         new(method, url)
         {
             Headers = { Authorization = viewer is null ? null : new AuthenticationHeaderValue("Bearer", viewer.Token) },

@@ -369,7 +369,7 @@ Issue #279. Branch `phase-8/subscriptions`. Lane M. Size M.
 - The feed returns ids only: Catalog turns ids into cards and leaves out what is not public (A9's `ids`). The order is `published_at` descending, then `video_id` descending; the cursor holds both and is opaque to the client. Its encoding and the SQL are the implementer's.
 - The subscriber counter follows A5's counter rule and sets `channel_stats.changed_at`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `SubscriptionTests`: `Subscribing_counts_once`; `Subscribing_twice_changes_nothing`; `Unsubscribing_lowers_the_count_and_the_days_lost`; `Unsubscribing_without_a_subscription_changes_nothing`; `A_creator_cannot_subscribe_to_their_own_channel` (409 `own-channel`); `An_unknown_channel_is_404`; `Two_hundred_users_subscribe_at_once` (`subscribers` is 200); `The_thousand_and_first_subscription_is_refused` (409 `subscription-limit`); `My_subscriptions_are_sorted_by_name`; `The_video_page_says_whether_I_follow_its_channel`.
 
@@ -382,7 +382,7 @@ Issue #279. Branch `phase-8/subscriptions`. Lane M. Size M.
 - `A_cursor_that_is_not_ours_is_a_validation_problem`; `An_empty_feed_has_no_cursor`.
 - `The_feed_query_uses_the_index`: with 100 channels and 50,000 videos, `EXPLAIN` of one page has no sequential scan of `videos`.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): subscriptions, their counter and the feed by keyset`. Walkthrough: a flowchart of the feed query (my channels, their public videos, the cursor's cut), with the `EXPLAIN` output; why keyset and not `OFFSET`, with the test that shows the difference. Interview questions: "Why does `OFFSET` pagination repeat and skip rows, and what does a keyset cursor need to avoid it?"; "The feed returns ids, not cards. Who decides what a viewer may see, and why there?"
 

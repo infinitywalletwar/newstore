@@ -2,14 +2,15 @@ using Microsoft.EntityFrameworkCore;
 
 using NewStore.Community.Reactions;
 using NewStore.Community.Stats;
+using NewStore.Community.Subscriptions;
 using NewStore.Community.Videos;
 using NewStore.Messaging;
 
 namespace NewStore.Community;
 
 /// <summary>
-/// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions and the video counters
-/// so far; each feature adds its tables.
+/// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions, the subscriptions and
+/// their counters so far; each feature adds its tables.
 /// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
@@ -22,6 +23,12 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
     public DbSet<VideoStatsRow> VideoStats => Set<VideoStatsRow>();
 
     public DbSet<VideoDailyStats> VideoDailyStats => Set<VideoDailyStats>();
+
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+
+    public DbSet<ChannelStatsRow> ChannelStats => Set<ChannelStatsRow>();
+
+    public DbSet<ChannelDailyStats> ChannelDailyStats => Set<ChannelDailyStats>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -65,6 +72,28 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
             daily.Property(d => d.Dislikes).HasDefaultValue(0L);
             daily.Property(d => d.Comments).HasDefaultValue(0L);
             daily.Property(d => d.CopiesSold).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<Subscription>(subscription =>
+        {
+            // The key starts with user_id, so it serves a user's subscriptions; the index serves a channel's subscribers.
+            subscription.HasKey(s => new { s.UserId, s.ChannelId });
+            subscription.HasIndex(s => s.ChannelId);
+        });
+
+        modelBuilder.Entity<ChannelStatsRow>(stats =>
+        {
+            stats.HasKey(s => s.ChannelId);
+            stats.Property(s => s.ChannelId).ValueGeneratedNever();
+            stats.Property(s => s.Subscribers).HasDefaultValue(0L);
+            stats.Property(s => s.PublishedVersion).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<ChannelDailyStats>(daily =>
+        {
+            daily.HasKey(d => new { d.ChannelId, d.Day });
+            daily.Property(d => d.SubscribersGained).HasDefaultValue(0L);
+            daily.Property(d => d.SubscribersLost).HasDefaultValue(0L);
         });
     }
 }
