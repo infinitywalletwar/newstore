@@ -9,7 +9,7 @@ using NewStore.Payments.Provider;
 namespace NewStore.Payments.Refunds;
 
 /// <summary>
-/// Orders asks for the money back when a payment succeeded after the reservation's hold ran out. The handler runs in the inbox
+/// Orders asks for the money back when a payment succeeded and the buyer gets no copy (<see cref="RefundRequested"/> says when). The handler runs in the inbox
 /// transaction, once per message id. It still has to cope with a second request for the same payment (a different message), and
 /// with the provider call succeeding while the commit fails: the provider's idempotency key, the payment id, makes that repeat refund nothing.
 /// </summary>
