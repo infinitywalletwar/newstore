@@ -106,13 +106,27 @@ public static class ViewFlush
 
     /// <summary>
     /// Adds each video's views to its total and to today's row (UTC), and marks the total for publishing, as a like does
-    /// (<c>ReactionWriter</c>): <c>changed_at</c> is the pass's start. All the totals first, then all the day rows, so no cycle of
-    /// waits can form with a like, which takes one video's total and then its day row. While this pass waits for a total a like
-    /// holds, it holds no day row yet, and a day row is all the like still needs; when it waits for a day row a like holds, that
-    /// like has taken its last row and needs nothing more.
+    /// (<c>ReactionWriter</c>): <c>changed_at</c> is the pass's start.
+    /// <para>
+    /// The rule for every writer of many counter rows (ADR 0041; A8's publisher is the next): take them in ascending
+    /// <c>video_id</c>, all the totals before any day row. Two such writers then wait for each other's rows in one order and cannot
+    /// form a cycle. With a like, which takes one video's total and then its day row, no cycle can form either: while this pass
+    /// waits for a total a like holds, it holds no day row yet, and a day row is all the like still needs; when it waits for a day
+    /// row a like holds, that like has taken its last row and needs nothing more.
+    /// </para>
     /// </summary>
     private static async Task AddViewsAsync(CommunityDbContext db, Guid[] videoIds, long[] views, DateTimeOffset now, CancellationToken ct)
     {
+        // Ascending video_id, totals first. With ORDER BY and FOR UPDATE, "ORDER BY is applied first. The command sorts the result,
+        // but might then block trying to obtain a lock on one or more of the rows"
+        // (https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE): the rows are locked as sorted. The upsert below
+        // then holds every existing total already, and only adds the rows no one has yet. ToListAsync reads every row, so each is
+        // locked before the next statement.
+        await db.Database.SqlQuery<int>(
+            $"""
+            SELECT 1 AS "Value" FROM video_stats WHERE video_id = ANY({videoIds})
+            ORDER BY video_id FOR UPDATE
+            """).ToListAsync(ct);
         await db.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO video_stats (video_id, views, changed_at)
@@ -123,7 +137,13 @@ public static class ViewFlush
             """,
             ct);
 
+        // Then the day rows, in the same order.
         var today = DateOnly.FromDateTime(now.UtcDateTime);
+        await db.Database.SqlQuery<int>(
+            $"""
+            SELECT 1 AS "Value" FROM video_daily_stats WHERE video_id = ANY({videoIds}) AND day = {today}
+            ORDER BY video_id FOR UPDATE
+            """).ToListAsync(ct);
         await db.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO video_daily_stats (video_id, day, views)
