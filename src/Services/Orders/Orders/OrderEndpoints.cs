@@ -232,8 +232,8 @@ public static class OrderEndpoints
         }
         catch (TransientFailureException)
         {
-            // The order stays Reserved. A second click repeats the hold, the create and, after a refusal, the release; each is safe
-            // to repeat.
+            // The order stays Reserved, and the next click starts again from the hold; every call is safe to repeat. If a release
+            // took effect and only its answer was lost, that hold answers "released" and the order expires.
             return Problems.DependencyUnavailable(http.Response);
         }
     }
@@ -242,35 +242,41 @@ public static class OrderEndpoints
     /// Ends an order whose payment Payments refused, which asking again will not change (ADR 0017, amendment of 2026-12). The copy
     /// goes back first, then the order closes: as <c>Expired</c> after <c>hold-too-short</c> (the buyer came back too late), as
     /// <c>Failed</c> after any other refusal (a bug or bad data). A release that gets no answer throws
-    /// <see cref="TransientFailureException"/> before anything is saved, so the order stays <c>Reserved</c> and the next click repeats
-    /// hold, create and release. Closing first would risk a closed order whose copy stays held until the hold runs out. Neither call
-    /// takes the request's token: the buyer may be gone, and the copy must come back and the order close all the same.
+    /// <see cref="TransientFailureException"/> before anything is saved, so the order stays <c>Reserved</c> and the next click starts
+    /// again from the hold. Closing first would risk a closed order whose copy stays held until the hold runs out. Neither call takes
+    /// the request's token: the buyer may be gone, and the copy must come back and the order close all the same. The refusal is
+    /// logged once it is acted on, by the request that closed the order.
     /// </summary>
     private static async Task<IResult> CloseRefusedAsync(
         OrdersDbContext db, InventoryClient inventory, Order order, PaymentResult.Refused refused, DateTimeOffset holdEnds,
         TimeProvider time, ILogger logger)
     {
-        var tooLate = refused.Type == Problems.Type("hold-too-short");
-        if (tooLate)
+        try
         {
-            OrdersLog.HoldTooShort(logger, order.Id, holdEnds);
+            await inventory.ReleaseAsync(order.ReservationId, CancellationToken.None);
         }
-        else
+        catch (TransientFailureException ex)
         {
-            OrdersLog.PaymentRefused(logger, order.Id, refused.Type, refused.Title);
+            OrdersLog.RefusedReleaseUnanswered(logger, order.Id, refused.Type, ex);
+            throw;
         }
 
-        await inventory.ReleaseAsync(order.ReservationId, CancellationToken.None);
+        var tooLate = refused.Type == Problems.Type("hold-too-short");
         if (!await SaveAsync(db, order, o => o.Status = tooLate ? OrderStatus.Expired : OrderStatus.Failed, time, CancellationToken.None))
         {
-            // Another writer moved the order first: answer from what it stored, as the rest of Pay does.
+            // Another writer moved the order first (a twin click, or the saga): answer from what it stored, as the rest of Pay does.
             return Answer(order);
         }
 
-        // An expired order answers order-expired, as when the hold itself ran out, and a second click gets the same from Answer.
-        return tooLate
-            ? Answer(order)
-            : Problems.Conflict("payment-refused", "The payment could not be started. The copy went back on sale.");
+        if (tooLate)
+        {
+            // An expired order answers order-expired, as when the hold itself ran out, and a second click gets the same from Answer.
+            OrdersLog.HoldTooShort(logger, order.Id, holdEnds);
+            return Answer(order);
+        }
+
+        OrdersLog.PaymentRefused(logger, order.Id, refused.Type, refused.Title);
+        return Problems.Conflict("payment-refused", "The payment could not be started. The copy went back on sale.");
     }
 
     /// <summary>

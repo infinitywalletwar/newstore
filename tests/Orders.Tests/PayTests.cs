@@ -346,6 +346,9 @@ public class PayTests
         var stored = await _fixture.GetOrderAsync(order.Id);
         Assert.Equal(OrderStatus.Reserved, stored.Status);
         Assert.Contains("release", ReservationCalls(stored.ReservationId));
+        // Nothing was closed, so nothing is logged as closed: a warning that says the order stays open, not the refusal's error.
+        Assert.Empty(PayLogs(LogLevel.Error, order.Id));
+        Assert.Single(PayLogs(LogLevel.Warning, order.Id));
 
         // Inventory is back: the next click repeats hold, create and release, and this time closes the order.
         _fixture.Inventory.Release = release;
@@ -356,6 +359,8 @@ public class PayTests
         Assert.Equal("urn:newstore:problem:payment-refused", await TypeOfAsync(retry));
         Assert.Equal(OrderStatus.Failed, (await _fixture.GetOrderAsync(order.Id)).Status);
         Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId).Skip(before));
+        // The refusal is logged once, by the click that closed the order.
+        Assert.Single(PayLogs(LogLevel.Error, order.Id));
     }
 
     [Fact]
@@ -383,8 +388,10 @@ public class PayTests
         // One click closed the order. The other lost the save on xmin, reloaded the closed order and answered from it.
         Assert.All(replies, r => Assert.Equal(HttpStatusCode.Conflict, r.StatusCode));
         var types = await Task.WhenAll(replies.Select(TypeOfAsync));
-        Assert.All(types, t => Assert.True(t is "urn:newstore:problem:payment-refused" or "urn:newstore:problem:order-closed", t));
-        Assert.Contains("urn:newstore:problem:payment-refused", types);
+        Assert.Equal(
+            ["urn:newstore:problem:order-closed", "urn:newstore:problem:payment-refused"], types.Order(StringComparer.Ordinal));
+        // Only the click that closed the order logs the refusal.
+        Assert.Single(PayLogs(LogLevel.Error, order.Id));
         var orders = await _fixture.QueryAsync(db => db.Orders.AsNoTracking().Where(o => o.BuyerId == buyer).ToListAsync(Ct));
         Assert.Equal(OrderStatus.Failed, Assert.Single(orders).Status);
         Assert.Single(recorder.Measurements("orders.transitions"), m => (string)m.Tags["status"]! == "Failed");
