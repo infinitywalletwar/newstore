@@ -98,13 +98,15 @@ public sealed class ConcurrencyTokenFixture(PostgresServer postgres, KafkaServer
     : InventoryFixture(postgres, kafka, ReserveStrategy.ConcurrencyToken);
 
 /// <summary>
-/// The background sweeper ticks once a day on the fake clock, so it never runs inside a test: only the code under test
-/// (hold, confirm) can expire a reservation, and a test that wants a sweep calls it.
+/// The background sweeper ticks every 30 days on the fake clock, so it never runs inside a test: only the code under test
+/// (hold, confirm) can expire a reservation, and a test that wants a sweep calls it. The class that moves the clock furthest,
+/// LateConfirmTests, moves it about 37 hours; a day was too short for it. A <see cref="PeriodicTimer"/> on a time provider
+/// takes a period below <see cref="uint.MaxValue"/> milliseconds (about 49 days).
 /// </summary>
 public sealed class NoSweepFixture(PostgresServer postgres, KafkaServer kafka)
     : InventoryFixture(postgres, kafka, ReserveStrategy.ConditionalUpdate)
 {
-    protected override string SweepInterval => "1.00:00:00";
+    protected override string SweepInterval => "30.00:00:00";
 }
 
 /// <summary>

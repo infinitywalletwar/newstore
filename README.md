@@ -135,7 +135,7 @@ Requirements are written as user stories with acceptance criteria. They are the 
 - **C-1** As a buyer, I can reserve a copy, and I have 10 minutes to start paying for it.
   - If I don't start paying in time, the reservation expires and the copy goes back on sale.
   - Once I start paying, the copy stays mine until the payment finishes, for at most 45 minutes.
-  - A payment that succeeds after that is refunded, and the copy goes back on sale.
+  - After that the copy goes back on sale. If the news of my successful payment reaches the store later (an outage, a delay), I still get the copy if it is still on the shelf; I get a refund if it is gone (another buyer took it, or the sale ended) or if I reserved this edition again in the meantime.
   - I can own at most one copy of each edition.
 - **C-2** As a buyer, I can pay for my reservation.
   - Payment uses a fake provider first and Stripe test mode later.
@@ -256,11 +256,11 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 1. The buyer clicks Buy. Orders asks Inventory to reserve a copy and waits for the answer, so the buyer knows at once whether they got one.
 2. The buyer clicks Pay. Orders asks Inventory to hold the reservation, then asks Payments for a payment, and sends the buyer to the provider's page.
 3. The provider calls Payments back. Payments publishes "payment succeeded" or "payment failed", once per payment however often the callback comes.
-4. On success, Orders asks Inventory to confirm the reservation. Inventory assigns the copy number and publishes "copy assigned". If the hold ran out first, Orders publishes "refund requested" instead, and Payments refunds.
+4. On success, Orders asks Inventory to confirm the reservation. Inventory assigns the copy number and publishes "copy assigned". If the hold ran out first, Inventory takes the copy back when it is still on the shelf; when none is left (another buyer has it, or the sale ended) or the buyer already has one of this edition, Orders publishes "refund requested" instead, and Payments refunds.
 5. On failure, Orders asks Inventory to release the reservation. A reservation nobody starts paying for expires after 10 minutes, and a held one after 45.
 6. When Orders completes the order of a physical copy, it also publishes "shipment requested", with the address and the pin, in the same transaction. Delivery creates a shipment from it. "Copy assigned" makes a digital copy downloadable.
 
-Every event is published through a transactional outbox, and every consumer ignores messages it has already handled. Orders' calls to Inventory and Payments are commands that are safe to repeat: each carries an id Orders chose, so a retry after a lost reply still takes effect only once. A consumer retries a call that failed because the other service was down, without a limit, so a payment is never dropped while Inventory restarts.
+Every event is published through a transactional outbox, and every consumer ignores messages it has already handled. Orders' calls to Inventory and Payments are commands that are safe to repeat: each carries an id Orders chose, so a retry after a lost reply still takes effect only once. A consumer retries a call that failed because the other service was down, without a limit, so a payment event waits as long as Inventory is down. The copy is kept for 45 minutes from Pay; a confirm that arrives after that gets the copy when it is still on the shelf, and a refund when it is not or the buyer already has one of this edition (ADR 0013, "Amendment, 2026-12").
 
 ### The video flow
 
@@ -511,7 +511,7 @@ newstore/
 - Claude writes the code and presents it to the owner.
 - Phase 1b, decided 2026-11-08:
   - Payments is its own service.
-  - A reservation is held while the buyer pays, up to a hard limit of 45 minutes owned by Inventory. The provider's payment session lasts 30 minutes, and a payment that succeeds after the hold ran out is refunded.
+  - A reservation is held while the buyer pays, up to a hard limit of 45 minutes owned by Inventory. The provider's payment session lasts 30 minutes, and a payment that succeeds after the hold ran out is refunded. Changed 2026-12-25: such a payment gets the copy when it is still on the shelf, and is refunded only when none is left (another buyer has it, or the sale ended) or the buyer already has one of this edition (ADR 0013, "Amendment, 2026-12").
   - Services call each other with client-credentials tokens, and each callee names the clients it accepts.
   - Creator is not a role: a creator is a user with a channel, and permissions compare the token's `sub` with the resource's `CreatorId`.
   - The browser sign-in path gets the deep walkthrough; the rest of the web app gets short ones.

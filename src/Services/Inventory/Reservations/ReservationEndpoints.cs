@@ -73,7 +73,10 @@ public static class ReservationEndpoints
             return Problems.NotFound("Reservation");
         }
 
-        return Results.Ok(await ToResponseAsync(db, reservation, await CopyNumberAsync(db, id, ct), ct));
+        // Only a confirmed reservation has a copy, so the others skip that read, and a confirm (or a late confirm's retake) that
+        // commits between the two reads cannot give a Held or Expired answer a copy number. As FindLiveAsync does.
+        var copyNumber = reservation.Status == ReservationStatus.Confirmed ? await CopyNumberAsync(db, id, ct) : null;
+        return Results.Ok(await ToResponseAsync(db, reservation, copyNumber, ct));
     }
 
     /// <summary>
