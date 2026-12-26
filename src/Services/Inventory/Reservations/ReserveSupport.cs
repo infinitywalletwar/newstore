@@ -8,8 +8,9 @@ namespace NewStore.Inventory;
 /// What both reserve strategies share. The caller chooses the reservation id, so a reserve is safe to send again, and a
 /// parallel request with the same id may win while this one runs (ADR 0013). ConcurrencyToken looks the id up before it
 /// takes a copy (<see cref="FindByIdAsync"/>) and again on every way it fails (<see cref="ExistingOrAsync"/>,
-/// <see cref="ResolveConflictAsync"/>). ConditionalUpdate looks it up only when its one statement took no copy or broke a
-/// unique constraint, so a buyer who simply loses sends no lookup of its own (ADR 0013, "Amendment, 2026-11").
+/// <see cref="SoldOutOrHoldingAsync"/>, <see cref="ResolveConflictAsync"/>). ConditionalUpdate looks it up only when its one
+/// statement took no copy or broke a unique constraint, so a buyer who simply loses sends no lookup of its own (ADR 0013,
+/// "Amendment, 2026-11").
 /// </summary>
 internal static class ReserveSupport
 {
@@ -68,6 +69,36 @@ internal static class ReserveSupport
     public static async Task<ReserveOutcome> ExistingOrAsync(
         InventoryDbContext db, Guid reservationId, Guid editionId, Guid buyerId, ReserveOutcome failure, CancellationToken ct) =>
         await FindByIdAsync(db, reservationId, editionId, buyerId, ct) ?? failure;
+
+    /// <summary>
+    /// The buyer's reservations of the edition that the one-per-buyer index covers: the statuses of its filter
+    /// (<see cref="InventoryDbContext"/>), so at most one row, and a read the index answers. No deadline is read: an overdue
+    /// Pending or Held reservation the sweep has not reached is still in the index, and still refuses a second reservation.
+    /// </summary>
+    public static IQueryable<Reservation> Holdings(InventoryDbContext db, Guid editionId, Guid buyerId) =>
+        db.Reservations.AsNoTracking().Where(r => r.EditionId == editionId && r.BuyerId == buyerId
+            && (r.Status == ReservationStatus.Pending || r.Status == ReservationStatus.Held || r.Status == ReservationStatus.Confirmed));
+
+    /// <summary>
+    /// A reserve found no copy left. The reservation under this id answers first, as in <see cref="ExistingOrAsync"/>. Then a
+    /// reservation the buyer holds (<see cref="Holdings"/>) is <see cref="ReserveOutcome.AlreadyHolding"/>, the answer the
+    /// buyer gets while a copy is left; otherwise <see cref="ReserveOutcome.SoldOut"/>. One statement, as the id's lookup alone
+    /// was: at most two rows, the id's and the buyer's.
+    /// </summary>
+    public static async Task<ReserveOutcome> SoldOutOrHoldingAsync(
+        InventoryDbContext db, Guid reservationId, Guid editionId, Guid buyerId, CancellationToken ct)
+    {
+        var found = await db.Reservations.AsNoTracking()
+            .Where(r => r.Id == reservationId)
+            .Concat(Holdings(db, editionId, buyerId))
+            .ToListAsync(ct);
+        if (found.Find(r => r.Id == reservationId) is { } existing)
+        {
+            return ForKnownId(existing, editionId, buyerId);
+        }
+
+        return found.Count > 0 ? new ReserveOutcome.AlreadyHolding() : new ReserveOutcome.SoldOut();
+    }
 
     /// <summary>
     /// After a unique violation on <c>reservations</c> and the rollback: the same lookup. A reservation now exists under the id,

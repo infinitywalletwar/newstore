@@ -25,8 +25,26 @@ public sealed class ReserveRoundTripTests(ConditionalUpdateFixture fixture) : IC
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("urn:newstore:problem:sold-out", (await response.ReadProblemAsync()).Type);
 
-        // The reserve statement, which takes no copy; then one read of the edition and of the reservation id together.
+        // The reserve statement, which takes no copy; then one read of the edition, the reservation id and the buyer's holding together.
         Assert.Equal("WITH, SELECT", StatementsOf(buyer));
+    }
+
+    [Fact]
+    public async Task A_sold_out_reserve_by_a_holder_sends_two_statements()
+    {
+        using var setup = fixture.CreateClient();
+        var edition = await setup.CreateEditionAsync(copies: 1);
+        var buyerId = Guid.NewGuid();
+        await setup.ReserveOkAsync(edition.Id, buyerId);
+
+        using var holder = fixture.CreateClient();
+        var response = await holder.ReserveAsync(edition.Id, buyerId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:already-holding", (await response.ReadProblemAsync()).Type);
+
+        // As a buyer who holds nothing: the reserve statement, then the one read, which also tells that the buyer holds a copy.
+        Assert.Equal("WITH, SELECT", StatementsOf(holder));
     }
 
     [Fact]
