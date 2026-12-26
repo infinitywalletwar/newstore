@@ -228,7 +228,7 @@ Findings P2 (Orders' side) and what is left of P1. Issue #315. Branch `fix/refus
   2. `SaveAsync` moves the order to `Expired` when the type is `hold-too-short`, and to `Failed` otherwise. If it returns false, another writer moved the order: answer from the stored state (`Answer(order)`), as Pay does today.
   3. Answer 409: `order-expired` with today's title for `hold-too-short`; otherwise the new type `urn:newstore:problem:payment-refused`, title "The payment could not be started. The copy went back on sale." Log the second at Error with Payments' type and title (it is a bug or bad data), the first at Information.
 - **No new status, column or migration.** A second Pay on the closed order answers from `Answer` as today: `order-expired`, or `order-closed` for `Failed`.
-- **For the browser:** Pay can answer one new problem type, and `order-expired` in one new situation. The order page shows a problem's title (`web/src/pages/order/PayAction.tsx:25`) and already renders `Expired` and `Failed` (`web/src/pages/order/OrderDetails.tsx:116-127`), so no web file changes.
+- **For the browser:** Pay can answer one new problem type, and `order-expired` in one new situation. The order page shows a problem's title (`web/src/pages/order/PayAction.tsx:25`) and already renders `Expired` and `Failed` (`web/src/pages/order/OrderDetails.tsx:116-127`), so no web file changes. **As built (#325, 2026-12-26):** the order page now reads the order again after a 409 from Pay (issue #323).
 - **Old rows.** An order already `Reserved` with a hold is treated by the new rule at its next Pay. An order already `Paying` is not touched: Pay answers its stored URL before any call (`OrderEndpoints.cs:185-188`).
 - **`InventoryStub.Price`** (settable, `Reset` restores `9.99m`), so a test can make an order priced 0.
 
@@ -413,7 +413,7 @@ Finding P5, Orders' side. Issue #318. Branch `fix/buy-adopts`. Lane O. Size M. D
 - **Old rows.** Every existing order got its own reservation id (`OrderEndpoints.cs:53`), so the index builds on the data as it is. If the migration ever fails on a duplicate, that is two orders for one copy: **stop** and report the two ids, do not delete a row.
 - **For the browser:** Buy can answer 201 where it answered 409. No new type, field or status.
 
-- [ ] **Step 1: Failing tests for the adoption**
+- [x] **Step 1: Failing tests for the adoption**
 
 `InventoryStub` gains a route for the GET with a delegate `Live` (`Reset` restores "404"). `BuyTests`:
 - `A_buy_after_a_lost_reserve_gets_an_order_for_that_reservation`: the stub's `Reserve` remembers the first reservation id it sees for the buyer as held and answers 503 to it (both tries of the pipeline); to any other id of that buyer it answers 409 `already-holding`; `Live` answers that first reservation, `Pending`, `expiresAt` 10 minutes ahead. Buy: 503 with `Retry-After` 5 and no order. Buy again: **201**; the order's `ReservationId` is the first id; `ReservedUntil` equals the reservation's `expiresAt`; the buyer has one order. **Fails today:** the second Buy is 409 `already-holding`, the review's "try again" that is refused for 10 minutes.
@@ -425,7 +425,7 @@ Finding P5, Orders' side. Issue #318. Branch `fix/buy-adopts`. Lane O. Size M. D
 
 Run `dotnet test --project tests/Orders.Tests --filter-class "*BuyTests"`. Expected: the first two fail with 409.
 
-- [ ] **Step 2: Failing tests for the second click (Review Focus 5)**
+- [x] **Step 2: Failing tests for the second click (Review Focus 5)**
 
 - `Two_clicks_that_adopt_one_reservation_end_with_one_order`: two Buys at once; both get `already-holding` and the same live reservation. Assert the statuses are 201 and 200, both bodies carry one order id, and the buyer has one order.
 - `A_second_click_while_the_first_buy_is_saving_ends_with_one_order`: the stub holds the first click's 201 back until the second click's lookup has been answered with that same reservation. Assert one order, and both answers carry its id. Without the index this makes two orders for one reservation, each with its own payment.
@@ -434,11 +434,11 @@ Run `dotnet test --project tests/Orders.Tests --filter-class "*BuyTests"`. Expec
 
 Expected: the first two fail (two orders, or a 409); the third fails until the migration exists.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Expected: `dotnet test --project tests/Orders.Tests` passes; the two parallel tests 20 runs in a row. Commit: `fix(orders): Buy adopts the reservation the buyer already holds; one order per reservation`.
 
-- [ ] **Step 4: ADR 0017, pull request**
+- [x] **Step 4: ADR 0017, pull request**
 
 **ADR 0017:** line 42 ("Crash between reserve and saving the order … the buyer waits") becomes what is now true: the next Buy asks Inventory for the buyer's reservation and continues with it, whatever lost the first answer (a pipeline that gave up, a cancelled request, a crash); what still leaks is a copy held for 10 minutes when the buyer never comes back, which is C-1's rule for any abandoned Buy. Line 45's last sentence ("the second click still gets the 409") becomes: the second click adopts the same reservation and the unique index makes one of the two saves lose and return the winner's order. In the amendment: the three rejected fixes of decision 8 with their costs, and decision 9.
 

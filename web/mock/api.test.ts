@@ -163,6 +163,19 @@ describe('mock api', () => {
     expect(call('GET /api/me/copies').body).toContainEqual(expect.objectContaining({ orderId: order.id }));
   });
 
+  it.each<[Flag, string, string, Order['status']]>([
+    ['payment-refused', 'payment-refused', 'The payment could not be started. The copy went back on sale.', 'Failed'],
+    ['hold-too-short', 'order-expired', 'The reservation ran out of time. The copy went back on sale.', 'Expired'],
+  ])('With_the_%s_flag_pay_is_a_409_and_the_order_closes', (flag, slug, title, status) => {
+    const { call } = setup();
+
+    expect(call('POST /api/orders/reserved/pay', { flags: [flag] })).toMatchObject({
+      status: 409,
+      body: { type: `urn:newstore:problem:${slug}`, title },
+    });
+    expect((call('GET /api/orders/reserved').body as Order).status).toBe(status);
+  });
+
   it('A_sold_out_edition_is_a_409_and_a_dvd_needs_its_delivery', () => {
     const { call } = setup();
 

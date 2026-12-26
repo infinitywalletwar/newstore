@@ -17,12 +17,19 @@ namespace NewStore.Orders.Clients;
 /// </summary>
 internal static class ServiceCall
 {
-    public static async Task<HttpResponseMessage> PostAsync(HttpClient http, string path, object? body, CancellationToken ct)
+    public static Task<HttpResponseMessage> PostAsync(HttpClient http, string path, object? body, CancellationToken ct) =>
+        SendAsync(http, HttpMethod.Post, path, body, ct);
+
+    public static Task<HttpResponseMessage> GetAsync(HttpClient http, string path, CancellationToken ct) =>
+        SendAsync(http, HttpMethod.Get, path, null, ct);
+
+    private static async Task<HttpResponseMessage> SendAsync(
+        HttpClient http, HttpMethod method, string path, object? body, CancellationToken ct)
     {
         HttpResponseMessage response;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, path)
+            using var request = new HttpRequestMessage(method, path)
             {
                 Content = body is null ? null : JsonContent.Create(body),
             };
@@ -30,14 +37,14 @@ internal static class ServiceCall
         }
         catch (Exception e) when (e is ExecutionRejectedException or HttpRequestException)
         {
-            throw new TransientFailureException($"POST {path} got no answer: {e.Message}", e);
+            throw new TransientFailureException($"{method} {path} got no answer: {e.Message}", e);
         }
 
         if ((int)response.StatusCode >= 500 || response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
         {
             var status = (int)response.StatusCode;
             response.Dispose();
-            throw new TransientFailureException($"POST {path} answered {status}.");
+            throw new TransientFailureException($"{method} {path} answered {status}.");
         }
 
         return response;
