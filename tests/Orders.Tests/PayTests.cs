@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
+using NewStore.Contracts.Payments;
 using NewStore.Orders.Orders;
 
 namespace NewStore.Orders.Tests;
@@ -418,6 +419,100 @@ public class PayTests
         var orders = await _fixture.QueryAsync(db => db.Orders.AsNoTracking().Where(o => o.BuyerId == buyer).ToListAsync(Ct));
         Assert.Equal(OrderStatus.Failed, Assert.Single(orders).Status);
         Assert.Single(recorder.Measurements("orders.transitions"), m => (string)m.Tags["status"]! == "Failed");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task A_401_403_or_404_from_Payments_is_not_a_refusal(HttpStatusCode status)
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        // A fault in Orders or in the setup (its credentials, the realm, Payments' address) that no click of the buyer can fix.
+        _fixture.Payments.Create = _ => new HttpResponseMessage(status);
+
+        var response = await PayAsync(buyer, order.Id);
+
+        // A 500 an operator sees, as before. The order stays open and keeps its copy: no release, no close, so a setup fault during a
+        // sale does not put every buyer's copy back on sale.
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Reserved, stored.Status);
+        Assert.Equal(["hold"], ReservationCalls(stored.ReservationId));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task A_release_that_Inventory_refuses_after_a_refused_pay_closes_nothing(HttpStatusCode status)
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        _fixture.Payments.Create = _ => StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
+        // A 409 says the reservation is confirmed: a payment won a race the contract rules out, and the copy is this buyer's. A 401 or
+        // 403 is a fault in the setup.
+        _fixture.Inventory.Release = _ => status == HttpStatusCode.Conflict
+            ? StubReplies.Problem(status, "reservation-confirmed")
+            : new HttpResponseMessage(status);
+
+        var response = await PayAsync(buyer, order.Id);
+
+        // Neither lets Pay close the order: a confirmed copy must not end Failed, and a setup fault must not end orders. A 500, the
+        // order still Reserved, and no refusal logged as acted on.
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Reserved, stored.Status);
+        Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId));
+        Assert.Empty(PayLogs(LogLevel.Error, order.Id));
+    }
+
+    [Fact]
+    public async Task A_refused_pay_whose_order_the_saga_closed_first_answers_from_the_stored_order()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        _fixture.Payments.Create = _ => StubReplies.Problem(HttpStatusCode.Conflict, "some-refusal");
+        // Between Pay's release and its save, a PaymentFailed for the order is handled: the saga releases too, and fails the order
+        // before Pay saves. Pay's release waits here until the saga has committed.
+        var release = _fixture.Inventory.Release;
+        var calls = 0;
+        var sagaFirst = false;
+        _fixture.Inventory.Release = r =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                _fixture.Kafka.PublishAsync(PaymentEvents.Topic, order.Id.ToString(), new PaymentFailed
+                {
+                    EventId = Guid.NewGuid(),
+                    OccurredAt = DateTimeOffset.UtcNow,
+                    OrderId = order.Id,
+                    PaymentId = Guid.NewGuid(),
+                    Reason = "session expired",
+                }, Ct).GetAwaiter().GetResult();
+                var until = DateTime.UtcNow.AddSeconds(8);
+                while (!sagaFirst && DateTime.UtcNow < until)
+                {
+                    sagaFirst = _fixture.GetOrderAsync(order.Id).GetAwaiter().GetResult().Status == OrderStatus.Failed;
+                    Task.Delay(50, Ct).GetAwaiter().GetResult();
+                }
+            }
+
+            return release(r);
+        };
+
+        var response = await PayAsync(buyer, order.Id);
+
+        Assert.True(sagaFirst, "The saga did not fail the order within 8 s, so the race was not made.");
+        // Pay's save lost on xmin, reloaded the order the saga closed, and answered from it, not with payment-refused.
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:order-closed", await TypeOfAsync(response));
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Failed, stored.Status);
+        Assert.Equal(["hold", "release", "release"], ReservationCalls(stored.ReservationId));
+        // Pay did not close the order, so it logs no refusal as acted on.
+        Assert.Empty(PayLogs(LogLevel.Error, order.Id));
     }
 
     [Fact]
