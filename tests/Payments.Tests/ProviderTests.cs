@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -25,17 +27,31 @@ public class ProviderTests
             throw exception;
     }
 
+    /// <summary>Answers every request with a session, and keeps the body of the last one.</summary>
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public string? LastBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            LastBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return FakePayStub.Json(new { id = "cs_1", url = "http://fakepay.test/checkout/cs_1", status = "open", expiresAt = DateTimeOffset.UtcNow });
+        }
+    }
+
     private sealed class FixedClientFactory(HttpClient client) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => client;
     }
 
-    private static FakePayProvider ProviderThatThrows(Exception exception)
+    private static FakePayProvider ProviderOver(HttpMessageHandler handler)
     {
-        var client = new HttpClient(new ThrowingHandler(exception)) { BaseAddress = new Uri("http://fakepay.test") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("http://fakepay.test") };
         return new FakePayProvider(
             client, new FixedClientFactory(client), Options.Create(new PaymentsOptions()), TimeProvider.System, NullLogger<FakePayProvider>.Instance);
     }
+
+    private static FakePayProvider ProviderThatThrows(Exception exception) => ProviderOver(new ThrowingHandler(exception));
 
     private static PaymentAttempt Attempt() => new() { Id = Guid.NewGuid(), OrderId = Guid.NewGuid(), Amount = 5m, ProviderSessionId = "cs_1" };
 
@@ -53,10 +69,26 @@ public class ProviderTests
         var provider = ProviderThatThrows(rejection);
 
         var thrown = await Assert.ThrowsAsync<TransientFailureException>(() =>
-            provider.CreateSessionAsync(Attempt(), "http://shop.test/ok", "http://shop.test/no", TestContext.Current.CancellationToken));
+            provider.CreateSessionAsync(
+                Attempt(), "http://shop.test/ok", "http://shop.test/no", DateTimeOffset.UtcNow.AddMinutes(31), TestContext.Current.CancellationToken));
 
         Assert.Same(rejection, thrown.InnerException);
         Assert.True(TransientFailures.IsTransient(thrown));
+    }
+
+    [Fact]
+    public async Task Creating_a_session_sends_the_expiresAt_it_is_given()
+    {
+        // An end the provider would never work out itself: 47 minutes and 123 microseconds ahead. PaymentService checked this
+        // instant against payBy, so the provider must send it as it is.
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(47).AddTicks(1_230);
+        var handler = new RecordingHandler();
+
+        await ProviderOver(handler).CreateSessionAsync(
+            Attempt(), "http://shop.test/ok", "http://shop.test/no", expiresAt, TestContext.Current.CancellationToken);
+
+        using var body = JsonDocument.Parse(handler.LastBody!);
+        Assert.Equal(expiresAt, body.RootElement.GetProperty("expiresAt").GetDateTimeOffset());
     }
 
     [Theory]
