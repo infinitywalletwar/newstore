@@ -232,7 +232,7 @@ Findings P2 (Orders' side) and what is left of P1. Issue #315. Branch `fix/refus
 - **Old rows.** An order already `Reserved` with a hold is treated by the new rule at its next Pay. An order already `Paying` is not touched: Pay answers its stored URL before any call (`OrderEndpoints.cs:185-188`).
 - **`InventoryStub.Price`** (settable, `Reset` restores `9.99m`), so a test can make an order priced 0.
 
-- [ ] **Step 1: Failing tests for a refusal**
+- [x] **Step 1: Failing tests for a refusal**
 
 `PayTests`:
 - `Paying_an_order_priced_0_closes_it_and_gives_the_copy_back`: `Inventory.Price = 0m`; Buy; Pay. The stub answers Payments' own 400 (`Stubs.cs:181-183`). Assert 409 with type `urn:newstore:problem:payment-refused`; the order is `Failed`; exactly one `/release` request for its reservation, after the `/hold`; a second Pay is 409 `order-closed` and calls neither Inventory nor Payments. **Fails today:** 500, no release, the order `Reserved` with the 45-minute deadline, which is P1 as the review wrote it.
@@ -242,7 +242,7 @@ Findings P2 (Orders' side) and what is left of P1. Issue #315. Branch `fix/refus
 
 Run `dotnet test --project tests/Orders.Tests --filter-class "*PayTests"`. Expected: the new tests fail, the first with 500.
 
-- [ ] **Step 2: Failing tests for the deadline**
+- [x] **Step 2: Failing tests for the deadline**
 
 `PayTests`:
 - `Pay_sends_the_holds_deadline_as_payBy`: the create request's `payBy` equals the `expiresAt` of the stub's hold answer, to the microsecond, and the stored `ReservedUntil` equals both. **Fails today:** the body has no `payBy`.
@@ -252,11 +252,11 @@ Run `dotnet test --project tests/Orders.Tests --filter-class "*PayTests"`. Expec
 `SagaTests`, a pin that passes today and must keep passing (Review Focus 4):
 - `A_PaymentSucceeded_that_arrives_after_reservedUntil_still_asks_Inventory`: a `Paying` order whose `ReservedUntil` is set one minute into the past; publish `PaymentSucceeded`. Assert one `/confirm` request and the order `Completed` with the stub's copy number. Orders never decides lateness itself; Inventory does.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Expected: `dotnet test --project tests/Orders.Tests` passes. Commit: `fix(orders): a refused Pay frees the copy and closes the order; Pay sends the hold's deadline`.
 
-- [ ] **Step 4: Documents, pull request**
+- [x] **Step 4: Documents, pull request**
 
 - **ADR 0013, line 36:** replace "Orders sets the Checkout Session's expiry no later than the hold (Task 7)" with what is now true: Orders sends the hold's end as `payBy`, Payments refuses a session that would end after it (ADR 0014's amendment), and Orders then releases the copy and ends the order.
 - **ADR 0017, "Amendment, 2026-12":** a refused create is an outcome like the others: release first, then `Expired` or `Failed`; why release comes first (decision 4); why no new status (decision 5); that a failed first Pay can be retried while a 30 min 30 s session still fits, which is 14 min 30 s with today's numbers, and what the buyer gets after that. Say that 401 and 403 are still a 500 and why (question 4).
