@@ -226,6 +226,67 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
         Assert.Equal(errorsBefore, ErrorCount());
     }
 
+    /// <summary>
+    /// The rule for every writer of many counter rows is ascending <c>video_id</c> (ADR 0041). A total that a like creates while a
+    /// pass runs must not make the pass lock out of order. Two videos, <c>low</c> &lt; <c>high</c> in PostgreSQL's uuid order:
+    /// <c>high</c> has a total, <c>low</c> has none. The pass is held just before it writes the totals, after its ordered lock. A
+    /// like of <c>low</c> then tries to create that total, and a transaction that keeps the rule (A8's publisher will) locks both
+    /// totals in ascending order and waits for <c>high</c>. Then the pass goes on. A pass that locked only the totals that existed
+    /// when it took its lock would now need <c>low</c>, which that transaction holds: a cycle, and PostgreSQL aborts one of them.
+    /// </summary>
+    [Fact]
+    public async Task A_total_created_during_the_flush_does_not_break_its_lock_order()
+    {
+        Guid[] pair = [await factory.VideoAsync(), await factory.VideoAsync()];
+        // PostgreSQL compares uuids byte by byte, which is the order of their lower-case text.
+        var (low, high) = string.CompareOrdinal(pair[0].ToString(), pair[1].ToString()) < 0 ? (pair[0], pair[1]) : (pair[1], pair[0]);
+        using var client = factory.CreateClient();
+        (await client.PutReactionAsync(Viewer.New(), high, "like")).Dispose();
+        Assert.Null(await factory.StatsAsync(low));
+        await PostViewsAsync(client, low, 1);
+        await PostViewsAsync(client, high, 1);
+        var errorsBefore = ErrorCount();
+
+        Task<HttpResponseMessage> like;
+        Task ordered;
+        using (var hold = factory.Hooks.Hold(sql => sql.Contains("views = video_stats.views +", StringComparison.Ordinal)))
+        {
+            factory.Clock.Advance(ViewsAppFactory.Interval);
+            await hold.Reached.WaitAsync(s_limit, Ct);
+
+            like = client.PutReactionAsync(Viewer.New(), low, "like");
+            // Either the like has written its new total, or it waits for a row of the pass's.
+            await EventuallyAsync(async () => like.IsCompleted || await LockWaitsAsync() > 0, "the like has written or waits");
+            var waits = await LockWaitsAsync();
+            TestContext.Current.TestOutputHelper?.WriteLine($"Before the ordered writer: the like has ended: {like.IsCompleted}; lock waits: {waits}.");
+
+            ordered = LockTotalsInOrderAsync([low, high]);
+            await EventuallyAsync(async () => await LockWaitsAsync() > waits, "the ordered writer waits for the pass");
+        }
+
+        await ordered.WaitAsync(s_limit, Ct);
+        using var response = await like.WaitAsync(s_limit, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        await WaitForTickAsync(factory.Clock.GetUtcNow(), factory.Services);
+        Assert.Equal((1L, 1L), (await ViewsAsync(low), await ViewsAsync(high)));
+        Assert.Equal(1, (await factory.StatsAsync(low))!.Likes);
+        Assert.Equal(errorsBefore, ErrorCount());
+    }
+
+    /// <summary>A transaction that keeps the rule: it locks the videos' totals in ascending <c>video_id</c>, then commits.</summary>
+    private async Task LockTotalsInOrderAsync(Guid[] videoIds)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        await db.Database.SqlQuery<int>(
+            $"""
+            SELECT 1 AS "Value" FROM video_stats WHERE video_id = ANY({videoIds})
+            ORDER BY video_id FOR UPDATE
+            """).ToListAsync(Ct);
+        await transaction.CommitAsync(Ct);
+    }
+
     /// <summary>Sends <paramref name="count"/> views of the video, each from a viewer of its own, 50 at a time.</summary>
     private static async Task PostViewsAsync(HttpClient client, Guid video, int count)
     {
@@ -256,14 +317,16 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
 
     /// <summary>Some statement of this test's database waits for a row lock.</summary>
     private Task WaitForALockWaitAsync() =>
-        EventuallyAsync(
-            async () => await factory.QueryAsync(db => db.Database
-                .SqlQuery<int>($"""
-                    SELECT count(*)::int AS "Value" FROM pg_stat_activity
-                    WHERE datname = current_database() AND wait_event_type = 'Lock'
-                    """)
-                .SingleAsync(Ct)) > 0,
-            "the flush waits for the like's row");
+        EventuallyAsync(async () => await LockWaitsAsync() > 0, "the flush waits for the like's row");
+
+    /// <summary>How many statements of this test's database wait for a lock now.</summary>
+    private Task<int> LockWaitsAsync() =>
+        factory.QueryAsync(db => db.Database
+            .SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                """)
+            .SingleAsync(Ct));
 
     /// <summary>The video's total views; 0 while it has no <c>video_stats</c> row.</summary>
     private async Task<long> ViewsAsync(Guid video) => (await factory.StatsAsync(video))?.Views ?? 0;

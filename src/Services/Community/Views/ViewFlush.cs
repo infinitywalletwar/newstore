@@ -108,20 +108,40 @@ public static class ViewFlush
     /// Adds each video's views to its total and to today's row (UTC), and marks the total for publishing, as a like does
     /// (<c>ReactionWriter</c>): <c>changed_at</c> is the pass's start.
     /// <para>
-    /// The rule for every writer of many counter rows (ADR 0041; A8's publisher is the next): take them in ascending
-    /// <c>video_id</c>, all the totals before any day row. Two such writers then wait for each other's rows in one order and cannot
-    /// form a cycle. With a like, which takes one video's total and then its day row, no cycle can form either: while this pass
-    /// waits for a total a like holds, it holds no day row yet, and a day row is all the like still needs; when it waits for a day
-    /// row a like holds, that like has taken its last row and needs nothing more.
+    /// The rule for every writer of many counter rows (ADR 0041; A8's publisher is the next): lock them in ascending
+    /// <c>video_id</c>, all the totals before any day row. For each table the pass takes three steps, so that it never locks a
+    /// row that exists out of that order:
+    /// </para>
+    /// <list type="number">
+    /// <item>Insert the rows the batch needs and the table lacks, <c>ON CONFLICT DO NOTHING</c>. A row this inserts stays
+    /// uncommitted, so no other transaction's read sees it until the commit, and an insert of the same key by another transaction
+    /// waits for this one. PostgreSQL documents no lock that <c>DO NOTHING</c> takes on a row that is there; the insert may
+    /// wait for another transaction that is inserting or changing that key
+    /// (https://www.postgresql.org/docs/18/index-unique-checks.html).</item>
+    /// <item>Lock every row of the batch, ascending: now every one exists, and no other transaction can add one of these keys
+    /// before this pass ends.</item>
+    /// <item>Update them: every lock is held already.</item>
+    /// </list>
+    /// <para>
+    /// No cycle can form with a writer that keeps the rule and locks only rows it reads: both lock committed rows in ascending order,
+    /// totals first, and the only rows this pass holds out of that order are the ones it inserted, which such a writer cannot see
+    /// and so never waits for. While step 1 waits, this pass holds only those new rows. With a like, which takes one video's total
+    /// and then its day row, none can form either: while this pass waits for a total a like holds, it holds no day row yet, and a
+    /// day row is all the like still needs; when it waits for a day row a like holds, that like has taken its last row and needs
+    /// nothing more. A like that waits for a total this pass inserted holds no counter row at all.
     /// </para>
     /// </summary>
     private static async Task AddViewsAsync(CommunityDbContext db, Guid[] videoIds, long[] views, DateTimeOffset now, CancellationToken ct)
     {
-        // Ascending video_id, totals first. With ORDER BY and FOR UPDATE, "ORDER BY is applied first. The command sorts the result,
-        // but might then block trying to obtain a lock on one or more of the rows"
-        // (https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE): the rows are locked as sorted. The upsert below
-        // then holds every existing total already, and only adds the rows no one has yet. ToListAsync reads every row, so each is
-        // locked before the next statement.
+        // The totals. With ORDER BY and FOR UPDATE, "ORDER BY is applied first. The command sorts the result, but might then block
+        // trying to obtain a lock on one or more of the rows" (https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE):
+        // the rows are locked as sorted. ToListAsync reads every row, so each is locked before the next statement.
+        await db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO video_stats (video_id) SELECT unnest({videoIds})
+            ON CONFLICT (video_id) DO NOTHING
+            """,
+            ct);
         await db.Database.SqlQuery<int>(
             $"""
             SELECT 1 AS "Value" FROM video_stats WHERE video_id = ANY({videoIds})
@@ -129,16 +149,20 @@ public static class ViewFlush
             """).ToListAsync(ct);
         await db.Database.ExecuteSqlAsync(
             $"""
-            INSERT INTO video_stats (video_id, views, changed_at)
-            SELECT batch.video_id, batch.views, {now} FROM unnest({videoIds}, {views}) AS batch (video_id, views)
-            ON CONFLICT (video_id) DO UPDATE SET
-                views = video_stats.views + excluded.views,
-                changed_at = excluded.changed_at
+            UPDATE video_stats SET views = video_stats.views + batch.views, changed_at = {now}
+            FROM unnest({videoIds}, {views}) AS batch (video_id, views)
+            WHERE video_stats.video_id = batch.video_id
             """,
             ct);
 
-        // Then the day rows, in the same order.
+        // Then the day rows, the same three steps.
         var today = DateOnly.FromDateTime(now.UtcDateTime);
+        await db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO video_daily_stats (video_id, day) SELECT unnest({videoIds}), {today}
+            ON CONFLICT (video_id, day) DO NOTHING
+            """,
+            ct);
         await db.Database.SqlQuery<int>(
             $"""
             SELECT 1 AS "Value" FROM video_daily_stats WHERE video_id = ANY({videoIds}) AND day = {today}
@@ -146,9 +170,9 @@ public static class ViewFlush
             """).ToListAsync(ct);
         await db.Database.ExecuteSqlAsync(
             $"""
-            INSERT INTO video_daily_stats (video_id, day, views)
-            SELECT batch.video_id, {today}, batch.views FROM unnest({videoIds}, {views}) AS batch (video_id, views)
-            ON CONFLICT (video_id, day) DO UPDATE SET views = video_daily_stats.views + excluded.views
+            UPDATE video_daily_stats SET views = video_daily_stats.views + batch.views
+            FROM unnest({videoIds}, {views}) AS batch (video_id, views)
+            WHERE video_daily_stats.video_id = batch.video_id AND video_daily_stats.day = {today}
             """,
             ct);
     }
