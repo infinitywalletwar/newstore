@@ -147,8 +147,7 @@ internal sealed class InventoryStub
         Release = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
-    private object Reservation(
-        Guid id, Guid editionId, Guid buyerId, string status, int? copyNumber, DateTimeOffset? expiresAt = null) => new
+    private object Reservation(Guid id, Guid editionId, Guid buyerId, string status, int? copyNumber, DateTimeOffset? expiresAt = null) => new
     {
         id,
         editionId,
