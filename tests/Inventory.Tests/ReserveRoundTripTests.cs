@@ -126,10 +126,55 @@ public sealed class ReserveRoundTripTests(ConditionalUpdateFixture fixture) : IC
         Assert.Equal(["SELECT 1", "BEGIN"], fixture.Statements.Of(activity.TraceId));
     }
 
+    private string StatementsOf(HttpClient client) => FirstWords(fixture.Statements.Of(client));
+
     /// <summary>
-    /// The first word of each statement the client's requests sent, in order and joined, so a failure shows the whole sequence.
-    /// The first word is enough to tell the reserve statement from a read.
+    /// The first word of each statement, in order and joined, so a failure shows the whole sequence. The first word is enough to
+    /// tell the reserve statement from a read.
     /// </summary>
-    private string StatementsOf(HttpClient client) =>
-        string.Join(", ", fixture.Statements.Of(client).Select(sql => sql.TrimStart().Split([' ', '\n', '\r'], 2)[0]));
+    internal static string FirstWords(IEnumerable<string> statements) =>
+        string.Join(", ", statements.Select(sql => sql.TrimStart().Split([' ', '\n', '\r'], 2)[0]));
+}
+
+/// <summary>
+/// The statements of a sold-out reserve with ConcurrencyToken, the strategy a load test can pick instead (ADR 0007): the id
+/// lookup, the edition read, and one lookup of the id and the buyer's holding together (ADR 0013, amendment of 2026-12-26).
+/// </summary>
+public sealed class ConcurrencyTokenRoundTripTests(ConcurrencyTokenFixture fixture) : IClassFixture<ConcurrencyTokenFixture>
+{
+    [Fact]
+    public async Task A_sold_out_reserve_sends_three_statements()
+    {
+        using var setup = fixture.CreateClient();
+        var edition = await setup.CreateEditionAsync(copies: 1);
+        await setup.ReserveOkAsync(edition.Id);
+
+        using var buyer = fixture.CreateClient();
+        var response = await buyer.ReserveAsync(edition.Id, Guid.NewGuid());
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:sold-out", (await response.ReadProblemAsync()).Type);
+        var statements = fixture.Statements.Of(buyer);
+        Assert.Equal("SELECT, SELECT, SELECT", ReserveRoundTripTests.FirstWords(statements));
+
+        // The last one reads the id's row and the buyer's together, with the one-per-buyer index's own condition.
+        Assert.Contains("UNION ALL", statements[2], StringComparison.Ordinal);
+        Assert.Contains("status IN ('Pending', 'Held', 'Confirmed')", statements[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sold_out_reserve_by_a_holder_sends_three_statements()
+    {
+        using var setup = fixture.CreateClient();
+        var edition = await setup.CreateEditionAsync(copies: 1);
+        var buyerId = Guid.NewGuid();
+        await setup.ReserveOkAsync(edition.Id, buyerId);
+
+        using var holder = fixture.CreateClient();
+        var response = await holder.ReserveAsync(edition.Id, buyerId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:already-holding", (await response.ReadProblemAsync()).Type);
+        Assert.Equal("SELECT, SELECT, SELECT", ReserveRoundTripTests.FirstWords(fixture.Statements.Of(holder)));
+    }
 }
