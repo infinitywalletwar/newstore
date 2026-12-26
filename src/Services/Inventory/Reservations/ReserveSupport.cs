@@ -70,14 +70,19 @@ internal static class ReserveSupport
         InventoryDbContext db, Guid reservationId, Guid editionId, Guid buyerId, ReserveOutcome failure, CancellationToken ct) =>
         await FindByIdAsync(db, reservationId, editionId, buyerId, ct) ?? failure;
 
+    /// <summary>The statuses of the one-per-buyer index's filter, <c>status IN ('Pending', 'Held', 'Confirmed')</c> (<see cref="InventoryDbContext"/>).</summary>
+    private static readonly ReservationStatus[] HoldingStatuses =
+        [ReservationStatus.Pending, ReservationStatus.Held, ReservationStatus.Confirmed];
+
     /// <summary>
-    /// The buyer's reservations of the edition that the one-per-buyer index covers: the statuses of its filter
-    /// (<see cref="InventoryDbContext"/>), so at most one row, and a read the index answers. No deadline is read: an overdue
-    /// Pending or Held reservation the sweep has not reached is still in the index, and still refuses a second reservation.
+    /// The buyer's reservations of the edition that the one-per-buyer index covers, so at most one row. <c>EF.Constant</c> makes EF
+    /// write the statuses as literals, the index's own <c>IN</c> list: PostgreSQL uses a partial index only when the query's
+    /// condition implies the index's at planning time (ADR 0013, amendment of 2026-12-26; WhyNoCopyPlanTests). No deadline is
+    /// read: an overdue Pending or Held reservation the sweep has not reached is still in the index, and still refuses a second one.
     /// </summary>
     public static IQueryable<Reservation> Holdings(InventoryDbContext db, Guid editionId, Guid buyerId) =>
         db.Reservations.AsNoTracking().Where(r => r.EditionId == editionId && r.BuyerId == buyerId
-            && (r.Status == ReservationStatus.Pending || r.Status == ReservationStatus.Held || r.Status == ReservationStatus.Confirmed));
+            && EF.Constant(HoldingStatuses).Contains(r.Status));
 
     /// <summary>
     /// A reserve found no copy left. The reservation under this id answers first, as in <see cref="ExistingOrAsync"/>. Then a
