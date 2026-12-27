@@ -1,0 +1,469 @@
+using System.Text.Json;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using NewStore.Community.Stats;
+using NewStore.Contracts.Community;
+using NewStore.Messaging;
+using NewStore.Messaging.Outbox;
+
+namespace NewStore.Community.Tests;
+
+/// <summary>
+/// The stats pass (ADR 0040): once an interval it enqueues a <see cref="VideoStats"/> for each video and a
+/// <see cref="ChannelStats"/> for each channel whose <c>changed_at</c> is set, with the next version, and clears the flag. It runs
+/// when a test advances the app's clock by <see cref="StatsAppFactory.PublishInterval"/>, and a test knows the pass is over when
+/// the rows it changed have no <c>changed_at</c>: the clear commits with the outbox rows. The events are read from the outbox, whose
+/// payload the relay sends as it is. The class writes reactions, so it runs in their collection.
+/// </summary>
+[Collection(ReactionsCollectionDefinition.Name)]
+public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture<StatsAppFactory>, IAsyncLifetime
+{
+    private static readonly TimeSpan s_limit = TimeSpan.FromSeconds(30);
+
+    /// <summary>The properties of <see cref="VideoStats"/>, as the brief lists them.</summary>
+    private static readonly string[] s_videoStatsFields =
+        ["EventId", "OccurredAt", "VideoId", "Views", "Likes", "Comments", "RatingCount", "RatingSum", "ViewsLast7Days", "Version"];
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Publishes what an earlier test left, so a pass in this test sends only this test's changes.</summary>
+    public async ValueTask InitializeAsync() =>
+        await TickUntilAsync(async () => await factory.QueryAsync(async db =>
+            !await db.VideoStats.AnyAsync(s => s.ChangedAt != null, Ct) && !await db.ChannelStats.AnyAsync(s => s.ChangedAt != null, Ct)),
+            "every earlier change was published");
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public async Task A_changed_video_is_published_once_with_the_next_version()
+    {
+        var video = await NewVideoAsync();
+        // A video whose last stats were version 41: five likes since, and not published yet.
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"INSERT INTO video_stats (video_id, likes, changed_at, published_version) VALUES ({video}, 5, {factory.Clock.GetUtcNow()}, 41)",
+            Ct));
+
+        await TickUntilPublishedAsync([video]);
+        await TickAsync(3);
+
+        var stats = Assert.Single(await VideoEventsAsync(video));
+        Assert.Equal(
+            new VideoStats
+            {
+                EventId = stats.EventId,
+                OccurredAt = stats.OccurredAt,
+                VideoId = video,
+                Views = 0,
+                Likes = 5,
+                Comments = 0,
+                RatingCount = 0,
+                RatingSum = 0,
+                ViewsLast7Days = 0,
+                Version = 42,
+            },
+            stats);
+        var row = (await factory.StatsAsync(video))!;
+        Assert.Equal((42L, null), (row.PublishedVersion, row.ChangedAt));
+
+        await LikeAsync(video);
+        await TickUntilPublishedAsync([video]);
+
+        Assert.Equal([(42L, 5L), (43L, 6L)], (await VideoEventsAsync(video)).Select(e => (e.Version, e.Likes)));
+    }
+
+    [Fact]
+    public async Task An_unchanged_video_is_not_published()
+    {
+        var (unchanged, changed) = (await NewVideoAsync(), await NewVideoAsync());
+        await LikeAsync(unchanged);
+        await TickUntilPublishedAsync([unchanged]);
+
+        await LikeAsync(changed);
+        await TickUntilPublishedAsync([changed]);
+        await TickAsync(3);
+
+        Assert.Single(await VideoEventsAsync(unchanged));
+        Assert.Single(await VideoEventsAsync(changed));
+    }
+
+    [Fact]
+    public async Task A_hundred_likes_inside_one_interval_make_one_event()
+    {
+        var video = await NewVideoAsync();
+        // The clock stands still while they land, so no pass runs between them.
+        foreach (var chunk in Enumerable.Range(0, 100).Chunk(25))
+        {
+            await Task.WhenAll(chunk.Select(_ => LikeAsync(video)));
+        }
+
+        await TickUntilPublishedAsync([video]);
+        await TickAsync(3);
+
+        var stats = Assert.Single(await VideoEventsAsync(video));
+        Assert.Equal((100L, 1L), (stats.Likes, stats.Version));
+    }
+
+    /// <summary>
+    /// A like that comes while the pass runs, after it read the counters: the pass publishes what it read, and the like is
+    /// published by the next pass. The pass is called as the loop calls it, at the clock's time, so the two likes carry the same
+    /// <c>changed_at</c>: a pass that cleared the flag by comparing times (<c>changed_at &lt;= </c> the time it read) would clear
+    /// the second like's flag too, and the next pass would publish nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_change_during_the_pass_is_published_by_the_next_pass()
+    {
+        var video = await NewVideoAsync();
+        await LikeAsync(video);
+        using var client = factory.CreateClient();
+
+        Task<StatsPassResult?> pass;
+        Task<HttpResponseMessage> like;
+        using (var hold = factory.Hooks.Hold(sql => sql.Contains("UPDATE video_stats SET changed_at = NULL", StringComparison.Ordinal)))
+        {
+            pass = PassAsync();
+            await hold.Reached.WaitAsync(s_limit, Ct);
+            like = client.PutReactionAsync(Viewer.New(), video, "like");
+            await EventuallyAsync(async () => like.IsCompleted || await LockWaitsAsync() > 0, "the like has written or waits for the pass");
+        }
+
+        Assert.Equal(new StatsPassResult(1, 0), await pass.WaitAsync(s_limit, Ct));
+        using (var response = await like.WaitAsync(s_limit, Ct))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        Assert.Equal(1, Assert.Single(await VideoEventsAsync(video)).Likes);
+        Assert.NotNull((await factory.StatsAsync(video))!.ChangedAt);
+
+        Assert.Equal(new StatsPassResult(1, 0), await PassAsync());
+        Assert.Equal([1L, 2L], (await VideoEventsAsync(video)).Select(e => e.Likes));
+    }
+
+    [Fact]
+    public async Task Views_of_the_last_seven_days_are_summed()
+    {
+        var video = await NewVideoAsync();
+        var now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO video_stats (video_id, views, changed_at) VALUES ({video}, 111, {now});
+            INSERT INTO video_daily_stats (video_id, day, views)
+            VALUES ({video}, {today}, 1), ({video}, {today.AddDays(-6)}, 10), ({video}, {today.AddDays(-7)}, 100);
+            """,
+            Ct));
+
+        await TickUntilPublishedAsync([video]);
+
+        var stats = Assert.Single(await VideoEventsAsync(video));
+        Assert.Equal((111L, 11L), (stats.Views, stats.ViewsLast7Days));
+    }
+
+    /// <summary>
+    /// Nothing changes a video's counters at midnight, but its last seven days move: the day six days back leaves them. The pass
+    /// publishes again every video with views on the day that left, and no other.
+    /// </summary>
+    [Fact]
+    public async Task At_midnight_a_video_whose_old_views_left_the_window_is_published_again()
+    {
+        var (leaving, staying) = (await NewVideoAsync(), await NewVideoAsync());
+        var now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO video_stats (video_id, views, changed_at) VALUES ({leaving}, 11, {now}), ({staying}, 20, {now});
+            INSERT INTO video_daily_stats (video_id, day, views)
+            VALUES ({leaving}, {today.AddDays(-6)}, 10), ({leaving}, {today}, 1), ({staying}, {today.AddDays(-5)}, 20);
+            """,
+            Ct));
+        await TickUntilPublishedAsync([leaving, staying]);
+
+        var midnight = new DateTimeOffset(today.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        factory.Clock.Advance(midnight - factory.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        await TickUntilAsync(
+            async () => (await factory.StatsAsync(leaving))!.PublishedVersion == 2, "the leaving video was published again");
+        await TickAsync(3);
+
+        Assert.Equal([(1L, 11L), (2L, 1L)], (await VideoEventsAsync(leaving)).Select(e => (e.Version, e.ViewsLast7Days)));
+        Assert.Equal(20, Assert.Single(await VideoEventsAsync(staying)).ViewsLast7Days);
+    }
+
+    [Fact]
+    public async Task Two_hosts_publish_each_change_once()
+    {
+        await using var second = factory.StartSecondHost();
+        // A second host of its own that runs on the fixture's clock: one advance wakes both copies' passes.
+        Assert.NotSame(factory.Services, second.Services);
+        Assert.Same(factory.Clock, second.Services.GetRequiredService<TimeProvider>());
+        var problemsBefore = PublisherProblems();
+        Guid[] videos = [await NewVideoAsync(), await NewVideoAsync(), await NewVideoAsync()];
+        var channel = await factory.ChannelAsync();
+        using var client = factory.CreateClient();
+
+        for (var run = 1; run <= 10; run++)
+        {
+            foreach (var video in videos)
+            {
+                await LikeAsync(video);
+            }
+
+            using (var response = await client.PutSubscriptionAsync(Viewer.New(), channel))
+            {
+                Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            }
+
+            await TickUntilPublishedAsync(videos, [channel]);
+
+            // One event per change and run: versions 1 to run, each with the count of its run.
+            var expected = Enumerable.Range(1, run).Select(n => ((long)n, (long)n)).ToList();
+            foreach (var video in videos)
+            {
+                Assert.Equal(expected, (await VideoEventsAsync(video)).Select(e => (e.Version, e.Likes)));
+            }
+
+            Assert.Equal(expected, (await ChannelEventsAsync(channel)).Select(e => (e.Version, e.Subscribers)));
+        }
+
+        Assert.Equal(problemsBefore, PublisherProblems());
+    }
+
+    [Fact]
+    public async Task A_channels_subscribers_are_published()
+    {
+        var channel = await factory.ChannelAsync();
+        var (first, second) = (Viewer.New(), Viewer.New());
+        using var client = factory.CreateClient();
+        foreach (var call in new[]
+        {
+            client.PutSubscriptionAsync(first, channel), client.PutSubscriptionAsync(second, channel),
+        })
+        {
+            using var response = await call;
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        using (var response = await client.DeleteSubscriptionAsync(first, channel))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        await TickUntilPublishedAsync([], [channel]);
+
+        var stats = Assert.Single(await ChannelEventsAsync(channel));
+        Assert.Equal((channel, 1L, 1L), (stats.ChannelId, stats.Subscribers, stats.Version));
+    }
+
+    [Fact]
+    public async Task The_event_has_no_dislikes()
+    {
+        var video = await NewVideoAsync();
+        using var client = factory.CreateClient();
+        using (var response = await client.PutReactionAsync(Viewer.New(), video, "dislike"))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        await LikeAsync(video);
+        await TickUntilPublishedAsync([video]);
+
+        Assert.Equal(1, (await factory.StatsAsync(video))!.Dislikes);
+        using var json = JsonDocument.Parse(Assert.Single(await PayloadsAsync<VideoStats>(video)));
+        // A set: the outbox keeps the payload as jsonb, which "does not preserve the order of object keys"
+        // (https://www.postgresql.org/docs/18/datatype-json.html), and the relay sends it as stored.
+        var names = json.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToList();
+        Assert.DoesNotContain(names, name => name.Contains("dislike", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(s_videoStatsFields.Order(StringComparer.Ordinal), names);
+        Assert.Equal(1, json.RootElement.GetProperty("Likes").GetInt64());
+    }
+
+    /// <summary>
+    /// The lock rule of ADR 0041: the pass locks the totals it publishes in ascending <c>video_id</c>. Two changed videos,
+    /// <c>low</c> &lt; <c>high</c>, <c>high</c>'s total stored first, so a plan that visits <c>video_stats</c> in the order its rows
+    /// are stored meets <c>high</c> first. A writer that keeps the rule holds <c>low</c>; the pass then waits for it, holding no
+    /// total. The writer takes <c>high</c> and commits. A pass that locked in the order it met the rows would hold <c>high</c>
+    /// while it waits for <c>low</c>, and the writer would wait for <c>high</c>: PostgreSQL would abort one of the two, the writer
+    /// with an exception or the pass with a retry it logs.
+    /// </summary>
+    [Fact]
+    public async Task A_pass_beside_a_writer_that_locks_in_ascending_order_does_not_deadlock()
+    {
+        var (low, high) = await OrderedVideosAsync();
+        await LikeAsync(high);
+        await LikeAsync(low);
+        var problemsBefore = PublisherProblems();
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+            await LockTotalAsync(db, low);
+            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            await EventuallyAsync(async () => await LockWaitsAsync() > 0, "the pass waits for the writer's row");
+            await LockTotalAsync(db, high).WaitAsync(s_limit, Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        await TickUntilPublishedAsync([low, high]);
+        Assert.Single(await VideoEventsAsync(low));
+        Assert.Single(await VideoEventsAsync(high));
+        Assert.Equal(problemsBefore, PublisherProblems());
+    }
+
+    /// <summary>
+    /// A writer that breaks the rule can still meet the pass: it holds <c>high</c>, the pass holds <c>low</c> and waits for
+    /// <c>high</c>, and the writer asks for <c>low</c>. PostgreSQL checks for a deadlock in a session that has waited
+    /// <c>deadlock_timeout</c>; the writer's is raised to a minute, so the pass's check, at the server's default, finds the cycle
+    /// and the pass is the one aborted with 40P01. The loop runs the pass again in the same tick: the clock does not move.
+    /// </summary>
+    [Fact]
+    public async Task A_pass_that_loses_a_deadlock_is_tried_again()
+    {
+        var (low, high) = await OrderedVideosAsync();
+        await LikeAsync(low);
+        await LikeAsync(high);
+        var (warningsBefore, errorsBefore) = (PublisherLogs(LogLevel.Warning), PublisherLogs(LogLevel.Error));
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout = '60s'", Ct);
+            await LockTotalAsync(db, high);
+            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            await EventuallyAsync(async () => await LockWaitsAsync() > 0, "the pass holds low and waits for high");
+            await LockTotalAsync(db, low).WaitAsync(s_limit, Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        await EventuallyAsync(() => PublishedAsync([low, high], []), "the pass of the same tick published both");
+        Assert.Single(await VideoEventsAsync(low));
+        Assert.Single(await VideoEventsAsync(high));
+        Assert.Equal((warningsBefore + 1, errorsBefore), (PublisherLogs(LogLevel.Warning), PublisherLogs(LogLevel.Error)));
+    }
+
+    /// <summary>A public video in Community's copy, of a channel of its own.</summary>
+    private async Task<Guid> NewVideoAsync() => await factory.VideoAsync(await factory.ChannelAsync(), factory.Clock.GetUtcNow());
+
+    /// <summary>Two new videos, the lower first in PostgreSQL's uuid order, which compares byte by byte as their lower-case text does.</summary>
+    private async Task<(Guid Low, Guid High)> OrderedVideosAsync()
+    {
+        var (a, b) = (await NewVideoAsync(), await NewVideoAsync());
+        return string.CompareOrdinal(a.ToString(), b.ToString()) < 0 ? (a, b) : (b, a);
+    }
+
+    /// <summary>A like by a user of its own, through the API; the answer must be 204.</summary>
+    private async Task LikeAsync(Guid video)
+    {
+        using var client = factory.CreateClient();
+        using var response = await client.PutReactionAsync(Viewer.New(), video, "like");
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    /// <summary>One pass, called as the loop calls it, at the clock's time; again while another pass holds the lock.</summary>
+    private async Task<StatsPassResult?> PassAsync()
+    {
+        var deadline = DateTime.UtcNow + s_limit;
+        while (true)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var result = await StatsPublisher.PublishAsync(
+                scope.ServiceProvider.GetRequiredService<CommunityDbContext>(),
+                scope.ServiceProvider.GetRequiredService<IOutbox>(),
+                factory.Clock.GetUtcNow(),
+                Ct);
+            if (result is not null || DateTime.UtcNow > deadline)
+            {
+                return result;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        }
+    }
+
+    /// <summary>Locks a video's total, as a writer of counters does.</summary>
+    private static Task<List<int>> LockTotalAsync(CommunityDbContext db, Guid video) =>
+        db.Database.SqlQuery<int>($"""SELECT 1 AS "Value" FROM video_stats WHERE video_id = {video} FOR UPDATE""").ToListAsync(Ct);
+
+    /// <summary>Advances the clock one interval at a time, as many times as asked, with a moment for each pass to run.</summary>
+    private async Task TickAsync(int times)
+    {
+        for (var tick = 0; tick < times; tick++)
+        {
+            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        }
+    }
+
+    private Task TickUntilPublishedAsync(Guid[] videos, Guid[]? channels = null) =>
+        TickUntilAsync(() => PublishedAsync(videos, channels ?? []), "the pass published the changes");
+
+    /// <summary>
+    /// Moves the clock one interval, then looks, and again until <paramref name="done"/> holds. A tick per look: a pass that
+    /// has not committed at the first look gets another, and more passes only make "exactly one event" a stronger claim.
+    /// </summary>
+    private async Task TickUntilAsync(Func<Task<bool>> done, string what)
+    {
+        var deadline = DateTime.UtcNow + s_limit;
+        while (true)
+        {
+            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            if (await done())
+            {
+                return;
+            }
+
+            Assert.True(DateTime.UtcNow < deadline, $"Not within {s_limit.TotalSeconds} s: {what}.");
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        }
+    }
+
+    /// <summary>Every row of these videos and channels has a counter row and no <c>changed_at</c>.</summary>
+    private Task<bool> PublishedAsync(Guid[] videos, Guid[] channels) =>
+        factory.QueryAsync(async db =>
+            await db.VideoStats.CountAsync(s => videos.Contains(s.VideoId) && s.ChangedAt == null, Ct) == videos.Length
+            && await db.ChannelStats.CountAsync(s => channels.Contains(s.ChannelId) && s.ChangedAt == null, Ct) == channels.Length);
+
+    private async Task<List<VideoStats>> VideoEventsAsync(Guid video) =>
+        [.. (await PayloadsAsync<VideoStats>(video)).Select(p => JsonSerializer.Deserialize<VideoStats>(p)!).OrderBy(e => e.Version)];
+
+    private async Task<List<ChannelStats>> ChannelEventsAsync(Guid channel) =>
+        [.. (await PayloadsAsync<ChannelStats>(channel)).Select(p => JsonSerializer.Deserialize<ChannelStats>(p)!).OrderBy(e => e.Version)];
+
+    /// <summary>The payloads of the outbox rows of one type and key on Community's topic.</summary>
+    private Task<List<string>> PayloadsAsync<TEvent>(Guid key)
+        where TEvent : IIntegrationEvent =>
+        factory.QueryAsync(db => db.Set<OutboxMessage>()
+            .Where(m => m.Topic == CommunityEvents.Topic && m.Key == key.ToString() && m.Type == typeof(TEvent).FullName)
+            .Select(m => m.Payload)
+            .ToListAsync(Ct));
+
+    /// <summary>How many statements of this test's database wait for a lock now.</summary>
+    private Task<int> LockWaitsAsync() =>
+        factory.QueryAsync(db => db.Database
+            .SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                """)
+            .SingleAsync(Ct));
+
+    /// <summary>The publisher's log records so far at exactly <paramref name="level"/>, from every host of the factory.</summary>
+    private int PublisherLogs(LogLevel level) =>
+        factory.Logs.Snapshot().Count(l => l.Category == typeof(StatsPublisher).FullName && l.Level == level);
+
+    /// <summary>The publisher's warnings and errors so far: a retry is a warning, a failed pass an error.</summary>
+    private int PublisherProblems() =>
+        factory.Logs.Snapshot().Count(l => l.Category == typeof(StatsPublisher).FullName && l.Level >= LogLevel.Warning);
+
+    private static async Task EventuallyAsync(Func<Task<bool>> condition, string what)
+    {
+        var deadline = DateTime.UtcNow + s_limit;
+        while (!await condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"Not within {s_limit.TotalSeconds} s: {what}.");
+            await Task.Delay(TimeSpan.FromMilliseconds(20), Ct);
+        }
+    }
+}

@@ -11,7 +11,7 @@ namespace NewStore.Community;
 
 /// <summary>
 /// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions, the subscriptions,
-/// their counters and the applied view flushes so far; each feature adds its tables.
+/// their counters, the applied view flushes and the stats pass's day so far; each feature adds its tables.
 /// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
@@ -32,6 +32,8 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
     public DbSet<ChannelDailyStats> ChannelDailyStats => Set<ChannelDailyStats>();
 
     public DbSet<ViewFlushRow> ViewFlushes => Set<ViewFlushRow>();
+
+    public DbSet<StatsWindow> StatsWindows => Set<StatsWindow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -107,5 +109,8 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
             // limit since the last applied batch.
             flush.HasIndex(f => f.FlushedAt);
         });
+
+        // One row, written by the stats pass under its advisory lock.
+        modelBuilder.Entity<StatsWindow>(window => window.Property(w => w.Id).ValueGeneratedNever());
     }
 }

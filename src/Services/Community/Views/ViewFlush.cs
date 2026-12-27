@@ -128,7 +128,7 @@ public static class ViewFlush
     /// Adds each video's views to its total and to today's row (UTC), and marks the total for publishing, as a like does
     /// (<c>ReactionWriter</c>): <c>changed_at</c> is the pass's start.
     /// <para>
-    /// The rule for every writer of many counter rows (ADR 0041; A8's publisher is the next): lock them in ascending
+    /// The rule for every writer of many counter rows (ADR 0041; the stats pass, <c>StatsPublisher</c>, is the other): lock them in ascending
     /// <c>video_id</c>, all the totals before any day row, and a writer that creates rows first inserts them in the same order.
     /// For each table the pass takes three steps, so that it never locks a row that exists out of that order:
     /// </para>

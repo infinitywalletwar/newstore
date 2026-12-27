@@ -105,6 +105,22 @@ namespace NewStore.Community.Migrations
                     b.ToTable("channel_stats", (string)null);
                 });
 
+            modelBuilder.Entity("NewStore.Community.Stats.StatsWindow", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stats_windows");
+
+                    b.ToTable("stats_windows", (string)null);
+                });
+
             modelBuilder.Entity("NewStore.Community.Stats.VideoDailyStats", b =>
                 {
                     b.Property<Guid>("VideoId")

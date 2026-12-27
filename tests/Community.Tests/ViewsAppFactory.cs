@@ -12,8 +12,9 @@ namespace NewStore.Community.Tests;
 /// by <see cref="Interval"/>, and a second host (<see cref="TwoHosts"/>) shares it, so one advance wakes both copies' passes at the
 /// same moment. Each host's timer exists once the host has started: <c>ViewFlusher</c> makes it in <c>StartAsync</c>, as Catalog's
 /// <c>SnapshotPass</c> does. Every statement of the app's <see cref="CommunityDbContext"/> passes <see cref="Hooks"/>.
+/// <see cref="StatsAppFactory"/> runs the stats publisher on the same clock.
 /// </summary>
-public sealed class ViewsAppFactory(PostgresServer postgres, KafkaServer kafka) : CommunityAppFactory(postgres, kafka)
+public class ViewsAppFactory(PostgresServer postgres, KafkaServer kafka) : CommunityAppFactory(postgres, kafka)
 {
     /// <summary>The default <c>Community:Views:FlushInterval</c>.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
