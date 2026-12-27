@@ -8,7 +8,10 @@
 #   1. helm lint --strict;
 #   2. helm template, piped to kubeconform in its container (-strict, against the cluster's Kubernetes version), with
 #      Kubernetes' schemas and the custom resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is
-#      listed, not skipped silently;
+#      listed, not skipped silently. The schemas kubeconform downloads stay in one folder for the whole run, so each is
+#      downloaded once a run; KUBECONFORM_CACHE names a folder to keep them in between runs (CI's actions/cache). A
+#      run of kubeconform that could not fetch a schema, or gave no report, is tried again, three attempts in all (one,
+#      once an earlier run has used its three); one that found an invalid object fails at once;
 #   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh;
 #   4. for a service chart with a refusal file (tests/<chart>.refusals), each line's helm options must make helm
 #      template fail with the line's sentence: the library refuses a wrong value, and says which.
@@ -59,9 +62,56 @@ for assertions in "$here"/*.assert.jq "$here"/*.refusals; do
   fi
 done
 
-validate() { # <rendered.yaml>: kubeconform, then the kinds it could not check
-  docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -output json -ignore-missing-schemas \
-    -kubernetes-version "${kube_version#v}" -schema-location default -schema-location "$KUBECONFORM_CRD_SCHEMAS" < "$1" > "$work/kubeconform.json" || true
+# kubeconform keeps each schema it downloads with HTTP 200 in this folder, one file per URL (-cache), and reads it from
+# there before the network. Without KUBECONFORM_CACHE the folder is this run's and goes with it. kubeconform needs it to
+# exist, and runs as the caller's user, so the files it writes belong to the caller on CI's runner too.
+schema_cache="${KUBECONFORM_CACHE:-$work/schemas}"
+mkdir -p "$schema_cache"
+
+# What kubeconform reports when it could not fetch a schema: a download that failed (its HTTP client gives up after three
+# tries), an answer other than 200 and 404, or a body cut off (pkg/loader/http.go, kubeconform v0.8.0). A schema that does
+# not exist (404) is not one of these: kubeconform tries the next location, and counts a kind found nowhere as skipped.
+fetch_failure='^(failed downloading schema at|error while downloading schema at|failed parsing schema from) '
+kubeconform_attempts=3
+kubeconform_pause=10 # seconds: longer than a burst of refusals, which kubeconform's own three tries do not outlast
+# Once a run of kubeconform has used all its attempts the check has failed, so each later run gets one attempt, enough
+# to list what it could not check. An outage then costs one run's pauses, not every run's, and the job ends with its
+# list instead of at its time limit.
+fetch_failed_for_good=false
+
+could_not_fetch() { # <report.json>: true when kubeconform gave no report, or every problem it reported is a schema it could not fetch
+  jq -e '.summary' "$1" > /dev/null 2>&1 || return 0
+  jq -e --arg fetch "$fetch_failure" '
+    [.resources[]? | select(.status == "statusInvalid" or .status == "statusError")]
+    | length > 0 and all(.status == "statusError" and (.msg | test($fetch)))' "$1" > /dev/null
+}
+
+validate() { # <rendered.yaml>: kubeconform, again while it cannot fetch a schema; then the kinds it could not check
+  local attempt=1 attempts="$kubeconform_attempts"
+  [[ "$fetch_failed_for_good" == true ]] && attempts=1
+  while true; do
+    # -verbose: without it the JSON lists only invalid objects and errors, and a skipped kind is only a number in the
+    # summary (pkg/output/json.go).
+    docker run --rm -i --user "$(id -u):$(id -g)" -v "$schema_cache:/schemas" "$KUBECONFORM_IMAGE" -cache /schemas \
+      -strict -summary -output json -verbose -ignore-missing-schemas -kubernetes-version "${kube_version#v}" \
+      -schema-location default -schema-location "$KUBECONFORM_CRD_SCHEMAS" < "$1" > "$work/kubeconform.json" || true
+    if [[ $attempt -ge $attempts ]] || ! could_not_fetch "$work/kubeconform.json"; then
+      break
+    fi
+    echo "  kubeconform could not fetch every schema (attempt $attempt of $kubeconform_attempts); again in $kubeconform_pause s:"
+    jq -r '.resources[]? | select(.status == "statusError") | "    \(.kind)/\(.name): \(.msg | sub(": .*"; ""))"' \
+      "$work/kubeconform.json" 2> /dev/null || echo "    no report"
+    sleep "$kubeconform_pause"
+    attempt=$((attempt + 1))
+  done
+  if could_not_fetch "$work/kubeconform.json" && [[ $attempts -eq 1 ]]; then
+    echo "  kubeconform could not fetch every schema (one attempt: an earlier run already used all $kubeconform_attempts)"
+  elif could_not_fetch "$work/kubeconform.json"; then
+    echo "  kubeconform: no attempt of $kubeconform_attempts fetched every schema; later runs get one attempt"
+    fetch_failed_for_good=true
+  elif [[ $attempt -gt 1 ]]; then
+    echo "  kubeconform fetched every schema on attempt $attempt of $kubeconform_attempts"
+  fi
   # kubeconform exits 1 on an invalid object; a missing summary means it did not run at all (no image, no network).
   jq -e -r '.summary | "  kubeconform: \(.valid) valid, \(.invalid) invalid, \(.errors) errors, \(.skipped) skipped"' \
     "$work/kubeconform.json" || { echo "INVALID: kubeconform gave no report"; return 1; }

@@ -68,7 +68,26 @@ jobs:
           tar -xzf "$archive" linux-amd64/helm
           sudo mv linux-amd64/helm /usr/local/bin/helm
           helm version --short && ruby --version && jq --version
+      - name: The folder of kubeconform's schemas, and its cache key
+        # The key is what decides the schemas: the Kubernetes version (the node image's tag) and the CRD catalog's commit.
+        # No restore-keys: a folder made for other pins is never restored.
+        id: schemas
+        run: |
+          source deploy/kind/versions.env
+          kubernetes="${KIND_NODE_IMAGE#*:}"
+          kubernetes="${kubernetes%%@*}"
+          catalog="${KUBECONFORM_CRD_SCHEMAS#*/CRDs-catalog/}"
+          catalog="${catalog%%/*}"
+          [[ "$catalog" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit in KUBECONFORM_CRD_SCHEMAS"; exit 1; }
+          echo "folder=$HOME/.cache/kubeconform-schemas" >> "$GITHUB_OUTPUT"
+          echo "key=kubeconform-schemas-$kubernetes-$catalog" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.schemas.outputs.folder }}
+          key: ${{ steps.schemas.outputs.key }}
       - run: deploy/helm/tests/check-charts.sh
+        env:
+          KUBECONFORM_CACHE: ${{ steps.schemas.outputs.folder }}
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
       - name: last-copy.js gates on correctness alone in kind's Job, on the steady bound too on kind's front door, and on every bound elsewhere
