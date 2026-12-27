@@ -163,6 +163,41 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
     }
 
     /// <summary>
+    /// Copies' clocks differ a little. Just after midnight a copy that is ahead has moved the stored day and republished the videos
+    /// that left the window; a pass on a copy still on the day before must then publish the stored day's window. Otherwise its
+    /// number counts the day that left, and no later pass corrects it; and the new day's views, which a flush on the copy ahead
+    /// wrote, count too. The test sets the stored day a day ahead, as the copy ahead would have left it, and runs the pass at its
+    /// clock, a day behind; then it moves the clock to the stored day, so the next tests run on one day again.
+    /// </summary>
+    [Fact]
+    public async Task A_copy_whose_clock_is_behind_the_stored_day_publishes_that_days_window()
+    {
+        var video = await NewVideoAsync();
+        var now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        try
+        {
+            await factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO video_stats (video_id, views, changed_at) VALUES ({video}, 16, {now});
+                INSERT INTO video_daily_stats (video_id, day, views)
+                VALUES ({video}, {today.AddDays(-6)}, 10), ({video}, {today}, 1), ({video}, {today.AddDays(1)}, 5);
+                UPDATE stats_windows SET day = {today.AddDays(1)};
+                """,
+                Ct));
+
+            Assert.Equal(new StatsPassResult(1, 0), await PassAsync());
+
+            var stats = Assert.Single(await VideoEventsAsync(video));
+            Assert.Equal((16L, 6L), (stats.Views, stats.ViewsLast7Days));
+        }
+        finally
+        {
+            factory.Clock.Advance(JustAfterMidnight(today) - now);
+        }
+    }
+
+    /// <summary>
     /// Nothing changes a video's counters at midnight, but its last seven days move: the day six days back leaves them. The pass
     /// publishes again every video with views on the day that left, and no other.
     /// </summary>
@@ -181,8 +216,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
             Ct));
         await TickUntilPublishedAsync([leaving, staying]);
 
-        var midnight = new DateTimeOffset(today.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        factory.Clock.Advance(midnight - factory.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        factory.Clock.Advance(JustAfterMidnight(today) - factory.Clock.GetUtcNow());
         await TickUntilAsync(
             async () => (await factory.StatsAsync(leaving))!.PublishedVersion == 2, "the leaving video was published again");
         await TickAsync(3);
@@ -362,8 +396,11 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
-    /// <summary>One pass, called as the loop calls it, at the clock's time; again while another pass holds the lock.</summary>
-    private async Task<StatsPassResult?> PassAsync()
+    /// <summary>
+    /// One pass, called as the loop calls it, at the clock's time or at <paramref name="at"/>, as a copy whose clock shows that
+    /// time would run it; again while another pass holds the lock.
+    /// </summary>
+    private async Task<StatsPassResult?> PassAsync(DateTimeOffset? at = null)
     {
         var deadline = DateTime.UtcNow + s_limit;
         while (true)
@@ -372,7 +409,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
             var result = await StatsPublisher.PublishAsync(
                 scope.ServiceProvider.GetRequiredService<CommunityDbContext>(),
                 scope.ServiceProvider.GetRequiredService<IOutbox>(),
-                factory.Clock.GetUtcNow(),
+                at ?? factory.Clock.GetUtcNow(),
                 Ct);
             if (result is not null || DateTime.UtcNow > deadline)
             {
@@ -382,6 +419,10 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
         }
     }
+
+    /// <summary>One second past the midnight (UTC) that ends <paramref name="day"/>.</summary>
+    private static DateTimeOffset JustAfterMidnight(DateOnly day) =>
+        new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) + TimeSpan.FromSeconds(1);
 
     /// <summary>Locks a video's total, as a writer of counters does.</summary>
     private static Task<List<int>> LockTotalAsync(CommunityDbContext db, Guid video) =>

@@ -34,7 +34,8 @@ public sealed partial class StatsPublisher(
     /// <list type="number">
     /// <item>The pass's advisory lock, tried, not waited for.</item>
     /// <item>The day of the last pass (<see cref="StatsWindow"/>), moved to today; on a new UTC day the videos with views on the
-    /// days that have left the seven-day window since are published too, so their number falls without a new view.</item>
+    /// days that have left the seven-day window since are published too, so their number falls without a new view. The pass
+    /// publishes the window of the stored day, which a copy whose clock is ahead may have moved first.</item>
     /// <item>The <c>video_stats</c> rows to publish, with <c>SELECT … ORDER BY video_id FOR UPDATE</c>: "<c>ORDER BY</c> is applied
     /// first. The command sorts the result, but might then block trying to obtain a lock on one or more of the rows"
     /// (https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE), so they are locked in ascending order. Only rows
@@ -61,8 +62,12 @@ public sealed partial class StatsPublisher(
             return null;
         }
 
-        var today = DateOnly.FromDateTime(now.UtcDateTime);
-        var leaving = await VideosLeavingTheWindowAsync(db, today, ct);
+        var leaving = await VideosLeavingTheWindowAsync(db, DateOnly.FromDateTime(now.UtcDateTime), ct);
+
+        // The day whose window this pass publishes: the stored one, which after the statement above is the later of the day it
+        // held and this copy's day. Copies' clocks differ a little, and one whose clock is behind must not publish a window that a copy ahead has
+        // already moved past: no later pass would publish that video again for the day that left.
+        var today = await db.StatsWindows.Select(w => w.Day).SingleAsync(ct);
         var videoIds = await db.Database.SqlQuery<Guid>(
             $"""
             SELECT video_id AS "Value" FROM video_stats
@@ -121,7 +126,9 @@ public sealed partial class StatsPublisher(
     /// <summary>
     /// Reads the locked videos' counters and their views of the last seven days, enqueues one <see cref="VideoStats"/> each, and
     /// clears their flags. The read is a statement of its own after the lock: under Read Committed it sees every write committed
-    /// before it starts, so the counters and the days come from one state, the one the writers that held these rows left.
+    /// before it starts, so the counters and the days come from one state, the one the writers that held these rows left. The
+    /// window has no upper bound: a day row after <paramref name="today"/> can only come from a copy whose clock is ahead, and
+    /// its views belong to the window that day will have.
     /// </summary>
     private static async Task EnqueueVideosAsync(
         CommunityDbContext db, IOutbox outbox, Guid[] videoIds, DateOnly today, DateTimeOffset now, CancellationToken ct)
@@ -139,7 +146,7 @@ public sealed partial class StatsPublisher(
                 s.RatingSum,
                 s.PublishedVersion,
                 ViewsLast7Days = db.VideoDailyStats
-                    .Where(d => d.VideoId == s.VideoId && d.Day >= weekStart && d.Day <= today)
+                    .Where(d => d.VideoId == s.VideoId && d.Day >= weekStart)
                     .Sum(d => d.Views),
             })
             .ToListAsync(ct);
