@@ -128,9 +128,9 @@ public static class ViewFlush
     /// Adds each video's views to its total and to today's row (UTC), and marks the total for publishing, as a like does
     /// (<c>ReactionWriter</c>): <c>changed_at</c> is the pass's start.
     /// <para>
-    /// The rule for every writer of many counter rows (ADR 0041; the stats pass, <c>StatsPublisher</c>, is the other): lock them in ascending
-    /// <c>video_id</c>, all the totals before any day row, and a writer that creates rows first inserts them in the same order.
-    /// For each table the pass takes three steps, so that it never locks a row that exists out of that order:
+    /// The rule for every writer of many counter rows (ADR 0041; the stats pass, <c>StatsPublisher</c>, is the other): lock them in
+    /// ascending <c>video_id</c>, all the totals before any day row, and a writer that creates rows first inserts them in the same
+    /// order. For each table the pass takes three steps, so that it never locks a row that exists out of that order:
     /// </para>
     /// <list type="number">
     /// <item>Insert the rows the batch needs and the table lacks, in ascending <c>video_id</c>, <c>ON CONFLICT DO NOTHING</c>. A
@@ -149,14 +149,15 @@ public static class ViewFlush
     /// </list>
     /// <para>
     /// No cycle can form with a writer that keeps the rule and locks only rows it reads: both lock committed rows in ascending order,
-    /// totals first, and the only rows this pass holds out of that order are the ones it inserted, which such a writer cannot see
-    /// and so never waits for. A writer that creates rows by the same three steps cannot close one either: both insert in ascending
-    /// order, so whichever waits for a new row holds only new rows with lower keys, which the other has passed. While the totals' step 1 waits, this pass holds only those new rows. While the day rows' step 1 runs it
-    /// also holds every total of the batch, and nothing makes that step wait: a like that is creating a batch video's day row would
-    /// hold that video's total, which this pass holds. With a like, which takes one video's total
-    /// and then its day row, none can form either: while this pass waits for a total a like holds, it holds no day row yet, and a
-    /// day row is all the like still needs; when it waits for a day row a like holds, that like has taken its last row and needs
-    /// nothing more. A like that waits for a total this pass inserted holds no counter row at all.
+    /// totals first, and the only rows this pass holds out of that order are the ones it inserted, which such a writer cannot see and
+    /// so never waits for. A writer that creates rows by the same three steps cannot close one either: both insert in ascending
+    /// order, so whichever waits for a new row holds only new rows with lower keys, which the other has passed. While the totals'
+    /// step 1 waits, this pass holds only those new rows. While the day rows' step 1 runs it also holds every total of the batch, and
+    /// nothing makes that step wait: a like that is creating a batch video's day row would hold that video's total, which this pass
+    /// holds. With a like, which takes one video's total and then its day row, none can form either: while this pass waits for a
+    /// total a like holds, it holds no day row yet, and a day row is all the like still needs; when it waits for a day row a like
+    /// holds, that like has taken its last row and needs nothing more. A like that waits for a total this pass inserted holds no
+    /// counter row at all.
     /// </para>
     /// </summary>
     private static async Task AddViewsAsync(CommunityDbContext db, Guid[] videoIds, long[] views, DateTimeOffset now, CancellationToken ct)

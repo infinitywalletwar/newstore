@@ -331,9 +331,11 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
     /// The rule for every writer of many counter rows is ascending <c>video_id</c> (ADR 0041). A total that a like creates while a
     /// pass runs must not make the pass lock out of order. Two videos, <c>low</c> &lt; <c>high</c> in PostgreSQL's uuid order:
     /// <c>high</c> has a total, <c>low</c> has none. The pass is held just before it writes the totals, after its ordered lock. A
-    /// like of <c>low</c> then tries to create that total, and a transaction that keeps the rule (the stats publisher does) locks both
-    /// totals in ascending order and waits for <c>high</c>. Then the pass goes on. A pass that locked only the totals that existed
-    /// when it took its lock would now need <c>low</c>, which that transaction holds: a cycle, and PostgreSQL aborts one of them.
+    /// like of <c>low</c> then tries to create that total, and a transaction that keeps the rule (the stats publisher does) locks
+    /// the totals it can see in ascending order: only <c>high</c>, because <c>low</c> is still the pass's uncommitted row; it waits
+    /// for <c>high</c>. Then the pass goes on. A pass that locked only the totals that existed when it took its lock would let the
+    /// like create <c>low</c>; the ordered transaction would lock <c>low</c> and wait for <c>high</c>, and the pass would then need
+    /// <c>low</c>: a cycle, and PostgreSQL aborts one of them.
     /// </summary>
     [Fact]
     public async Task A_total_created_during_the_flush_does_not_break_its_lock_order()
