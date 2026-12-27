@@ -10,8 +10,9 @@
 #      Kubernetes' schemas and the custom resources' schemas of KUBECONFORM_CRD_SCHEMAS. A kind without a schema is
 #      listed, not skipped silently. The schemas kubeconform downloads stay in one folder for the whole run, so each is
 #      downloaded once a run; KUBECONFORM_CACHE names a folder to keep them in between runs (CI's actions/cache). A
-#      run of kubeconform that could not fetch a schema, or gave no report, is tried again, three attempts in all (one,
-#      once an earlier run has used its three); one that found an invalid object fails at once;
+#      run of kubeconform that could not fetch a schema, got a 200 that is not a JSON schema, or gave no report, is
+#      tried again, three attempts in all (one, once an earlier run has used its three); one that found an invalid
+#      object fails at once;
 #   3. for a service chart with an assertion file (tests/<chart>.assert.jq), each of its lines against render.sh;
 #   4. for a service chart with a refusal file (tests/<chart>.refusals), each line's helm options must make helm
 #      template fail with the line's sentence: the library refuses a wrong value, and says which.
@@ -68,9 +69,34 @@ done
 schema_cache="${KUBECONFORM_CACHE:-$work/schemas}"
 mkdir -p "$schema_cache"
 
+# kubeconform writes a 200's body into the folder before it parses it (pkg/loader/http.go, kubeconform v0.8.0). A body
+# that is not JSON (an error page sent with 200) makes that run count the kind as skipped, as if it had no schema, and
+# every later read of the file fails with a parse error. So a file that is not a JSON object is removed at once, and the
+# run that wrote it counts as one that could not fetch a schema. kubeconform never overwrites a file, so each file needs
+# one look; the good ones are listed here.
+checked_schemas="$work/checked-schemas.txt"
+: > "$checked_schemas"
+drop_bad_schemas() { # removes each file not looked at yet that is not a JSON object; prints how many it removed
+  local file removed=0
+  for file in "$schema_cache"/*; do
+    [[ -f "$file" ]] || continue
+    grep -qxF "${file##*/}" "$checked_schemas" && continue
+    if jq -e 'type == "object"' "$file" > /dev/null 2>&1; then
+      echo "${file##*/}" >> "$checked_schemas"
+    else
+      rm -f "$file"
+      removed=$((removed + 1))
+    fi
+  done
+  echo "$removed"
+}
+# A folder restored from CI's cache is looked at once before the first run.
+removed="$(drop_bad_schemas)"
+[[ "$removed" -eq 0 ]] || echo "Removed $removed file(s) that were not a JSON schema from $schema_cache"
+
 # What kubeconform reports when it could not fetch a schema: a download that failed (its HTTP client gives up after three
-# tries), an answer other than 200 and 404, or a body cut off (pkg/loader/http.go, kubeconform v0.8.0). A schema that does
-# not exist (404) is not one of these: kubeconform tries the next location, and counts a kind found nowhere as skipped.
+# tries), an answer other than 200 and 404, or a body cut off (pkg/loader/http.go). A schema that does not exist (404) is
+# not one of these: kubeconform tries the next location, and counts a kind found nowhere as skipped.
 fetch_failure='^(failed downloading schema at|error while downloading schema at|failed parsing schema from) '
 kubeconform_attempts=3
 kubeconform_pause=10 # seconds: longer than a burst of refusals, which kubeconform's own three tries do not outlast
@@ -79,49 +105,71 @@ kubeconform_pause=10 # seconds: longer than a burst of refusals, which kubeconfo
 # list instead of at its time limit.
 fetch_failed_for_good=false
 
-could_not_fetch() { # <report.json>: true when kubeconform gave no report, or every problem it reported is a schema it could not fetch
-  jq -e '.summary' "$1" > /dev/null 2>&1 || return 0
-  jq -e --arg fetch "$fetch_failure" '
-    [.resources[]? | select(.status == "statusInvalid" or .status == "statusError")]
-    | length > 0 and all(.status == "statusError" and (.msg | test($fetch)))' "$1" > /dev/null
+has_report() { jq -e '.summary' "$1" > /dev/null 2>&1; } # <report.json>: kubeconform ran and wrote its summary
+
+fetch_failures() { # <report.json>: one line per schema kubeconform could not fetch
+  jq -r --arg fetch "$fetch_failure" '.resources[]? | select(.status == "statusError" and (.msg | test($fetch)))
+    | "\(.kind)/\(.name): \(.msg | sub(": .*"; ""))"' "$1"
+}
+
+worth_another_attempt() { # <report.json> <files removed>: no invalid object, and no report, a removed file or only fetch failures
+  has_report "$1" || return 0
+  jq -e --arg fetch "$fetch_failure" --argjson removed "$2" '
+    [.resources[]? | select(.status == "statusInvalid" or .status == "statusError")] as $problems
+    | all($problems[]; .status != "statusInvalid")
+      and ($removed > 0 or (($problems | length) > 0 and all($problems[]; .msg | test($fetch))))' "$1" > /dev/null
 }
 
 validate() { # <rendered.yaml>: kubeconform, again while it cannot fetch a schema; then the kinds it could not check
-  local attempt=1 attempts="$kubeconform_attempts"
+  local attempt=1 attempts="$kubeconform_attempts" removed
   [[ "$fetch_failed_for_good" == true ]] && attempts=1
   while true; do
-    # -verbose: without it the JSON lists only invalid objects and errors, and a skipped kind is only a number in the
-    # summary (pkg/output/json.go).
     docker run --rm -i --user "$(id -u):$(id -g)" -v "$schema_cache:/schemas" "$KUBECONFORM_IMAGE" -cache /schemas \
       -strict -summary -output json -verbose -ignore-missing-schemas -kubernetes-version "${kube_version#v}" \
       -schema-location default -schema-location "$KUBECONFORM_CRD_SCHEMAS" < "$1" > "$work/kubeconform.json" || true
-    if [[ $attempt -ge $attempts ]] || ! could_not_fetch "$work/kubeconform.json"; then
+    removed="$(drop_bad_schemas)"
+    if [[ $attempt -ge $attempts ]] || ! worth_another_attempt "$work/kubeconform.json" "$removed"; then
       break
     fi
     echo "  kubeconform could not fetch every schema (attempt $attempt of $kubeconform_attempts); again in $kubeconform_pause s:"
-    jq -r '.resources[]? | select(.status == "statusError") | "    \(.kind)/\(.name): \(.msg | sub(": .*"; ""))"' \
-      "$work/kubeconform.json" 2> /dev/null || echo "    no report"
+    if has_report "$work/kubeconform.json"; then
+      fetch_failures "$work/kubeconform.json" | sed 's/^/    /'
+    else
+      echo "    no report"
+    fi
+    [[ "$removed" -eq 0 ]] || echo "    $removed answer(s) with HTTP 200 that were not a JSON schema"
     sleep "$kubeconform_pause"
     attempt=$((attempt + 1))
   done
-  if could_not_fetch "$work/kubeconform.json" && [[ $attempts -eq 1 ]]; then
-    echo "  kubeconform could not fetch every schema (one attempt: an earlier run already used all $kubeconform_attempts)"
-  elif could_not_fetch "$work/kubeconform.json"; then
-    echo "  kubeconform: no attempt of $kubeconform_attempts fetched every schema; later runs get one attempt"
-    fetch_failed_for_good=true
-  elif [[ $attempt -gt 1 ]]; then
+  if worth_another_attempt "$work/kubeconform.json" "$removed"; then
+    if [[ $attempts -eq 1 ]]; then
+      echo "  kubeconform could not fetch every schema (one attempt: an earlier run already used all $kubeconform_attempts)"
+    else
+      echo "  kubeconform: no attempt of $kubeconform_attempts fetched every schema; later runs get one attempt"
+      fetch_failed_for_good=true
+    fi
+  elif [[ $attempt -gt 1 && "$removed" -eq 0 ]] && has_report "$work/kubeconform.json" &&
+    [[ -z "$(fetch_failures "$work/kubeconform.json")" ]]; then
     echo "  kubeconform fetched every schema on attempt $attempt of $kubeconform_attempts"
   fi
   # kubeconform exits 1 on an invalid object; a missing summary means it did not run at all (no image, no network).
   jq -e -r '.summary | "  kubeconform: \(.valid) valid, \(.invalid) invalid, \(.errors) errors, \(.skipped) skipped"' \
     "$work/kubeconform.json" || { echo "INVALID: kubeconform gave no report"; return 1; }
-  jq -r '.resources[]? | select(.status != "statusValid") | "\(.status) \(.kind)/\(.name): \(.msg)"' \
+  # -verbose lists every document; without it a skipped kind is only a number in the summary. The statuses kubeconform
+  # v0.8.0 writes (pkg/output/json.go): statusValid, statusInvalid, statusError, statusSkipped, and "" for an empty
+  # document (one that holds only a comment, or nothing). Any other status is new, and fails until this loop knows it.
+  jq -r '.resources[]? | select(.status != "statusValid" and .status != "") | "\(.status) \(.kind)/\(.name): \(.msg)"' \
     "$work/kubeconform.json" | while read -r line; do
     case "$line" in
-      statusSkipped*) echo "  not validated, no schema: ${line#statusSkipped }" ;;
-      *) echo "INVALID: $line" ;;
+      "statusSkipped "*) echo "  not validated, no schema: ${line#statusSkipped }" ;;
+      "statusInvalid "* | "statusError "*) echo "INVALID: $line" ;;
+      *) echo "INVALID: a status this check does not know: $line" ;;
     esac
   done | tee "$work/validation.txt"
+  if [[ "$removed" -gt 0 ]]; then
+    echo "INVALID: $removed answer(s) with HTTP 200 were not a JSON schema, so their kinds were not validated" |
+      tee -a "$work/validation.txt"
+  fi
   ! grep -q '^INVALID' "$work/validation.txt"
 }
 
