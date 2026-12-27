@@ -382,8 +382,10 @@ done
 k wait --for=condition=Available deployment --all -A --timeout=300s > /dev/null
 echo "every Deployment is Available"
 if [[ -n "$arm" ]]; then
-    secrets="$(k -n newstore get pods -l app.kubernetes.io/name=catalog -o json \
-        | jq -r '[.items[] | select(.metadata.deletionTimestamp == null) | .spec.containers[0].env[]
+    # The Deployment's own selector: app.kubernetes.io/name=catalog alone also matches the migrate Job's pod.
+    secrets="$(k -n newstore get pods -l "$(selector_of newstore deployment/catalog)" -o json \
+        | jq -r '[.items[] | select(.metadata.deletionTimestamp == null and .status.phase == "Running")
+            | .spec.containers[0].env[]
             | select(.name == "ConnectionStrings__Catalog") | .valueFrom.secretKeyRef.name] | unique | join(", ")')"
     echo "Catalog's pods read ConnectionStrings__Catalog from: $secrets"
     if [[ "$arm" == pool && "$secrets" != catalog-db-exp ]]; then

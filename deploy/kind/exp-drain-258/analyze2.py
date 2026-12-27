@@ -198,20 +198,35 @@ def main():
     if not any(r["opening"] for r in traces.values()):
         print("No EF Core connection line in Catalog's logs: the waits for a pooled connection were not recorded.")
         print()
-    print("| Window | Catalog: most waiting for a connection at once (one pod) | most connections held at once (one pod; pool %s) | queries that waited 100 ms or more | longest wait | pg active, most / every role's backends, most |" % pool)
-    print("|---|---|---|---|---|---|")
+    print("| Window | Catalog: most waiting for a connection at once (one pod) | most connections held at once (one pod; pool %s) | queries that waited 100 ms or more | longest wait | pg active, most / every role's backends, most | requests over 1 s: their time in Catalog, of it waiting for a connection / in DB commands |" % pool)
+    print("|---|---|---|---|---|---|---|")
     rows_json = []
+    requests = A.read_requests(out)
+    catalog, _ = A.read_service(out, "catalog")
     for label, start, end, _ in windows:
+        in_catalog = waited = in_db = 0.0
+        for r in requests:
+            if not (start <= r["start"] < end) or r["total"] <= 1000:
+                continue
+            t, c = traces.get(r.get("trace") or ""), catalog.get(r.get("trace") or "")
+            if not t or not c or c.get("elapsed") is None:
+                continue
+            in_catalog += c["elapsed"] / 1000
+            waited += sum(max(0.0, b - a) for a, b in zip(sorted(t["opening"]), sorted(t["opened"])))
+            in_db += (c.get("db_ms") or 0) / 1000
         wait_most = max([most_at_once(s, start, end) for s in waits.values()] or [0])
         held_most = max([most_at_once(s, start, end) for s in held.values()] or [0])
         in_window = [b - a for spans in waits.values() for a, b in spans if start <= a < end]
         slow_waits = sum(1 for w in in_window if w >= 0.1)
         pg_rows = A.in_window(pg, start, end)
         tot = A.in_window(totals, start, end)
-        print("| %s | %d | %d | %d of %d | %s | %s / %s |" % (
+        print("| %s | %d | %d | %d of %d | %s | %s / %s | %.1f s: %s / %s |" % (
             label, wait_most, held_most, slow_waits, len(in_window), ("%d ms" % (max(in_window) * 1000)) if in_window else "-",
-            A.maximum([x["active"] for x in pg_rows]) or "-", A.maximum([x["total"] for x in tot]) or "-"))
-        rows_json.append({"window": label, "pool_waiting_most": wait_most, "pool_held_most": held_most,
+            A.maximum([x["active"] for x in pg_rows]) or "-", A.maximum([x["total"] for x in tot]) or "-", in_catalog,
+            ("%.0f %%" % (100 * waited / in_catalog)) if in_catalog else "-",
+            ("%.0f %%" % (100 * in_db / in_catalog)) if in_catalog else "-"))
+        rows_json.append({"window": label, "slow_in_catalog_s": in_catalog, "slow_pool_wait_s": waited,
+                          "slow_db_s": in_db, "pool_waiting_most": wait_most, "pool_held_most": held_most,
                           "pool_waits_100ms": slow_waits, "pool_queries": len(in_window),
                           "pool_wait_max_ms": (max(in_window) * 1000) if in_window else None,
                           "pg_active_max": A.maximum([x["active"] for x in pg_rows]),
@@ -245,13 +260,20 @@ def main():
     print()
 
     dns = dns_pairs(pkts, gateway_ips)
-    print("| Window | DNS queries from the gateways | unanswered | slowest answer |")
-    print("|---|---|---|---|")
+    print("| Window | DNS queries from the gateways | for catalog / redis / collector | unanswered | slowest answer | answered after 1 s or never, by name |")
+    print("|---|---|---|---|---|---|")
     for label, start, end, _ in windows:
         q = [d for d in dns if start <= d[0] < end]
         answered = [d[1] - d[0] for d in q if d[1] is not None]
-        print("| %s | %d | %d | %s |" % (label, len(q), sum(1 for d in q if d[1] is None),
-                                         ("%d ms" % (max(answered) * 1000)) if answered else "-"))
+        names = defaultdict(int)
+        for d in q:
+            if d[1] is None or d[1] - d[0] > 1:
+                names[(d[2] or "?").split(".")[0]] += 1
+        print("| %s | %d | %d / %d / %d | %d | %s | %s |" % (
+            label, len(q), sum(1 for d in q if (d[2] or "").startswith("catalog.")),
+            sum(1 for d in q if (d[2] or "").startswith("redis.")), sum(1 for d in q if (d[2] or "").startswith("collector.")),
+            sum(1 for d in q if d[1] is None), ("%d ms" % (max(answered) * 1000)) if answered else "-",
+            ", ".join("%s %d" % kv for kv in sorted(names.items())) or "-"))
     print()
     new_accepts = sum(1 for r in traces.values() if (r.get("request_id") or "").endswith(":00000001"))
     print("Kestrel accept lines read: %d; Catalog requests on a new connection: %d." % (len(accepted), new_accepts))
