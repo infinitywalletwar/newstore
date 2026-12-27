@@ -404,7 +404,7 @@ Issue #280. Branch `phase-8/views`. Lane M. Size M.
 - **Redis down:** the call answers 202 and the view is dropped; the flush logs and tries again on its next tick. Losing at most the buffer, 5 seconds of views, is accepted (ADR 0041).
 - **Metrics:** counter `community.views` with tag `outcome` (counted, repeated, dropped); histogram `community.views.flush.duration` in seconds with declared buckets. A live check for the loop, as `EditionSnapshotHealthCheck` is (`src/Services/Inventory/Editions/Snapshots/EditionSnapshotHeartbeat.cs:21-32`).
 
-- [ ] **Step 1: Failing tests for the call**
+- [x] **Step 1: Failing tests for the call**
 
 `ViewTests` (real Redis):
 - `A_view_is_remembered_for_30_minutes`: after one call the key `view:{video}:{viewer}` exists with a time to live above 1,790 and at most 1,800 seconds, and `views:pending` holds 1 for the video.
@@ -413,7 +413,7 @@ Issue #280. Branch `phase-8/views`. Lane M. Size M.
 - `An_anonymous_viewer_is_the_gateways_key`; `A_key_that_is_not_32_hex_characters_is_dropped`; `No_viewer_is_dropped`. Each answers 202.
 - `Redis_down_answers_202_and_drops_the_view`, and `/health/ready` stays 200.
 
-- [ ] **Step 2: Failing tests for the flush**
+- [x] **Step 2: Failing tests for the flush**
 
 `ViewFlushTests` (the loop driven by the fake clock, as Inventory's publisher tests drive theirs):
 - `The_flush_moves_pending_counts_into_the_total_and_the_day`, and `changed_at` is set.
@@ -423,11 +423,11 @@ Issue #280. Branch `phase-8/views`. Lane M. Size M.
 - `Two_hosts_flush_one_buffer_once`: 500 pending views, two hosts, three ticks; `views` is 500. 10 runs in a row.
 - `An_empty_buffer_writes_nothing`.
 
-- [ ] **Step 3: Implement, run**
+- [x] **Step 3: Implement, run**
 
 Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): views counted once per viewer per 30 minutes, through a 5-second buffer`.
 
-- [ ] **Step 4: ADR 0041, pull request**
+- [x] **Step 4: ADR 0041, pull request**
 
 **ADR 0041, "Views are counted through Redis with a 5-second buffer; likes are rows":** the three options of the design's "Counting views" (a row per view, the buffer, a Kafka stream) with what each costs per play; why losing 5 seconds of views is harmless and losing a like is not; what a Redis restart and a crash of the flush each lose; why this is not a stream under ADR 0022. Walkthrough: a sequence diagram of a play (player, gateway, Community, Redis) and of a flush (Redis, PostgreSQL, the flush id). Hands-on change for the owner: set the interval to 60 s and watch the count. Interview questions: "What is a write-behind buffer, and what do you lose when it dies?"; "How do you count a view once per viewer without a row per view?"; "Your flush wrote to the database and then crashed. What happens on restart?"
 

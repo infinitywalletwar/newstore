@@ -324,6 +324,22 @@ namespace NewStore.Community.Migrations
                     b.ToTable("videos", (string)null);
                 });
 
+            modelBuilder.Entity("NewStore.Community.Views.ViewFlushRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("FlushedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("flushed_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_view_flushes");
+
+                    b.ToTable("view_flushes", (string)null);
+                });
+
             modelBuilder.Entity("NewStore.Messaging.Inbox.InboxMessage", b =>
                 {
                     b.Property<string>("Consumer")
