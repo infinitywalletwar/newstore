@@ -16,9 +16,14 @@ namespace NewStore.Community.Tests;
 /// <summary>
 /// The stats pass (ADR 0040): once an interval it enqueues a <see cref="VideoStats"/> for each video and a
 /// <see cref="ChannelStats"/> for each channel whose <c>changed_at</c> is set, with the next version, and clears the flag. It runs
-/// when a test advances the app's clock by <see cref="StatsAppFactory.PublishInterval"/>, and a test knows the pass is over when
-/// the rows it changed have no <c>changed_at</c>: the clear commits with the outbox rows. The events are read from the outbox, whose
+/// when a test advances the app's clock by <see cref="StatsAppFactory.PublishInterval"/>. The events are read from the outbox, whose
 /// payload the relay sends as it is. The class writes reactions, so it runs in their collection.
+/// <para>
+/// The rule that keeps a pass out of a test's writes: the clock moves only through <see cref="TickAsync(IServiceProvider[])"/> and
+/// <see cref="MoveClockToAsync"/>, and each returns only when every host's pass of that move has ended, with no tick left over. A test
+/// that asserts how many events its writes made, such as <see cref="A_channels_subscribers_are_published"/>, relies on it: a pass
+/// still to run when the test writes would publish part of the writes as an event of its own.
+/// </para>
 /// </summary>
 [Collection(ReactionsCollectionDefinition.Name)]
 public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture<StatsAppFactory>, IAsyncLifetime
@@ -202,7 +207,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         }
         finally
         {
-            factory.Clock.Advance(JustAfterMidnight(today) - now);
+            await MoveClockToAsync(JustAfterMidnight(today));
         }
     }
 
@@ -243,9 +248,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
             Ct));
         await TickUntilPublishedAsync([leaving, staying]);
 
-        factory.Clock.Advance(JustAfterMidnight(today) - factory.Clock.GetUtcNow());
-        await TickUntilAsync(
-            async () => (await factory.StatsAsync(leaving))!.PublishedVersion == 2, "the leaving video was published again");
+        await MoveClockToAsync(JustAfterMidnight(today));
         await TickAsync(3);
 
         Assert.Equal([(1L, 11L), (2L, 1L)], (await VideoEventsAsync(leaving)).Select(e => (e.Version, e.ViewsLast7Days)));
@@ -277,7 +280,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         }
         finally
         {
-            factory.Clock.Advance(JustAfterMidnight(today) - now);
+            await MoveClockToAsync(JustAfterMidnight(today));
         }
     }
 
@@ -313,7 +316,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         }
         finally
         {
-            factory.Clock.Advance(later - now);
+            await MoveClockToAsync(later);
         }
     }
 
@@ -341,7 +344,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
                 Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
             }
 
-            await TickUntilPublishedAsync(videos, [channel]);
+            await TickUntilPublishedAsync(videos, [channel], factory.Services, second.Services);
 
             // One event per change and run: versions 1 to run, each with the count of its run.
             var expected = Enumerable.Range(1, run).Select(n => ((long)n, (long)n)).ToList();
@@ -421,18 +424,20 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         await LikeAsync(low);
         var problemsBefore = PublisherProblems();
 
+        DateTimeOffset tick;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
             await using var transaction = await db.Database.BeginTransactionAsync(Ct);
             await LockTotalAsync(db, low);
-            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            tick = StartTick();
             await EventuallyAsync(async () => await LockWaitsAsync() > 0, "the pass waits for the writer's row");
             await LockTotalAsync(db, high).WaitAsync(s_limit, Ct);
             await transaction.CommitAsync(Ct);
         }
 
-        await TickUntilPublishedAsync([low, high]);
+        await WaitForTickAsync(tick, factory.Services);
+        Assert.True(await PublishedAsync([low, high], []));
         Assert.Single(await VideoEventsAsync(low));
         Assert.Single(await VideoEventsAsync(high));
         Assert.Equal(problemsBefore, PublisherProblems());
@@ -459,19 +464,22 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         await LikeAsync(high);
         var (warningsBefore, errorsBefore) = (PublisherLogs(LogLevel.Warning), PublisherLogs(LogLevel.Error));
 
+        DateTimeOffset tick;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
             await using var transaction = await db.Database.BeginTransactionAsync(Ct);
             await db.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout = '60s'", Ct);
             await LockTotalAsync(db, high);
-            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            tick = StartTick();
             await EventuallyAsync(async () => await LockWaitsAsync() > 0, "the pass holds low and waits for high");
             await LockTotalAsync(db, low).WaitAsync(s_limit, Ct);
             await transaction.CommitAsync(Ct);
         }
 
-        await EventuallyAsync(() => PublishedAsync([low, high], []), "the pass of the same tick published both");
+        // The pass of that tick, retried, has ended; the clock has not moved since.
+        await WaitForTickAsync(tick, factory.Services);
+        Assert.True(await PublishedAsync([low, high], []));
         Assert.Single(await VideoEventsAsync(low));
         Assert.Single(await VideoEventsAsync(high));
         Assert.Equal((warningsBefore + 1, errorsBefore), (PublisherLogs(LogLevel.Warning), PublisherLogs(LogLevel.Error)));
@@ -488,18 +496,20 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         await using var second = factory.StartSecondHost();
         await second.Services.GetServices<IHostedService>().OfType<StatsPublisher>().Single().StopAsync(Ct);
 
+        DateTimeOffset tick;
         using (var hold = factory.Hooks.Hold(sql => sql.Contains("SELECT video_id AS \"Value\" FROM video_stats", StringComparison.Ordinal)))
         {
-            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            tick = StartTick();
             await hold.Reached.WaitAsync(s_limit, Ct);
-            factory.Clock.Advance(TimeSpan.FromMinutes(1));
+            factory.Clock.AdjustTime(factory.Clock.GetUtcNow() + TimeSpan.FromMinutes(1));
 
             Assert.Equal(HealthStatus.Healthy, await LiveCheckAsync(factory.Services));
             Assert.Equal(HealthStatus.Unhealthy, await LiveCheckAsync(second.Services));
         }
 
         // The held pass ends, its loop beats at the clock's time, and the check stays Healthy.
-        await TickAsync(1);
+        await WaitForTickAsync(tick, factory.Services);
+        await TickAsync();
         Assert.Equal(HealthStatus.Healthy, await LiveCheckAsync(factory.Services));
     }
 
@@ -575,36 +585,75 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
     private static Task<List<int>> LockTotalAsync(CommunityDbContext db, Guid video) =>
         db.Database.SqlQuery<int>($"""SELECT 1 AS "Value" FROM video_stats WHERE video_id = {video} FOR UPDATE""").ToListAsync(Ct);
 
-    /// <summary>Advances the clock one interval at a time, as many times as asked, with a moment for each pass to run.</summary>
+    /// <summary>
+    /// Moves the clock one interval and returns the new time, without waiting. One interval fires each host's timer once:
+    /// <c>FakeTimeProvider.Advance</c> fires a periodic timer once for every period it passes (its source), and a tick that comes
+    /// while the loop runs a pass is kept for later, as <c>PeriodicTimer</c> "behaves like an auto-reset event, in that multiple ticks
+    /// are coalesced into a single tick if they occur between calls to WaitForNextTickAsync"
+    /// (https://learn.microsoft.com/dotnet/api/system.threading.periodictimer.waitfornexttickasync). So only call it when no pass
+    /// runs, and wait with <see cref="WaitForTickAsync"/> before the clock moves again. The host is started first, so that its timer
+    /// exists and the advance reaches it.
+    /// </summary>
+    private DateTimeOffset StartTick()
+    {
+        _ = factory.Services;
+        factory.Clock.Advance(StatsAppFactory.PublishInterval);
+        return factory.Clock.GetUtcNow();
+    }
+
+    /// <summary>
+    /// Returns once every host's pass of the tick at <paramref name="at"/> has ended: the loop beats after every tick with the
+    /// clock's time, and the clock stands at <paramref name="at"/>, so a beat at or after it with no pass running is that pass's.
+    /// </summary>
+    private static Task WaitForTickAsync(DateTimeOffset at, params IServiceProvider[] hosts) =>
+        EventuallyAsync(
+            () => Task.FromResult(hosts.All(host =>
+                host.GetRequiredService<StatsPublisherHeartbeat>() is var heartbeat && !heartbeat.PassRunning && heartbeat.LastBeat >= at)),
+            "every host's pass of the tick ended");
+
+    /// <summary>One tick: the clock moves one interval, and every host's pass of it has ended. The fixture's host when none is named.</summary>
+    private async Task TickAsync(params IServiceProvider[] hosts) =>
+        await WaitForTickAsync(StartTick(), hosts.Length == 0 ? [factory.Services] : hosts);
+
     private async Task TickAsync(int times)
     {
         for (var tick = 0; tick < times; tick++)
         {
-            factory.Clock.Advance(StatsAppFactory.PublishInterval);
-            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+            await TickAsync();
         }
     }
 
-    private Task TickUntilPublishedAsync(Guid[] videos, Guid[]? channels = null) =>
-        TickUntilAsync(() => PublishedAsync(videos, channels ?? []), "the pass published the changes");
+    /// <summary>
+    /// Moves the clock to <paramref name="at"/> with one pass there. <c>AdjustTime</c> "updates the current time, and has no impact
+    /// on outstanding timers" (https://learn.microsoft.com/dotnet/api/microsoft.extensions.time.testing.faketimeprovider.adjusttime):
+    /// it shifts their next due time with the clock and fires none, so the long move leaves no tick behind. Then one tick.
+    /// </summary>
+    private async Task MoveClockToAsync(DateTimeOffset at)
+    {
+        _ = factory.Services;
+        factory.Clock.AdjustTime(at - StatsAppFactory.PublishInterval);
+        await TickAsync();
+    }
+
+    private Task TickUntilPublishedAsync(Guid[] videos, Guid[]? channels = null, params IServiceProvider[] hosts) =>
+        TickUntilAsync(() => PublishedAsync(videos, channels ?? []), "the pass published the changes", hosts);
 
     /// <summary>
-    /// Moves the clock one interval, then looks, and again until <paramref name="done"/> holds. A tick per look: a pass that
-    /// has not committed at the first look gets another, and more passes only make "exactly one event" a stronger claim.
+    /// Ticks, then looks, and again until <paramref name="done"/> holds. Each tick's pass has ended when it looks, so when this
+    /// returns no pass runs and none is due: the test's next writes are the next pass's.
     /// </summary>
-    private async Task TickUntilAsync(Func<Task<bool>> done, string what)
+    private async Task TickUntilAsync(Func<Task<bool>> done, string what, params IServiceProvider[] hosts)
     {
         var deadline = DateTime.UtcNow + s_limit;
         while (true)
         {
-            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            await TickAsync(hosts);
             if (await done())
             {
                 return;
             }
 
             Assert.True(DateTime.UtcNow < deadline, $"Not within {s_limit.TotalSeconds} s: {what}.");
-            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
         }
     }
 
