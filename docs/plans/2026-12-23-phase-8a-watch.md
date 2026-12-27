@@ -462,7 +462,7 @@ Issue #281. Lanes M, then C. **Two pull requests**, each within M: part 1 (`phas
 - **Catalog, JSON (camelCase, as its other answers):** a card (`VideoSummary`) and `VideoDetails` gain `views`, `likes`, `rating` (`ratingSum / ratingCount`, null while `ratingCount` is 0) and `ratingCount`; `GET /channels/{slug}` gains `subscribers`, and so does the `channel` object of `GET /videos/{id}` (not a card's channel), from `channel_stats`; for that, the channel's stats handler also drops the `video:{id}` tags of the channel's videos, as a rename does (`Channels/ChannelEndpoints.cs:135`). A video or a channel without a stats row shows zeros.
 - **`sort` on `GET /videos`** (A9 made `new` and `scarce`) gains `popular`: `views_last_7_days` descending, then `video_id` descending, both read from `video_stats`, so that one index on that table can serve the order. It lists the published videos that have a stats row; a video nobody has viewed or liked yet has none and is not "popular". `rating` arrives in 8b.
 
-- [ ] **Step 1 (part 1): Failing tests for the publisher**
+- [x] **Step 1 (part 1): Failing tests for the publisher**
 
 `StatsPublisherTests`:
 - `A_changed_video_is_published_once_with_the_next_version`; `An_unchanged_video_is_not_published`.
