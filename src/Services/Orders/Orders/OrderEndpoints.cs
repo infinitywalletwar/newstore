@@ -250,15 +250,21 @@ public static class OrderEndpoints
         try
         {
             // Step 1: extend the reservation to the hold's longer deadline. Repeating it changes nothing.
-            if (await inventory.HoldAsync(order.ReservationId, ct) is not HoldResult.Held held)
+            // Neither the hold nor the deadline save below takes the request's token. Once Inventory holds the copy it keeps it for
+            // up to 45 minutes, so a buyer who leaves while Inventory answers must still get that deadline saved: with the
+            // reservation's 10 minutes the order would stop being open at minute 10, and every Buy of the edition would be refused
+            // already-holding until the hold ends (ADR 0017, amendment of 2026-12-27). The client's own timeouts bound the call.
+            if (await inventory.HoldAsync(order.ReservationId, CancellationToken.None) is not HoldResult.Held held)
             {
+                // Inventory holds nothing for this order, so this save may stop with the request: the next Pay asks again.
                 await SaveAsync(db, order, o => o.Status = OrderStatus.Expired, time, ct);
                 return Answer(order);
             }
 
             // The hold's deadline is saved before Payments is called: if Payments is down, a buyer who comes back after the
             // reservation's own 10 minutes still finds the order open.
-            if (!await SaveAsync(db, order, o => o.ReservedUntil = held.ExpiresAt, time, ct, o => o.ReservedUntil == held.ExpiresAt))
+            if (!await SaveAsync(
+                db, order, o => o.ReservedUntil = held.ExpiresAt, time, CancellationToken.None, o => o.ReservedUntil == held.ExpiresAt))
             {
                 return Answer(order);
             }
@@ -281,6 +287,8 @@ public static class OrderEndpoints
             var payment = ((PaymentResult.Ready)result).Payment;
 
             // Step 3: record it. xmin makes this fail if a payment event or a parallel pay changed the order in the meantime.
+            // This save keeps the request's token on purpose: a buyer who left never got the URL, and the Paying panel has no way
+            // to the checkout, while a Reserved order lets the next Pay hand back this same session (ADR 0017).
             await SaveAsync(
                 db, order,
                 o =>
