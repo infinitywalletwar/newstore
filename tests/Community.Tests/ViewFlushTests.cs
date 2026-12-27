@@ -189,6 +189,106 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
     }
 
     /// <summary>
+    /// The cleanup (the owner's 24 hours, ADR 0041): a pass that applies a batch deletes the ids applied more than
+    /// <see cref="ViewFlush.FlushIdRetention"/> before it, and keeps the rest. The two rows are written as if earlier passes had
+    /// applied them, one on each side of the limit.
+    /// </summary>
+    [Fact]
+    public async Task Flush_ids_applied_more_than_24_hours_ago_are_deleted_and_the_rest_kept()
+    {
+        var tickAt = factory.Clock.GetUtcNow() + ViewsAppFactory.Interval;
+        var (old, recent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await InsertFlushAsync(old, tickAt - ViewFlush.FlushIdRetention - TimeSpan.FromSeconds(1));
+        await InsertFlushAsync(recent, tickAt - ViewFlush.FlushIdRetention + TimeSpan.FromSeconds(1));
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 1);
+        var batch = await BufferIdAsync();
+
+        Assert.Equal(tickAt, await TickAsync());
+
+        Assert.Equal(new[] { batch, recent }.Order(), (await FlushIdsAsync([old, recent, batch])).Order());
+        Assert.Equal(1, await ViewsAsync(video));
+
+        // The row is a second inside the limit, so the next applied batch would delete it: in another test of this class, which
+        // counts the table's rows.
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync($"DELETE FROM view_flushes WHERE id = {recent}", Ct));
+    }
+
+    /// <summary>
+    /// A buffer's id is made by its first view, so a batch that waited a day in Redis (PostgreSQL was down) carries an id from a
+    /// day ago. Its row is as old as its flush, not as its id: the pass that applies it keeps it, and the same buffer brought back
+    /// from a Redis snapshot afterwards is still found and not counted twice. A cleanup that read the age from the id (a version 7
+    /// GUID holds the time it was made) would delete the row in the pass that wrote it.
+    /// </summary>
+    [Fact]
+    public async Task A_batch_whose_id_is_older_than_24_hours_is_kept_after_its_flush()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 2);
+        var dayOld = Guid.CreateVersion7(factory.Clock.GetUtcNow() - ViewFlush.FlushIdRetention - TimeSpan.FromHours(1));
+        await factory.Redis().HashSetAsync("views:pending", "id", dayOld.ToString());
+        var snapshot = await factory.Redis().KeyDumpAsync("views:pending");
+        Assert.NotNull(snapshot);
+
+        await TickAsync();
+        Assert.Equal([dayOld], await FlushIdsAsync([dayOld]));
+
+        await factory.Redis().KeyRestoreAsync("views:pending", snapshot);
+        await TickAsync();
+
+        Assert.Equal(2, await ViewsAsync(video));
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
+    /// <summary>
+    /// The pass claims its batch before it cleans. A batch that is still in Redis when its row passes 24 hours, because Redis was
+    /// out of reach meanwhile and every pass failed at its take, comes back to the next pass that reaches it: the claim finds the
+    /// row and the pass only clears the batch, cleaning nothing. The test ages the row by hand instead of moving the clock a day,
+    /// which would also cross into another day for the other tests of the class. A pass that cleaned before its claim would delete
+    /// the row first and count the batch again.
+    /// </summary>
+    [Fact]
+    public async Task A_batch_that_comes_back_after_its_id_is_24_hours_old_is_found_before_the_cleanup()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 3);
+        var batch = await BufferIdAsync();
+        var snapshot = await factory.Redis().KeyDumpAsync("views:pending");
+        Assert.NotNull(snapshot);
+        await TickAsync();
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE view_flushes SET flushed_at = flushed_at - {ViewFlush.FlushIdRetention + TimeSpan.FromHours(1)} WHERE id = {batch}", Ct));
+
+        await factory.Redis().KeyRestoreAsync("views:pending", snapshot);
+        await TickAsync();
+
+        Assert.Equal(3, await ViewsAsync(video));
+        Assert.False(await BufferHoldsAnythingAsync());
+        Assert.Equal([batch], await FlushIdsAsync([batch]));
+
+        // The next batch that is applied cleans it, now that Redis no longer holds the batch.
+        await PostViewsAsync(client, video, 1);
+        await TickAsync();
+
+        Assert.Empty(await FlushIdsAsync([batch]));
+        Assert.Equal(4, await ViewsAsync(video));
+    }
+
+    /// <summary>A row of <c>view_flushes</c>, as a pass at <paramref name="flushedAt"/> would have left it.</summary>
+    private Task<int> InsertFlushAsync(Guid id, DateTimeOffset flushedAt) =>
+        factory.QueryAsync(db => db.Database.ExecuteSqlAsync($"INSERT INTO view_flushes (id, flushed_at) VALUES ({id}, {flushedAt})", Ct));
+
+    /// <summary>Which of <paramref name="ids"/> <c>view_flushes</c> holds.</summary>
+    private Task<List<Guid>> FlushIdsAsync(Guid[] ids) =>
+        factory.QueryAsync(db => db.ViewFlushes.Where(f => ids.Contains(f.Id)).Select(f => f.Id).ToListAsync(Ct));
+
+    /// <summary>The flush id of <c>views:pending</c>, set by the view that made it.</summary>
+    private async Task<Guid> BufferIdAsync() => Guid.Parse((string)(await factory.Redis().HashGetAsync("views:pending", "id"))!);
+
+    /// <summary>
     /// The lock order of the counters (A5): every writer takes a video's <c>video_stats</c> row before its
     /// <c>video_daily_stats</c> row. A like of the middle video is stopped between the two, holding its <c>video_stats</c> row;
     /// the flush of all three then waits for that row. A flush that took the day rows first would hold the one the like needs

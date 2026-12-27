@@ -29,7 +29,8 @@ public readonly record struct ViewFlushResult(ViewFlushOutcome Outcome, int Vide
 /// <item>Take the batch from Redis: the one an earlier pass left, or the pending counts, renamed with the id their buffer was
 /// made with. Nothing pending, nothing else happens.</item>
 /// <item>In one PostgreSQL transaction: the flush's advisory lock, so one copy writes at a time; the batch's id into
-/// <c>view_flushes</c>; the views of its public videos into <c>video_stats</c>, then into today's <c>video_daily_stats</c>.</item>
+/// <c>view_flushes</c>, and the ids older than <see cref="FlushIdRetention"/> out of it; the views of its public videos into
+/// <c>video_stats</c>, then into today's <c>video_daily_stats</c>.</item>
 /// <item>After the commit, clear the batch in Redis. A crash before the clear leaves the batch there with its id, and a Redis that
 /// comes back from an older snapshot brings back the buffer or the batch with theirs; either way the next pass finds the id
 /// committed and only clears it, so no count is added twice.</item>
@@ -37,6 +38,9 @@ public readonly record struct ViewFlushResult(ViewFlushOutcome Outcome, int Vide
 /// </summary>
 public static class ViewFlush
 {
+    /// <summary>How long a pass keeps the id of an applied batch: 24 hours, the owner's number (2026-12-27; ADR 0041).</summary>
+    public static readonly TimeSpan FlushIdRetention = TimeSpan.FromHours(24);
+
     public static async Task<ViewFlushResult> RunAsync(CommunityDbContext db, ViewBuffer buffer, DateTimeOffset now, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
@@ -87,6 +91,8 @@ public static class ViewFlush
             return new(ViewFlushOutcome.AlreadyApplied);
         }
 
+        await DeleteOldFlushIdsAsync(db, now, ct);
+
         // The public rule, read by its one copy (Video.IsPublic); the statements below take only the ids it approved. A count of a
         // draft, a private video or an id Community has never heard of is dropped here, and the clear removes it from Redis.
         var ids = batch.Counts.Keys.ToList();
@@ -103,6 +109,20 @@ public static class ViewFlush
         await transaction.CommitAsync(ct);
         return new(ViewFlushOutcome.Applied, publicIds.Length, views.Sum());
     }
+
+    /// <summary>
+    /// Deletes the ids applied more than <see cref="FlushIdRetention"/> before <paramref name="now"/>; the index on
+    /// <c>flushed_at</c> serves it. An id is needed while a Redis state saved before its batch was cleared can still be loaded
+    /// (ADR 0041, "<c>view_flushes</c> is cleaned"). Two orders keep a batch that comes back from being counted twice:
+    /// <list type="bullet">
+    /// <item>It runs after the claim, so a batch still in Redis is checked against its row before any delete, and only in a pass
+    /// that applied a batch: a take returns a batch left in Redis before any new one, so by then every earlier batch is cleared.</item>
+    /// <item>The age is the flush's, <c>flushed_at</c>, not the id's: the id is made by the buffer's first view, which may be
+    /// days before its flush.</item>
+    /// </list>
+    /// </summary>
+    private static Task<int> DeleteOldFlushIdsAsync(CommunityDbContext db, DateTimeOffset now, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"DELETE FROM view_flushes WHERE flushed_at < {now - FlushIdRetention}", ct);
 
     /// <summary>
     /// Adds each video's views to its total and to today's row (UTC), and marks the total for publishing, as a like does

@@ -99,7 +99,13 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
             daily.Property(d => d.SubscribersLost).HasDefaultValue(0L);
         });
 
-        // The id comes from the pass that took the batch, so the database makes none.
-        modelBuilder.Entity<ViewFlushRow>(flush => flush.Property(f => f.Id).ValueGeneratedNever());
+        modelBuilder.Entity<ViewFlushRow>(flush =>
+        {
+            // The id comes from the buffer the batch was made from, so the database makes none.
+            flush.Property(f => f.Id).ValueGeneratedNever();
+            // The flush's cleanup deletes by age (ViewFlush.FlushIdRetention): a range of this index, the rows that passed the
+            // limit since the last applied batch.
+            flush.HasIndex(f => f.FlushedAt);
+        });
     }
 }

@@ -337,6 +337,9 @@ namespace NewStore.Community.Migrations
                     b.HasKey("Id")
                         .HasName("pk_view_flushes");
 
+                    b.HasIndex("FlushedAt")
+                        .HasDatabaseName("ix_view_flushes_flushed_at");
+
                     b.ToTable("view_flushes", (string)null);
                 });
 
