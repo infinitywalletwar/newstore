@@ -107,15 +107,18 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
     }
 
     /// <summary>
-    /// A like that comes while the pass runs, after it read the counters: the pass publishes what it read, and the like is
-    /// published by the next pass. The pass is called as the loop calls it, at the clock's time, so the two likes carry the same
-    /// <c>changed_at</c>: a pass that cleared the flag by comparing times (<c>changed_at &lt;= </c> the time it read) would clear
-    /// the second like's flag too, and the next pass would publish nothing.
+    /// Likes that come while the pass runs, after it read the counters: the pass publishes what it read, and the likes are
+    /// published by the next pass. One is of the video the pass holds, so it waits for the pass's commit; the other is of a video
+    /// the pass did not lock, so it commits while the pass still runs. The pass is called as the loop calls it, at the clock's
+    /// time, so every like carries the same <c>changed_at</c>. A pass that cleared the flag by comparing times
+    /// (<c>changed_at &lt;= </c> the time it read) would clear a flag that came during the pass: the held video's when it reads
+    /// without locks, the other video's when it clears without naming the rows it locked. Either way the next pass would miss a
+    /// like.
     /// </summary>
     [Fact]
     public async Task A_change_during_the_pass_is_published_by_the_next_pass()
     {
-        var video = await NewVideoAsync();
+        var (video, other) = (await NewVideoAsync(), await NewVideoAsync());
         await LikeAsync(video);
         using var client = factory.CreateClient();
 
@@ -127,6 +130,7 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
             await hold.Reached.WaitAsync(s_limit, Ct);
             like = client.PutReactionAsync(Viewer.New(), video, "like");
             await EventuallyAsync(async () => like.IsCompleted || await LockWaitsAsync() > 0, "the like has written or waits for the pass");
+            await LikeAsync(other);
         }
 
         Assert.Equal(new StatsPassResult(1, 0), await pass.WaitAsync(s_limit, Ct));
@@ -136,10 +140,13 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         }
 
         Assert.Equal(1, Assert.Single(await VideoEventsAsync(video)).Likes);
+        Assert.Empty(await VideoEventsAsync(other));
         Assert.NotNull((await factory.StatsAsync(video))!.ChangedAt);
+        Assert.NotNull((await factory.StatsAsync(other))!.ChangedAt);
 
-        Assert.Equal(new StatsPassResult(1, 0), await PassAsync());
+        Assert.Equal(new StatsPassResult(2, 0), await PassAsync());
         Assert.Equal([1L, 2L], (await VideoEventsAsync(video)).Select(e => e.Likes));
+        Assert.Equal(1, Assert.Single(await VideoEventsAsync(other)).Likes);
     }
 
     [Fact]
@@ -223,6 +230,71 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
 
         Assert.Equal([(1L, 11L), (2L, 1L)], (await VideoEventsAsync(leaving)).Select(e => (e.Version, e.ViewsLast7Days)));
         Assert.Equal(20, Assert.Single(await VideoEventsAsync(staying)).ViewsLast7Days);
+    }
+
+    /// <summary>
+    /// The day moves once across copies and restarts: only <c>stats_windows</c> remembers it, so three first passes of the new
+    /// day, as three copies or one copy and its restarts make them, publish the leaving video once. Each is called at a time just
+    /// after midnight, as a copy whose clock shows it would run it; then the clock moves there too.
+    /// </summary>
+    [Fact]
+    public async Task The_day_moves_once_across_copies_and_restarts()
+    {
+        var leaving = await NewVideoAsync();
+        var now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        await InsertViewsAsync(leaving, now, (today.AddDays(-6), 10), (today, 1));
+        await TickUntilPublishedAsync([leaving]);
+
+        try
+        {
+            for (var copy = 0; copy < 3; copy++)
+            {
+                await PassAsync(JustAfterMidnight(today));
+            }
+
+            Assert.Equal([(1L, 11L), (2L, 1L)], (await VideoEventsAsync(leaving)).Select(e => (e.Version, e.ViewsLast7Days)));
+        }
+        finally
+        {
+            factory.Clock.Advance(JustAfterMidnight(today) - now);
+        }
+    }
+
+    /// <summary>
+    /// After three days without a pass (every copy down), the first pass publishes the videos with views on each of the three days
+    /// that left the window, and not one whose views are still in it.
+    /// </summary>
+    [Fact]
+    public async Task After_days_without_a_pass_every_day_that_left_the_window_is_published()
+    {
+        Guid[] videos = [await NewVideoAsync(), await NewVideoAsync(), await NewVideoAsync(), await NewVideoAsync()];
+        var now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        // Views six, five, four and three days back; three days later only the last is still in the window.
+        for (var i = 0; i < videos.Length; i++)
+        {
+            await InsertViewsAsync(videos[i], now, (today.AddDays(i - 6), 10));
+        }
+
+        await TickUntilPublishedAsync(videos);
+
+        var later = now + TimeSpan.FromDays(3);
+        try
+        {
+            await PassAsync(later);
+
+            foreach (var left in videos[..3])
+            {
+                Assert.Equal([(1L, 10L), (2L, 0L)], (await VideoEventsAsync(left)).Select(e => (e.Version, e.ViewsLast7Days)));
+            }
+
+            Assert.Equal(10, Assert.Single(await VideoEventsAsync(videos[3])).ViewsLast7Days);
+        }
+        finally
+        {
+            factory.Clock.Advance(later - now);
+        }
     }
 
     [Fact]
@@ -351,6 +423,13 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
     /// <c>high</c>, and the writer asks for <c>low</c>. PostgreSQL checks for a deadlock in a session that has waited
     /// <c>deadlock_timeout</c>; the writer's is raised to a minute, so the pass's check, at the server's default, finds the cycle
     /// and the pass is the one aborted with 40P01. The loop runs the pass again in the same tick: the clock does not move.
+    /// <para>
+    /// The assumption: the writer's request for <c>low</c> arrives within that 1 s of the pass starting to wait, before the pass's
+    /// check. A request that came later would meet a pass whose check had found no cycle, and, as the documentation describes the
+    /// check ("the amount of time to wait on a lock before checking"), only the writer's own check a minute later would find it:
+    /// the test would fail at its 30 s limit. The test sends the request as soon as it sees the pass wait, polling every 20 ms; on
+    /// a Mac too loaded for that, this test fails first.
+    /// </para>
     /// </summary>
     [Fact]
     public async Task A_pass_that_loses_a_deadlock_is_tried_again()
@@ -418,6 +497,21 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
 
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
         }
+    }
+
+    /// <summary>
+    /// A video's total views and its views on the given days, written as the flush writes them, and the total marked for
+    /// publishing at <paramref name="at"/>.
+    /// </summary>
+    private Task<int> InsertViewsAsync(Guid video, DateTimeOffset at, params (DateOnly Day, long Views)[] days)
+    {
+        var (dates, views) = (days.Select(d => d.Day).ToArray(), days.Select(d => d.Views).ToArray());
+        return factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO video_stats (video_id, views, changed_at) VALUES ({video}, {views.Sum()}, {at});
+            INSERT INTO video_daily_stats (video_id, day, views) SELECT {video}, d.day, d.views FROM unnest({dates}, {views}) AS d (day, views);
+            """,
+            Ct));
     }
 
     /// <summary>One second past the midnight (UTC) that ends <paramref name="day"/>.</summary>
