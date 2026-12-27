@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using NewStore.Community.Videos;
 using NewStore.Community.Views;
 
 namespace NewStore.Community.Tests;
@@ -272,6 +273,73 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
         Assert.Equal(1, (await factory.StatsAsync(low))!.Likes);
         Assert.Equal(errorsBefore, ErrorCount());
     }
+
+    /// <summary>
+    /// The rule for a writer that creates counter rows (ADR 0041): it inserts them in ascending <c>video_id</c>,
+    /// <c>ON CONFLICT DO NOTHING</c>, before its ordered lock, as the flush does. Two public videos without a total,
+    /// <c>low</c> &lt; <c>high</c>, stored <c>high</c> first, so a plan that reads <c>videos</c> in the order the rows are stored
+    /// hands the flush <c>high</c> before <c>low</c>. A writer that keeps the rule creates <c>low</c> and waits; the flush of both
+    /// then waits for that row. The writer then creates <c>high</c> and commits. A flush that inserted in the order it read would
+    /// hold its new <c>high</c> while it waits for <c>low</c>, and the writer would wait for <c>high</c>: a cycle, and PostgreSQL
+    /// aborts one of the two.
+    /// </summary>
+    [Fact]
+    public async Task A_writer_that_creates_totals_in_order_beside_the_flush_does_not_deadlock()
+    {
+        var (low, high) = OrderedPair();
+        await PublicVideoAsync(high);
+        await PublicVideoAsync(low);
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, low, 1);
+        await PostViewsAsync(client, high, 1);
+        var errorsBefore = ErrorCount();
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+            await CreateTotalAsync(db, low);
+            factory.Clock.Advance(ViewsAppFactory.Interval);
+            await EventuallyAsync(async () => await LockWaitsAsync() > 0, "the flush waits for the writer's new row");
+            await CreateTotalAsync(db, high).WaitAsync(s_limit, Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        await WaitForTickAsync(factory.Clock.GetUtcNow(), factory.Services);
+        Assert.Equal((1L, 1L), (await ViewsAsync(low), await ViewsAsync(high)));
+        Assert.Equal(errorsBefore, ErrorCount());
+    }
+
+    /// <summary>Two new ids, the lower first in PostgreSQL's uuid order, which compares byte by byte as their lower-case text does.</summary>
+    private static (Guid Low, Guid High) OrderedPair()
+    {
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        return string.CompareOrdinal(a.ToString(), b.ToString()) < 0 ? (a, b) : (b, a);
+    }
+
+    /// <summary>A public video in Community's copy with the given id, written as the snapshot handler writes one.</summary>
+    private Task<int> PublicVideoAsync(Guid id) =>
+        factory.QueryAsync(db =>
+        {
+            db.Videos.Add(new Video
+            {
+                VideoId = id,
+                ChannelId = Guid.NewGuid(),
+                CreatorId = Guid.NewGuid(),
+                Title = "A video",
+                DurationSeconds = 60,
+                Status = "Published",
+                Visibility = "Public",
+                CommentsEnabled = true,
+                PublishedAt = factory.Clock.GetUtcNow(),
+                Version = 1,
+            });
+            return db.SaveChangesAsync(Ct);
+        });
+
+    /// <summary>What a writer that creates a total does first: the row with every counter at 0, or nothing when it exists.</summary>
+    private static Task<int> CreateTotalAsync(CommunityDbContext db, Guid videoId) =>
+        db.Database.ExecuteSqlAsync($"INSERT INTO video_stats (video_id) VALUES ({videoId}) ON CONFLICT (video_id) DO NOTHING", Ct);
 
     /// <summary>A transaction that keeps the rule: it locks the videos' totals in ascending <c>video_id</c>, then commits.</summary>
     private async Task LockTotalsInOrderAsync(Guid[] videoIds)

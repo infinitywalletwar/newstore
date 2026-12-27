@@ -109,16 +109,20 @@ public static class ViewFlush
     /// (<c>ReactionWriter</c>): <c>changed_at</c> is the pass's start.
     /// <para>
     /// The rule for every writer of many counter rows (ADR 0041; A8's publisher is the next): lock them in ascending
-    /// <c>video_id</c>, all the totals before any day row. For each table the pass takes three steps, so that it never locks a
-    /// row that exists out of that order:
+    /// <c>video_id</c>, all the totals before any day row, and a writer that creates rows first inserts them in the same order.
+    /// For each table the pass takes three steps, so that it never locks a row that exists out of that order:
     /// </para>
     /// <list type="number">
-    /// <item>Insert the rows the batch needs and the table lacks, <c>ON CONFLICT DO NOTHING</c>. A row this inserts stays
-    /// uncommitted, so no other transaction's read sees it until the commit, and an insert of the same key by another transaction
-    /// waits for this one. PostgreSQL documents no lock that <c>DO NOTHING</c> takes on a row that is there; measured on the
-    /// tests' postgres:18.6, it went past a row another transaction held <c>FOR UPDATE</c>, a mode that blocks every row lock, so
-    /// it takes none. The insert may wait for another transaction that is inserting or changing that key
-    /// (https://www.postgresql.org/docs/18/index-unique-checks.html).</item>
+    /// <item>Insert the rows the batch needs and the table lacks, in ascending <c>video_id</c>, <c>ON CONFLICT DO NOTHING</c>. A
+    /// row this inserts stays uncommitted, so no other transaction's read sees it until the commit, and an insert of the same key by
+    /// another transaction waits for this one. PostgreSQL documents no lock that <c>DO NOTHING</c> takes on a row that is there;
+    /// measured on the tests' postgres:18.6, it went past a row another transaction held <c>FOR UPDATE</c>, a mode that blocks
+    /// every row lock, so it takes none. The insert may wait for another transaction that is inserting or changing that key
+    /// (https://www.postgresql.org/docs/18/index-unique-checks.html). The order matters for that wait: a writer that creates rows in
+    /// ascending order and holds a new row this step needs must never need one this step made before it. PostgreSQL's INSERT page
+    /// says nothing about the order in which <c>INSERT … SELECT</c> takes its rows; measured, the <c>ORDER BY</c> below is what
+    /// keeps that writer and the pass apart (<c>A_writer_that_creates_totals_in_order_beside_the_flush_does_not_deadlock</c> fails
+    /// 5 of 5 without it, the pass aborted with 40P01).</item>
     /// <item>Lock every row of the batch, ascending: now every one exists, and no other transaction can add one of these keys
     /// before this pass ends.</item>
     /// <item>Update them: every lock is held already.</item>
@@ -126,7 +130,8 @@ public static class ViewFlush
     /// <para>
     /// No cycle can form with a writer that keeps the rule and locks only rows it reads: both lock committed rows in ascending order,
     /// totals first, and the only rows this pass holds out of that order are the ones it inserted, which such a writer cannot see
-    /// and so never waits for. While the totals' step 1 waits, this pass holds only those new rows. While the day rows' step 1 runs it
+    /// and so never waits for. A writer that creates rows by the same three steps cannot close one either: both insert in ascending
+    /// order, so whichever waits for a new row holds only new rows with lower keys, which the other has passed. While the totals' step 1 waits, this pass holds only those new rows. While the day rows' step 1 runs it
     /// also holds every total of the batch, and nothing makes that step wait: a like that is creating a batch video's day row would
     /// hold that video's total, which this pass holds. With a like, which takes one video's total
     /// and then its day row, none can form either: while this pass waits for a total a like holds, it holds no day row yet, and a
@@ -141,7 +146,7 @@ public static class ViewFlush
         // the rows are locked as sorted. ToListAsync reads every row, so each is locked before the next statement.
         await db.Database.ExecuteSqlAsync(
             $"""
-            INSERT INTO video_stats (video_id) SELECT unnest({videoIds})
+            INSERT INTO video_stats (video_id) SELECT id FROM unnest({videoIds}) AS id ORDER BY id
             ON CONFLICT (video_id) DO NOTHING
             """,
             ct);
@@ -162,7 +167,7 @@ public static class ViewFlush
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         await db.Database.ExecuteSqlAsync(
             $"""
-            INSERT INTO video_daily_stats (video_id, day) SELECT unnest({videoIds}), {today}
+            INSERT INTO video_daily_stats (video_id, day) SELECT id, {today} FROM unnest({videoIds}) AS id ORDER BY id
             ON CONFLICT (video_id, day) DO NOTHING
             """,
             ct);
