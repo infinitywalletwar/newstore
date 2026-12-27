@@ -1,0 +1,54 @@
+name: exp-drain-258
+# Experiment 1 of issue #258 (why searches stall while a worker is drained). It lives on the branch exp/drain-258 only:
+# the branch is never merged and never becomes a pull request, so this workflow never reaches main. A push to the
+# branch starts it; nothing else does.
+#
+# Three fresh clusters at once (the earlier measurements varied from 3.8 to 13.65 s, so one cluster says little), each
+# with the same kind-up as the other kind jobs and --values load, then deploy/kind/exp-drain-258/run.sh: one steady load
+# of rollout.js's searches with one eviction at a time, everything recorded. The raw files are the artifact
+# exp-drain-258-cluster-<n>; the per-step table is the job's summary.
+on:
+  push:
+    branches: [exp/drain-258]
+permissions:
+  contents: read
+concurrency:
+  group: exp-drain-258
+  cancel-in-progress: false
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    # kind-up takes 13 to 18 minutes (AGENTS.md), the experiment about 16 (12 of load, the request logging's rollout
+    # before it, the collection after it).
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        cluster: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/kind-up
+        with:
+          values: load
+      - name: One load, one eviction at a time
+        env:
+          EXP_CLUSTER: ${{ matrix.cluster }}
+        run: deploy/kind/exp-drain-258/run.sh "$RUNNER_TEMP/exp"
+      - name: The per-step table
+        if: always()
+        run: |
+          python3 deploy/kind/exp-drain-258/analyze.py "$RUNNER_TEMP/exp" > "$RUNNER_TEMP/exp/table.md"
+          cat "$RUNNER_TEMP/exp/table.md" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the raw files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exp-drain-258-cluster-${{ matrix.cluster }}
+          path: ${{ runner.temp }}/exp
+          if-no-files-found: warn
+      - name: Show the cluster
+        if: failure()
+        run: |
+          kubectl get nodes
+          kubectl get pods -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 60
