@@ -19,11 +19,18 @@ namespace NewStore.Community.Tests;
 /// when a test advances the app's clock by <see cref="StatsAppFactory.PublishInterval"/>. The events are read from the outbox, whose
 /// payload the relay sends as it is. The class writes reactions, so it runs in their collection.
 /// <para>
-/// The rule that keeps a pass out of a test's writes: the clock moves only through <see cref="TickAsync(IServiceProvider[])"/> and
-/// <see cref="MoveClockToAsync"/>, and each returns only when every host's pass of that move has ended, with no tick left over. A test
-/// that asserts how many events its writes made, such as <see cref="A_channels_subscribers_are_published"/>, relies on it: a pass
-/// still to run when the test writes would publish part of the writes as an event of its own.
+/// The rule that keeps a pass out of a test's writes: a test writes only when no pass runs and none is due. A test that asserts how
+/// many events its writes made, such as <see cref="A_channels_subscribers_are_published"/>, relies on it: a pass still to run when the
+/// test writes would publish part of the writes as an event of its own. So the clock moves only in three ways:
 /// </para>
+/// <list type="bullet">
+/// <item><see cref="TickAsync(IServiceProvider[])"/> and <see cref="MoveClockToAsync"/>, which return only when every named host's
+/// pass of that move has ended, with no tick left over.</item>
+/// <item><see cref="StartTick"/>, for a test that must act while the tick's pass runs: called only when no pass runs, and always
+/// followed by <see cref="WaitForTickAsync"/> for that tick before the clock moves again or the test ends.</item>
+/// <item><c>Clock.AdjustTime</c> by hand, only for a move that must fire no timer, such as the live check's minute while a pass is
+/// held.</item>
+/// </list>
 /// </summary>
 [Collection(ReactionsCollectionDefinition.Name)]
 public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture<StatsAppFactory>, IAsyncLifetime
@@ -36,11 +43,20 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>Publishes what an earlier test left, so a pass in this test sends only this test's changes.</summary>
-    public async ValueTask InitializeAsync() =>
+    /// <summary>
+    /// Publishes what an earlier test left, so a pass in this test sends only this test's changes. First it waits until no pass
+    /// runs: an earlier test that failed while its pass was blocked (a hold, a writer's lock) may have left one, and a tick started
+    /// beside it would be coalesced into it and let a pass into this test's writes. A pass that never ends fails here, by name.
+    /// </summary>
+    public async ValueTask InitializeAsync()
+    {
+        await EventuallyAsync(
+            () => Task.FromResult(!factory.Services.GetRequiredService<StatsPublisherHeartbeat>().PassRunning),
+            "no pass left running by an earlier test");
         await TickUntilAsync(async () => await factory.QueryAsync(async db =>
             !await db.VideoStats.AnyAsync(s => s.ChangedAt != null, Ct) && !await db.ChannelStats.AnyAsync(s => s.ChangedAt != null, Ct)),
             "every earlier change was published");
+    }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
@@ -507,9 +523,9 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
             Assert.Equal(HealthStatus.Unhealthy, await LiveCheckAsync(second.Services));
         }
 
-        // The held pass ends, its loop beats at the clock's time, and the check stays Healthy.
+        // The held pass ends and its loop beats at the clock's time, a minute after the tick, so the check is Healthy at once; a beat
+        // that kept the pass's start would be a minute old. AdjustTime fired nothing, so no tick is left over.
         await WaitForTickAsync(tick, factory.Services);
-        await TickAsync();
         Assert.Equal(HealthStatus.Healthy, await LiveCheckAsync(factory.Services));
     }
 
@@ -587,9 +603,11 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
 
     /// <summary>
     /// Moves the clock one interval and returns the new time, without waiting. One interval fires each host's timer once:
-    /// <c>FakeTimeProvider.Advance</c> fires a periodic timer once for every period it passes (its source), and a tick that comes
-    /// while the loop runs a pass is kept for later, as <c>PeriodicTimer</c> "behaves like an auto-reset event, in that multiple ticks
-    /// are coalesced into a single tick if they occur between calls to WaitForNextTickAsync"
+    /// <c>FakeTimeProvider.Advance</c> fires a periodic timer once for every period it passes: after each callback it moves the
+    /// timer's wake time on by one period and looks again (version 10.11.1, which the project pins:
+    /// https://github.com/dotnet/extensions/blob/4ce23635cd1397ca82f7bc4e1acaa5eb4a79fb53/src/Libraries/Microsoft.Extensions.TimeProvider.Testing/FakeTimeProvider.cs#L300-L303),
+    /// and a tick that comes while the loop runs a pass is kept for later, as <c>PeriodicTimer</c> "behaves like an auto-reset event,
+    /// in that multiple ticks are coalesced into a single tick if they occur between calls to WaitForNextTickAsync"
     /// (https://learn.microsoft.com/dotnet/api/system.threading.periodictimer.waitfornexttickasync). So only call it when no pass
     /// runs, and wait with <see cref="WaitForTickAsync"/> before the clock moves again. The host is started first, so that its timer
     /// exists and the advance reaches it.
@@ -624,9 +642,11 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
     }
 
     /// <summary>
-    /// Moves the clock to <paramref name="at"/> with one pass there. <c>AdjustTime</c> "updates the current time, and has no impact
-    /// on outstanding timers" (https://learn.microsoft.com/dotnet/api/microsoft.extensions.time.testing.faketimeprovider.adjusttime):
-    /// it shifts their next due time with the clock and fires none, so the long move leaves no tick behind. Then one tick.
+    /// Moves the clock to <paramref name="at"/> with one pass there. <c>AdjustTime</c> adds the move to every timer's wake time and
+    /// fires none (version 10.11.1:
+    /// https://github.com/dotnet/extensions/blob/4ce23635cd1397ca82f7bc4e1acaa5eb4a79fb53/src/Libraries/Microsoft.Extensions.TimeProvider.Testing/FakeTimeProvider.cs#L152-L156;
+    /// Learn's "has no impact on outstanding timers" says less), so the long move leaves no tick behind and the next interval's
+    /// advance fires each timer once. Then one tick.
     /// </summary>
     private async Task MoveClockToAsync(DateTimeOffset at)
     {
