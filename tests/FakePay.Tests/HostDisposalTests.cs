@@ -32,9 +32,10 @@ public class HostDisposalTests
                 .AddProcessor(slowShutdown.Processor))));
 
         // What the factory's stop does first: StopApplication wakes the Program's app.Run(), whose own stop then wins the
-        // tracer's shutdown. It is held inside it, as a busy runner can hold a thread.
+        // tracer's shutdown. It is held inside it, as a busy runner can hold a thread. The wait is bounded, so a setup in
+        // which the shutdown never reaches this instrumentation fails instead of hanging.
         app.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
-        await slowShutdown.Started.WaitAsync(Ct);
+        await slowShutdown.Started.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         // Then what every test's closing brace does: the factory's own stop, then the dispose.
         await app.DisposeAsync();
