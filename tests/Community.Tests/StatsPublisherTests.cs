@@ -207,6 +207,24 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
     }
 
     /// <summary>
+    /// A day row after the stored day counts. A flush writes the next day's views before any pass has moved the day: on a copy
+    /// whose clock is ahead, or on this copy just after midnight while its pass, which read the time a moment earlier, waits for
+    /// that flush's lock on a total. The stored day stays today; the row is tomorrow's.
+    /// </summary>
+    [Fact]
+    public async Task A_day_row_after_the_stored_day_is_counted()
+    {
+        var video = await NewVideoAsync();
+        var now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        await InsertViewsAsync(video, now, (today, 1), (today.AddDays(1), 5));
+
+        Assert.Equal(new StatsPassResult(1, 0), await PassAsync());
+
+        Assert.Equal(6, Assert.Single(await VideoEventsAsync(video)).ViewsLast7Days);
+    }
+
+    /// <summary>
     /// Nothing changes a video's counters at midnight, but its last seven days move: the day six days back leaves them. The pass
     /// publishes again every video with views on the day that left, and no other.
     /// </summary>
