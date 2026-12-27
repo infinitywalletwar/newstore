@@ -50,10 +50,11 @@ public static class ServiceClientExtensions
         // The wait is NOT covered by the total timeout: the same table lists the rate limiter first (outermost) and the total timeout
         // second, inside it. A queued call waits for a permit, and each permit holder is bounded by the 30 s total timeout, so a call
         // can wait up to about 30 s and then run up to 30 s: about 60 s worst case. A Kafka saga handler spends that time inside the
-        // inbox transaction. The caller's token cancels a queued wait. A call made without it (Orders' create at Payments once the copy
-        // is held) is ended instead by HttpClient.Timeout, which this method does not set, so it keeps its default: "The default value
-        // is 100,000 milliseconds (100 seconds)" (https://learn.microsoft.com/dotnet/api/system.net.http.httpclient.timeout). On a
-        // timeout SendAsync throws an OperationCanceledException with a TimeoutException inside
+        // inbox transaction. The caller's token cancels a queued wait. A call made without it (in Orders, Pay's hold and create and
+        // every release, which must outlive a buyer who leaves) is ended instead by HttpClient.Timeout, which this method does not set,
+        // so it keeps its default: "The default value is 100,000 milliseconds (100 seconds)"
+        // (https://learn.microsoft.com/dotnet/api/system.net.http.httpclient.timeout). On a timeout SendAsync throws an
+        // OperationCanceledException with a TimeoutException inside
         // (https://learn.microsoft.com/dotnet/api/system.net.http.httpclient.sendasync), not one of Polly's rejections, so Orders'
         // ServiceCall does not turn it into TransientFailureException.
         http.AddStandardResilienceHandler(options => options.RateLimiter.DefaultRateLimiterOptions.QueueLimit = 1000);

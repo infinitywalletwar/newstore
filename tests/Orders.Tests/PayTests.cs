@@ -386,6 +386,116 @@ public class PayTests
         Assert.Equal(["hold", "release"], ReservationCalls((await _fixture.GetOrderAsync(order.Id)).ReservationId));
     }
 
+    /// <summary>
+    /// Pays as <paramref name="buyer"/> and leaves while Inventory is still working on the hold: Pay's token is cancelled before
+    /// Inventory holds the copy and answers. Returns when that Pay has ended.
+    /// </summary>
+    private async Task LeaveBeforeTheHoldAnswersAsync(Guid buyer, Guid orderId)
+    {
+        var hold = _fixture.Inventory.Hold;
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fixture.Inventory.Hold = r =>
+        {
+            arrived.SetResult();
+            Assert.True(answer.Task.Wait(TimeSpan.FromSeconds(10)), "The test never let Inventory answer.");
+            return hold(r);
+        };
+        using var leave = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        using var client = _fixture.BuyerClient(buyer);
+        var pay = client.PostAsync($"/orders/{orderId}/pay", null, leave.Token);
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        _fixture.Inventory.Hold = hold;
+
+        // The buyer leaves. CancelAsync completes after the token's callbacks have run, TestServer's among them, which cancels
+        // the request's RequestAborted: Pay's token is cancelled from here on.
+        await leave.CancelAsync();
+        // Only then does Inventory hold the copy and answer. TestServer ends a cancelled call when the app has finished with it,
+        // so the call is awaited after the answer.
+        answer.SetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pay);
+    }
+
+    /// <summary>
+    /// Asserts that Inventory held the order's copy, waits until the order's deadline is the end Inventory answered, and returns
+    /// that end.
+    /// </summary>
+    private async Task<DateTimeOffset> WaitForTheHoldsDeadlineAsync(Guid orderId)
+    {
+        var holdEnds = _fixture.Inventory.HoldEndOf((await _fixture.GetOrderAsync(orderId)).ReservationId);
+        Assert.True(holdEnds.HasValue, "Inventory never held the copy.");
+        await OrdersFixture.WaitAsync(
+            async () => (await _fixture.GetOrderAsync(orderId)).ReservedUntil == holdEnds.Value,
+            "the hold's deadline is saved", TimeSpan.FromSeconds(10));
+        return holdEnds.Value;
+    }
+
+    [Fact]
+    public async Task A_buyer_who_leaves_after_the_hold_still_gets_the_holds_deadline_saved()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        // Inventory holds the copy, and the buyer closes the tab while its answer is on the way back to Orders.
+        using var leave = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var hold = _fixture.Inventory.Hold;
+        _fixture.Inventory.Hold = r =>
+        {
+            var reply = hold(r);
+            leave.Cancel();
+            return reply;
+        };
+        using var client = _fixture.BuyerClient(buyer);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.PostAsync($"/orders/{order.Id}/pay", null, leave.Token));
+
+        // The order keeps the copy as long as Inventory does. With the reservation's 10 minutes Buy would stop finding it at minute
+        // 10, and every Buy of the edition would be refused already-holding until the hold ends.
+        await WaitForTheHoldsDeadlineAsync(order.Id);
+    }
+
+    [Fact]
+    public async Task A_buyer_who_leaves_before_the_hold_answers_still_gets_the_holds_deadline_saved()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+
+        await LeaveBeforeTheHoldAnswersAsync(buyer, order.Id);
+
+        await WaitForTheHoldsDeadlineAsync(order.Id);
+    }
+
+    [Fact]
+    public async Task A_buyer_who_comes_back_after_leaving_during_the_hold_gets_the_first_payment_with_the_same_payBy()
+    {
+        var buyer = Guid.NewGuid();
+        var order = await _fixture.BuyAsync(buyer);
+        await LeaveBeforeTheHoldAnswersAsync(buyer, order.Id);
+        var holdEnds = await WaitForTheHoldsDeadlineAsync(order.Id);
+        // The Pay whose buyer left went on to Payments, whose create ignores the request's token, and stopped at the save that
+        // records Paying, which keeps it: the order is Reserved with no payment, and Payments has one for it.
+        var payment = _fixture.Payments.PaymentIdFor(order.Id);
+        Assert.NotNull(payment);
+        var left = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Reserved, left.Status);
+        Assert.Null(left.PaymentId);
+
+        // The buyer comes back and pays.
+        var response = await PayAsync(buyer, order.Id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stored = await _fixture.GetOrderAsync(order.Id);
+        Assert.Equal(OrderStatus.Paying, stored.Status);
+        Assert.Equal(payment, stored.PaymentId);
+        Assert.Equal(stored.CheckoutUrl, (await response.Content.ReadFromJsonAsync<PayResponse>(Ct))!.CheckoutUrl);
+        Assert.Equal(holdEnds, stored.ReservedUntil);
+        // Inventory held the copy twice and answered one end, and both creates carried it as payBy: the second create is the
+        // first one again, so Payments answers it with the same payment (its unique order id), not a second one.
+        Assert.Equal(["hold", "hold"], ReservationCalls(stored.ReservationId));
+        Assert.Equal(
+            [holdEnds, holdEnds],
+            _fixture.Payments.CreatesFor(order.Id).Select(r => StubReplies.Body(r).GetProperty("payBy").GetDateTimeOffset()));
+    }
+
     [Fact]
     public async Task Two_pay_clicks_that_are_both_refused_close_the_order_once()
     {
