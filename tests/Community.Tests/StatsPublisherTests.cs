@@ -2,6 +2,8 @@ using System.Text.Json;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 using NewStore.Community.Stats;
@@ -455,6 +457,39 @@ public sealed class StatsPublisherTests(StatsAppFactory factory) : IClassFixture
         Assert.Single(await VideoEventsAsync(low));
         Assert.Single(await VideoEventsAsync(high));
         Assert.Equal((warningsBefore + 1, errorsBefore), (PublisherLogs(LogLevel.Warning), PublisherLogs(LogLevel.Error)));
+    }
+
+    /// <summary>
+    /// The live check <c>stats-publisher</c> fails for a loop that has stopped, and not for a pass that waits for the database. A
+    /// second host's loop is stopped, as a loop that died would be; the first host's pass is held at its lock statement. Then the
+    /// clock moves a minute, far past the limit of 3 intervals and 5 s.
+    /// </summary>
+    [Fact]
+    public async Task The_live_check_fails_for_a_stopped_loop_and_not_for_a_slow_pass()
+    {
+        await using var second = factory.StartSecondHost();
+        await second.Services.GetServices<IHostedService>().OfType<StatsPublisher>().Single().StopAsync(Ct);
+
+        using (var hold = factory.Hooks.Hold(sql => sql.Contains("SELECT video_id AS \"Value\" FROM video_stats", StringComparison.Ordinal)))
+        {
+            factory.Clock.Advance(StatsAppFactory.PublishInterval);
+            await hold.Reached.WaitAsync(s_limit, Ct);
+            factory.Clock.Advance(TimeSpan.FromMinutes(1));
+
+            Assert.Equal(HealthStatus.Healthy, await LiveCheckAsync(factory.Services));
+            Assert.Equal(HealthStatus.Unhealthy, await LiveCheckAsync(second.Services));
+        }
+
+        // The held pass ends, its loop beats at the clock's time, and the check stays Healthy.
+        await TickAsync(1);
+        Assert.Equal(HealthStatus.Healthy, await LiveCheckAsync(factory.Services));
+    }
+
+    /// <summary>The live check <c>stats-publisher</c> of one host, run alone.</summary>
+    private static async Task<HealthStatus> LiveCheckAsync(IServiceProvider services)
+    {
+        var report = await services.GetRequiredService<HealthCheckService>().CheckHealthAsync(r => r.Name == "stats-publisher", Ct);
+        return Assert.Single(report.Entries).Value.Status;
     }
 
     /// <summary>A public video in Community's copy, of a channel of its own.</summary>

@@ -59,7 +59,10 @@ builder.Services.AddOptions<StatsOptions>()
     .Validate(o => o.PublishInterval >= TimeSpan.FromMilliseconds(1),
         "Community:Stats:PublishInterval must be at least 1 ms: it is how often the stats pass runs.")
     .ValidateOnStart();
+builder.Services.AddSingleton<StatsPublisherHeartbeat>();
 builder.Services.AddHostedService<StatsPublisher>();
+builder.Services.AddHealthChecks()
+    .AddCheck<StatsPublisherHealthCheck>("stats-publisher", tags: [HealthCheckExtensions.LiveTag]);
 
 var app = builder.Build();
 

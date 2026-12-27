@@ -19,7 +19,11 @@ public readonly record struct StatsPassResult(int Videos, int Channels);
 /// <see cref="TimeProvider"/>, so tests move it with the clock.
 /// </summary>
 public sealed partial class StatsPublisher(
-    IServiceScopeFactory scopes, TimeProvider time, IOptions<StatsOptions> options, ILogger<StatsPublisher> logger) : BackgroundService
+    IServiceScopeFactory scopes,
+    StatsPublisherHeartbeat heartbeat,
+    TimeProvider time,
+    IOptions<StatsOptions> options,
+    ILogger<StatsPublisher> logger) : BackgroundService
 {
     /// <summary>
     /// How many times one tick runs a pass that PostgreSQL rolled back to break a deadlock (40P01). After the last, the error is
@@ -251,6 +255,7 @@ public sealed partial class StatsPublisher(
     /// </summary>
     private async Task TickAsync(CancellationToken ct)
     {
+        heartbeat.PassStarted();
         try
         {
             for (var attempt = 1; ; attempt++)
@@ -280,6 +285,12 @@ public sealed partial class StatsPublisher(
         {
             // PostgreSQL down: nothing was cleared, so the next tick publishes the same rows. It must not end the loop.
             PassFailed(logger, ex);
+        }
+        finally
+        {
+            // After every tick, failed or not, and also when an exception ends the loop: from then on no pass runs, so a loop that
+            // has stopped fails the live check once the limit has passed.
+            heartbeat.Beat();
         }
     }
 
