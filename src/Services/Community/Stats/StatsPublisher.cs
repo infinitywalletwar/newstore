@@ -69,8 +69,8 @@ public sealed partial class StatsPublisher(
         var leaving = await VideosLeavingTheWindowAsync(db, DateOnly.FromDateTime(now.UtcDateTime), ct);
 
         // The day whose window this pass publishes: the stored one, which after the statement above is the later of the day it
-        // held and this copy's day. Copies' clocks differ a little, and one whose clock is behind must not publish a window that a copy ahead has
-        // already moved past: no later pass would publish that video again for the day that left.
+        // held and this copy's day. Copies' clocks differ a little, and one whose clock is behind must not publish a window that
+        // a copy ahead has already moved past: no later pass would publish that video again for the day that left.
         var today = await db.StatsWindows.Select(w => w.Day).SingleAsync(ct);
         var videoIds = await db.Database.SqlQuery<Guid>(
             $"""
@@ -131,8 +131,10 @@ public sealed partial class StatsPublisher(
     /// Reads the locked videos' counters and their views of the last seven days, enqueues one <see cref="VideoStats"/> each, and
     /// clears their flags. The read is a statement of its own after the lock: under Read Committed it sees every write committed
     /// before it starts, so the counters and the days come from one state, the one the writers that held these rows left. The
-    /// window has no upper bound: a day row after <paramref name="today"/> can only come from a copy whose clock is ahead, and
-    /// its views belong to the window that day will have.
+    /// window has no upper bound. A day row after <paramref name="today"/> comes from a flush that has passed midnight before any
+    /// pass moved the day: on a copy whose clock is ahead, or on this copy, whose pass read its time just before midnight and may
+    /// then wait for that flush's lock on a total. Its views belong to the window that day will have
+    /// (<c>A_day_row_after_the_stored_day_is_counted</c>).
     /// </summary>
     private static async Task EnqueueVideosAsync(
         CommunityDbContext db, IOutbox outbox, Guid[] videoIds, DateOnly today, DateTimeOffset now, CancellationToken ct)
