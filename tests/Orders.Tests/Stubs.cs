@@ -176,6 +176,9 @@ internal sealed class InventoryStub
 
     public static readonly Guid VideoId = Guid.NewGuid();
 
+    /// <summary>The end the default <see cref="Hold"/> answered for a reservation, or null when it has not held it.</summary>
+    public DateTimeOffset? HoldEndOf(Guid reservationId) => _holdEnds.TryGetValue(reservationId, out var end) ? end : null;
+
     /// <summary>A time as PostgreSQL stores it: whole microseconds.</summary>
     public static DateTimeOffset WholeMicrosecond(DateTimeOffset v) => new(v.UtcTicks - (v.UtcTicks % 10), TimeSpan.Zero);
 
