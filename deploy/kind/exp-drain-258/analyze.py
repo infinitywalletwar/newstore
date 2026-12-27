@@ -136,6 +136,8 @@ def read_pods(out):
             continue
         pod = by_uid.setdefault(uid, {"ns": e.get("ns"), "name": e.get("pod"), "first": e["t"], "ready_at": None,
                                       "deleting_at": None, "deleted_at": None, "node": None, "owner": e.get("owner")})
+        if e.get("hash"):  # a static pod's cgroup carries its config hash, not the mirror pod's UID
+            by_uid[e["hash"]] = pod
         pod["node"] = e.get("node") or pod["node"]
         if e.get("ip"):
             by_ip[e["ip"]].add(e.get("pod"))
@@ -306,6 +308,13 @@ def usage(prev, cur, dt):
         return None
 
 
+def tree_cores(prev, cur, dt):
+    """{cgroup: cores} from two {cgroup: usage_usec} readings."""
+    if not isinstance(prev, dict) or not isinstance(cur, dict):
+        return {}
+    return {k: (v - prev[k]) / 1e6 / dt for k, v in cur.items() if k in prev}
+
+
 def rates(prev, cur, dt):
     r = {"t": cur["t"]}
     host_prev, host_cur = prev.get("host", {}), cur.get("host", {})
@@ -317,6 +326,8 @@ def rates(prev, cur, dt):
         if total > 0:
             r["host_busy"] = 1 - ((b[3] - a[3]) + (b[4] - a[4])) / float(total)
             r["host_steal"] = (b[7] - a[7]) / float(total)
+    r["cg_host"] = tree_cores(host_prev.get("cgroups"), host_cur.get("cgroups"), dt)
+    r["cg_nodes"] = {}
     for node, cur_node in (cur.get("nodes") or {}).items():
         prev_node = (prev.get("nodes") or {}).get(node) or {}
         short = node.replace("newstore-", "")
@@ -330,6 +341,8 @@ def rates(prev, cur, dt):
             r["%s_pods_throttled" % short] = None
         r["%s_node_cpu_some" % short] = stall((prev_node.get("node") or {}).get("cpu") or {},
                                               (cur_node.get("node") or {}).get("cpu") or {}, "some", dt)
+        r["%s_node_cores" % short] = usage(prev_node.get("node") or {}, cur_node.get("node") or {}, dt)
+        r["cg_nodes"][short] = tree_cores(prev_node.get("cgroups"), cur_node.get("cgroups"), dt)
         pods = {}
         for uid, pod_cur in (cur_node.get("pods") or {}).items():
             pod_prev = (prev_node.get("pods") or {}).get(uid)
@@ -460,6 +473,67 @@ def maximum(values):
     return max(values) if values else None
 
 
+def mean(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def streak(samples, key, threshold):
+    """The longest run of consecutive per-second samples whose value is at or above threshold."""
+    best = run = 0
+    for s in samples:
+        run = run + 1 if (s.get(key) or 0) >= threshold else 0
+        best = max(best, run)
+    return best
+
+
+def first_seconds(pressure, start, ncpu, k6_cgroup, node_cgroups, seconds=10):
+    """Mean cores in the first seconds after an eviction: the runner, each node (and its pods), k6, and the rest."""
+    ps = [p for p in pressure if start <= p["t"] < start + seconds]
+    result = {"host_cores": mean([p["host_busy"] * ncpu if p.get("host_busy") is not None and ncpu else None
+                                  for p in ps]),
+              "host_cpu_some": mean([p.get("host_cpu_some") for p in ps]),
+              "k6": mean([(p.get("cg_host") or {}).get(k6_cgroup) for p in ps]) if k6_cgroup else None}
+    for node in ("control-plane", "worker", "worker2"):
+        result[node] = mean([p.get("%s_node_cores" % node) for p in ps])
+        result[node + "_pods"] = mean([p.get("%s_pods_cores" % node) for p in ps])
+        result[node + "_cpu_some"] = mean([p.get("%s_node_cpu_some" % node) for p in ps])
+        # Inside the node but outside its pods: kubelet, containerd and the shims, by cgroup.
+        inside = defaultdict(list)
+        for p in ps:
+            for path, cores in ((p.get("cg_nodes") or {}).get(node) or {}).items():
+                if path.count("/") == 1:
+                    inside[path].append(cores)
+        result[node + "_system"] = sorted(((mean(v), k) for k, v in inside.items()), reverse=True)[:2]
+    known = set(node_cgroups) | ({k6_cgroup} if k6_cgroup else set())
+    others = defaultdict(list)
+    for p in ps:
+        for path, cores in (p.get("cg_host") or {}).items():
+            if path.count("/") == 1 and path not in known:
+                others[path].append(cores)
+    result["others"] = sorted(((mean(v), k) for k, v in others.items()), reverse=True)[:3]
+    nodes = sum(result[n] or 0 for n in ("control-plane", "worker", "worker2"))
+    if result["host_cores"] is not None:
+        result["rest"] = result["host_cores"] - nodes - (result["k6"] or 0)
+    return result
+
+
+def top_pods(pressure, start, pods, seconds=10, count=10):
+    """The pods that used the most CPU in the first seconds after start: (mean cores, mean CPU some, name, node)."""
+    cores, some = defaultdict(list), defaultdict(list)
+    for p in pressure:
+        if start <= p["t"] < start + seconds:
+            for uid, (u, s) in (p.get("pods") or {}).items():
+                cores[uid].append(u)
+                some[uid].append(s)
+    rows = []
+    for uid, values in cores.items():
+        pod = pods.get(uid) or {}
+        rows.append((mean(values) or 0, mean(some[uid]), "%s/%s" % (pod.get("ns"), pod.get("name") or uid[:8]),
+                     pod.get("node")))
+    return sorted(rows, reverse=True)[:count]
+
+
 def main():
     out = sys.argv[1]
     os.makedirs(os.path.join(out, "analysis"), exist_ok=True)
@@ -481,6 +555,19 @@ def main():
     pressure, pressure_config = read_pressure(out)
     pg = read_pg(out)
     load_start = meta["load_start"]
+    ncpu = None
+    runner_text = "\n".join(lines(os.path.join(out, "runner.txt")))
+    m = re.search(r"CPUs: (\d+)", runner_text)
+    if m:
+        ncpu = int(m.group(1))
+    # The runner's cgroups of the kind nodes (from the sampler's configuration) and of k6's container.
+    node_cgroups = [os.path.relpath(path, "/sys/fs/cgroup")
+                    for path in ((pressure_config or {}).get("nodes") or {}).values() if path]
+    k6_cgroup = None
+    for line in lines(os.path.join(out, "containers.txt")):
+        container_id, _, name = line.partition(" ")
+        if name.strip() == "exp-drain-258-k6":
+            k6_cgroup = "system.slice/docker-%s.scope" % container_id
 
     def rel(t):
         return None if t is None else t - load_start
@@ -604,6 +691,23 @@ def main():
         unhealthy = [e for e in events if start <= e["t"] < end and e.get("reason") == "Unhealthy"
                      and e.get("type") != "DELETED"]
         w["unhealthy"] = sorted(set(short(e.get("name")) for e in unhealthy))
+        some = [p.get("host_cpu_some") for p in ps]
+        w["host_cpu_some_mean"] = mean(some)
+        w["host_cpu_some_streak"] = streak(ps, "host_cpu_some", 0.9)
+        # H6: connections whose set-up took a second or more; H5: totals near 5 s or 10 s; the gateway's wait for
+        # Catalog beyond Catalog's own time (a connection to set up, a name to resolve).
+        w["connecting_max"] = maximum([r.get("connecting") for r in rs])
+        w["connecting_over_900"] = sum(1 for r in rs if (r.get("connecting") or 0) >= 900)
+        w["near_5_or_10_s"] = sum(1 for r in slow if 4900 <= r["total"] < 5500 or 9900 <= r["total"] < 10500)
+        outside = []
+        for r in rs:
+            g, c = gateway.get(r.get("trace") or ""), catalog.get(r.get("trace") or "")
+            if g and c and g.get("proxying") and g.get("received") and c.get("elapsed") is not None:
+                outside.append((g["received"] - g["proxying"]) * 1000 - c["elapsed"])
+        w["gateway_wait_beyond_catalog_max"] = maximum(outside)
+        w["first10"] = first_seconds(pressure, start, ncpu, k6_cgroup, node_cgroups)
+        if label.startswith("8 drain"):
+            w["top_pods"] = top_pods(pressure, start, pods)
         table.append(w)
 
     print("### The load, per window (a request belongs to the window it started in)")
@@ -651,17 +755,48 @@ def main():
     print()
     print("Stall fractions are PSI \"some\" (the share of the second in which some task waited); cores are CPU used.")
     print()
-    print("| Window | Runner CPU some | busy | steal | mem some | io some | worker pods CPU some / cores | worker2 pods CPU some / cores | gateway pod cores / some | catalog pod cores / some | proxy cores / some | /health/ready max ms | Unhealthy | pg active / backends | s all active |")
+    print("| Window | Runner CPU some max / mean / s at 0.9+ in a row | busy | steal | mem some | io some | worker pods CPU some / cores | worker2 pods CPU some / cores | gateway pod cores / some | catalog pod cores / some | proxy cores / some | /health/ready max ms | Unhealthy | pg active / backends | s all active |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for w in table:
-        print("| %s | %s | %s | %s | %s | %s | %s / %s | %s / %s | %s / %s | %s / %s | %s / %s | %s | %s | %s / %s | %d |" % (
-            w["window"], fmt(w["host_cpu_some"], 2), fmt(w["host_busy"], 2), fmt(w["host_steal"], 2),
+        print("| %s | %s / %s / %d | %s | %s | %s | %s | %s / %s | %s / %s | %s / %s | %s / %s | %s / %s | %s | %s | %s / %s | %d |" % (
+            w["window"], fmt(w["host_cpu_some"], 2), fmt(w["host_cpu_some_mean"], 2), w["host_cpu_some_streak"],
+            fmt(w["host_busy"], 2), fmt(w["host_steal"], 2),
             fmt(w["host_mem_some"], 2), fmt(w["host_io_some"], 2), fmt(w["worker_cpu_some"], 2),
             fmt(w["worker_cores"], 2), fmt(w["worker2_cpu_some"], 2), fmt(w["worker2_cores"], 2),
             fmt(w["gateway_pod_cores"], 2), fmt(w["gateway_pod_cpu_some"], 2), fmt(w["catalog_pod_cores"], 2),
             fmt(w["catalog_pod_cpu_some"], 2), fmt(w["proxy_pod_cores"], 2), fmt(w["proxy_pod_cpu_some"], 2),
             fmt(w["probe_max_ms"]), ", ".join(w["unhealthy"]) or "-", fmt(w["pg_active_max"]),
             fmt(w["pg_backends_max"]), w["pg_seconds_all_active"]))
+    print()
+
+    print("### Who used the CPU in the first 10 s after each eviction (mean cores; the runner has %s)" % (ncpu or "?"))
+    print()
+    print("| Window | Runner busy | Runner CPU some | control plane node (pods) | worker (pods) | worker2 (pods) | k6 | rest of the runner | inside the nodes, outside pods | the runner's other cgroups |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for w in table:
+        f = w["first10"]
+        inside = "; ".join("%s: %s" % (node, ", ".join("%s %.2f" % (k, v) for v, k in f[node + "_system"]))
+                           for node in ("control-plane", "worker", "worker2") if f[node + "_system"])
+        print("| %s | %s | %s | %s (%s) | %s (%s) | %s (%s) | %s | %s | %s | %s |" % (
+            w["window"], fmt(f["host_cores"], 2), fmt(f["host_cpu_some"], 2), fmt(f["control-plane"], 2),
+            fmt(f["control-plane_pods"], 2), fmt(f["worker"], 2), fmt(f["worker_pods"], 2), fmt(f["worker2"], 2),
+            fmt(f["worker2_pods"], 2), fmt(f["k6"], 2), fmt(f.get("rest"), 2), inside or "-",
+            ", ".join("%s %.2f" % (k, v) for v, k in f["others"]) or "-"))
+    print()
+    for w in table:
+        if w.get("top_pods"):
+            print("Pods that used the most CPU in the first 10 s of the window \"%s\" (mean cores, mean CPU some, node): %s."
+                  % (w["window"], "; ".join("%s %.2f, %s, %s" % (name, c, fmt(s, 2), node)
+                                             for c, s, name, node in w["top_pods"])))
+            print()
+
+    print("### Signs of a timer (H5) or of held first packets (H6), per window")
+    print()
+    print("| Window | k6 connecting max ms | requests with connecting of 900 ms or more | over 1 s and within 4.9-5.5 s or 9.9-10.5 s | the gateway's wait for Catalog beyond Catalog's own time, max ms |")
+    print("|---|---|---|---|---|")
+    for w in table:
+        print("| %s | %s | %d | %d | %s |" % (w["window"], fmt(w["connecting_max"]), w["connecting_over_900"],
+                                            w["near_5_or_10_s"], fmt(w["gateway_wait_beyond_catalog_max"])))
     print()
 
     missing = []

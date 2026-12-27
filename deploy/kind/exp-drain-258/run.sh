@@ -53,6 +53,7 @@ record_pods() {
     while [[ ! -e "$out/stop" ]]; do
         k get pods -A --watch --output-watch-events -o json 2>> "$out/watch/pods.err" | jq -c --unbuffered '
             {t: now, type, ns: .object.metadata.namespace, pod: .object.metadata.name, uid: .object.metadata.uid,
+             hash: .object.metadata.annotations["kubernetes.io/config.hash"],
              node: .object.spec.nodeName, ip: .object.status.podIP, phase: .object.status.phase,
              owner: ((.object.metadata.ownerReferences // [])[0] | if . == null then null else "\(.kind)/\(.name)" end),
              created: .object.metadata.creationTimestamp, deleting: .object.metadata.deletionTimestamp,
@@ -341,6 +342,9 @@ docker run --rm --name "$k6_container" --network host \
     > "$out/k6/k6.txt" 2>&1 &
 k6_pid=$!
 mark "k6 started"
+sleep 2
+# Which docker scope in pressure.jsonl is which container (k6, the nodes, the registry).
+docker ps --no-trunc --format '{{.ID}} {{.Names}}' > "$out/containers.txt"
 
 # 30 s of a still cluster first, so each step has a baseline to compare with.
 next_step=$(( load_started + 30 ))

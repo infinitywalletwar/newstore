@@ -9,7 +9,9 @@ What it reads, all cumulative counters that the analysis turns into per-second r
   /proc/stat (jiffies), /proc/loadavg;
 - each node: its container's cgroup, and the cgroup the kubelet puts every pod under (kubepods): cpu.pressure,
   memory.pressure, io.pressure, cpu.stat (usage, nr_throttled, throttled_usec), memory.current and memory.max;
-- each pod's cgroup under it: cpu.stat and cpu.pressure, keyed by the pod's UID (taken from the directory's name).
+- each pod's cgroup under it: cpu.stat and cpu.pressure, keyed by the pod's UID (taken from the directory's name);
+- the CPU used by every cgroup two levels deep on the runner (k6's container, dockerd, the runner's own processes) and
+  inside each node outside its pods (kubelet, containerd), so the analysis can say who used the CPU.
 """
 import json
 import os
@@ -80,7 +82,8 @@ def find_kubepods(root):
     return None
 
 
-POD_DIR = re.compile(r"pod([0-9a-f_\-]{36})(\.slice)?$")
+# A pod's UID (36 characters), or a static pod's config hash (32 hex digits) for the control plane's own pods.
+POD_DIR = re.compile(r"pod([0-9a-f_\-]{32,36})(\.slice)?$")
 
 
 def pod_dirs(kubepods):
@@ -98,6 +101,26 @@ def pod_dirs(kubepods):
                     found[match.group(1).replace("_", "-")] = entry.path
     except OSError:
         pass
+    return found
+
+
+def usage_tree(root, skip=None):
+    """{relative path: usage_usec} of every cgroup one and two levels under root; skip (a directory) is left out."""
+    found = {}
+    directories = []
+    try:
+        for first in os.scandir(root):
+            if first.is_dir():
+                directories.append(first.path)
+                directories.extend(e.path for e in os.scandir(first.path) if e.is_dir())
+    except OSError:
+        pass
+    for path in directories:
+        if skip and (path == skip or path.startswith(skip + os.sep)):
+            continue
+        stat = keyed(os.path.join(path, "cpu.stat"))
+        if isinstance(stat, dict) and "usage_usec" in stat:
+            found[os.path.relpath(path, root)] = stat["usage_usec"]
     return found
 
 
@@ -129,13 +152,14 @@ def main():
                 "io": psi("/proc/pressure/io"),
                 "stat": [int(v) for v in (read("/proc/stat") or "cpu 0").splitlines()[0].split()[1:]],
                 "loadavg": (read("/proc/loadavg") or "").split()[:3],
+                "cgroups": usage_tree("/sys/fs/cgroup"),
             },
             "nodes": {},
         }
         for name, root in nodes.items():
             if kubepods.get(name) is None:
                 kubepods[name] = find_kubepods(root)
-            node = {"node": cgroup(root)}
+            node = {"node": cgroup(root), "cgroups": usage_tree(root, kubepods.get(name))}
             if kubepods[name]:
                 node["kubepods"] = cgroup(kubepods[name])
                 node["pods"] = {
