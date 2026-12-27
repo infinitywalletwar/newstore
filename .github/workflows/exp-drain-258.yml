@@ -1,12 +1,13 @@
 name: exp-drain-258
-# Experiment 1 of issue #258 (why searches stall while a worker is drained). It lives on the branch exp/drain-258 only:
+# Experiments of issue #258 (why searches stall while a worker is drained). They live on the branch exp/drain-258 only:
 # the branch is never merged and never becomes a pull request, so this workflow never reaches main. A push to the
 # branch starts it; nothing else does.
 #
-# Three fresh clusters at once (the earlier measurements varied from 3.8 to 13.65 s, so one cluster says little), each
-# with the same kind-up as the other kind jobs and --values load, then deploy/kind/exp-drain-258/run.sh: one steady load
-# of rollout.js's searches with one eviction at a time, everything recorded. The raw files are the artifact
-# exp-drain-258-cluster-<n>; the per-step table is the job's summary.
+# Experiment 2: three arms, each on three fresh clusters at once (nine jobs), each with the same kind-up as the other
+# kind jobs and --values load, then deploy/kind/exp-drain-258/run.sh with EXP_ARM: a 45 s baseline under rollout.js's
+# searches, then the drain of newstore-worker2 by arm (control: unchanged; held: the replacements kept from starting;
+# pool: Catalog's PostgreSQL pool at 8 for the run), everything recorded. Experiment 1 ran on commits 703668f and
+# c98a120 (EXP_ARM unset). The raw files are the artifact exp2-<arm>-<cluster>; the tables are the job's summary.
 on:
   push:
     branches: [exp/drain-258]
@@ -18,32 +19,37 @@ concurrency:
 jobs:
   experiment:
     runs-on: ubuntu-24.04
-    # kind-up takes 13 to 18 minutes (AGENTS.md), the experiment about 16 (12 of load, the request logging's rollout
-    # before it, the collection after it).
-    timeout-minutes: 55
+    # kind-up takes 13 to 18 minutes (AGENTS.md); the experiment about 12 (7 of load, the request logging's rollout
+    # before it, waiting for every Deployment after the uncordon, the collection after it).
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
+        arm: [control, held, pool]
         cluster: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: tcpdump for the packet captures
+        run: command -v tcpdump || { sudo apt-get update -q && sudo apt-get install -y -q tcpdump; }; tcpdump --version
       - uses: ./.github/actions/kind-up
         with:
           values: load
-      - name: One load, one eviction at a time
+      - name: The drain, arm ${{ matrix.arm }}
         env:
+          EXP_ARM: ${{ matrix.arm }}
           EXP_CLUSTER: ${{ matrix.cluster }}
         run: deploy/kind/exp-drain-258/run.sh "$RUNNER_TEMP/exp"
-      - name: The per-step table
+      - name: The tables
         if: always()
         run: |
           python3 deploy/kind/exp-drain-258/analyze.py "$RUNNER_TEMP/exp" > "$RUNNER_TEMP/exp/table.md"
+          python3 deploy/kind/exp-drain-258/analyze2.py "$RUNNER_TEMP/exp" >> "$RUNNER_TEMP/exp/table.md"
           cat "$RUNNER_TEMP/exp/table.md" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the raw files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: exp-drain-258-cluster-${{ matrix.cluster }}
+          name: exp2-${{ matrix.arm }}-${{ matrix.cluster }}
           path: ${{ runner.temp }}/exp
           if-no-files-found: warn
       - name: Show the cluster
