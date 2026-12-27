@@ -73,13 +73,14 @@ mkdir -p "$schema_cache"
 # that is not JSON (an error page sent with 200) makes that run count the kind as skipped, as if it had no schema, and
 # every later read of the file fails with a parse error. So a file that is not a JSON object is removed at once, and the
 # run that wrote it counts as one that could not fetch a schema. kubeconform never overwrites a file, so each file needs
-# one look; the good ones are listed here.
+# one look; the good ones are listed here. Only kubeconform's own files are touched: it names each one by the SHA-256 of
+# its URL in hex (pkg/cache/ondisk.go), and KUBECONFORM_CACHE may name a folder that holds other files too.
 checked_schemas="$work/checked-schemas.txt"
 : > "$checked_schemas"
-drop_bad_schemas() { # removes each file not looked at yet that is not a JSON object; prints how many it removed
+drop_bad_schemas() { # removes each of kubeconform's files not looked at yet that is not a JSON object; prints how many
   local file removed=0
   for file in "$schema_cache"/*; do
-    [[ -f "$file" ]] || continue
+    [[ -f "$file" && "${file##*/}" =~ ^[0-9a-f]{64}$ ]] || continue
     grep -qxF "${file##*/}" "$checked_schemas" && continue
     if jq -e 'type == "object"' "$file" > /dev/null 2>&1; then
       echo "${file##*/}" >> "$checked_schemas"
@@ -112,12 +113,12 @@ fetch_failures() { # <report.json>: one line per schema kubeconform could not fe
     | "\(.kind)/\(.name): \(.msg | sub(": .*"; ""))"' "$1"
 }
 
-worth_another_attempt() { # <report.json> <files removed>: no invalid object, and no report, a removed file or only fetch failures
+worth_another_attempt() { # <report.json> <files removed>: no report, or every problem a schema it could not fetch and one at least
   has_report "$1" || return 0
   jq -e --arg fetch "$fetch_failure" --argjson removed "$2" '
     [.resources[]? | select(.status == "statusInvalid" or .status == "statusError")] as $problems
-    | all($problems[]; .status != "statusInvalid")
-      and ($removed > 0 or (($problems | length) > 0 and all($problems[]; .msg | test($fetch))))' "$1" > /dev/null
+    | all($problems[]; .status == "statusError" and (.msg | test($fetch)))
+      and ($removed > 0 or ($problems | length) > 0)' "$1" > /dev/null
 }
 
 validate() { # <rendered.yaml>: kubeconform, again while it cannot fetch a schema; then the kinds it could not check
