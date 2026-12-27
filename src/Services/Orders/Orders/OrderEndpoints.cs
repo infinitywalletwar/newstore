@@ -69,10 +69,7 @@ public static class OrderEndpoints
         {
             if (rejected.Type != Problems.Type("already-holding"))
             {
-                // Sold out, sale ended, no such edition: the buyer sees Inventory's answer, and no order is kept. A buyer who holds a
-                // reservation an earlier Buy lost is told sold-out here too when the edition has no copy left at this retry, whichever
-                // copy it took: a reserve that takes no copy never meets the (edition, buyer) index. Issue #326 is to change that
-                // answer in Inventory (ADR 0017, amendment of 2026-12, "What it does not cover yet").
+                // Sold out, sale ended, no such edition: the buyer sees Inventory's answer, and no order is kept.
                 return Problems.Passed(rejected.StatusCode, rejected.Type, rejected.Title);
             }
 
