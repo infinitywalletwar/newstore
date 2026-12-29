@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using NewStore.Community.Videos;
 using NewStore.Community.Views;
 
 namespace NewStore.Community.Tests;
@@ -188,6 +189,106 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
     }
 
     /// <summary>
+    /// The cleanup (the owner's 24 hours, ADR 0041): a pass that applies a batch deletes the ids applied more than
+    /// <see cref="ViewFlush.FlushIdRetention"/> before it, and keeps the rest. The two rows are written as if earlier passes had
+    /// applied them, one on each side of the limit.
+    /// </summary>
+    [Fact]
+    public async Task Flush_ids_applied_more_than_24_hours_ago_are_deleted_and_the_rest_kept()
+    {
+        var tickAt = factory.Clock.GetUtcNow() + ViewsAppFactory.Interval;
+        var (old, recent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await InsertFlushAsync(old, tickAt - ViewFlush.FlushIdRetention - TimeSpan.FromSeconds(1));
+        await InsertFlushAsync(recent, tickAt - ViewFlush.FlushIdRetention + TimeSpan.FromSeconds(1));
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 1);
+        var batch = await BufferIdAsync();
+
+        Assert.Equal(tickAt, await TickAsync());
+
+        Assert.Equal(new[] { batch, recent }.Order(), (await FlushIdsAsync([old, recent, batch])).Order());
+        Assert.Equal(1, await ViewsAsync(video));
+
+        // The row is a second inside the limit, so the next applied batch would delete it: in another test of this class, which
+        // counts the table's rows.
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync($"DELETE FROM view_flushes WHERE id = {recent}", Ct));
+    }
+
+    /// <summary>
+    /// A buffer's id is made by its first view, so a batch that waited a day in Redis (PostgreSQL was down) carries an id from a
+    /// day ago. Its row is as old as its flush, not as its id: the pass that applies it keeps it, and the same buffer brought back
+    /// from a Redis snapshot afterwards is still found and not counted twice. A cleanup that read the age from the id (a version 7
+    /// GUID holds the time it was made) would delete the row in the pass that wrote it.
+    /// </summary>
+    [Fact]
+    public async Task A_batch_whose_id_is_older_than_24_hours_is_kept_after_its_flush()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 2);
+        var dayOld = Guid.CreateVersion7(factory.Clock.GetUtcNow() - ViewFlush.FlushIdRetention - TimeSpan.FromHours(1));
+        await factory.Redis().HashSetAsync("views:pending", "id", dayOld.ToString());
+        var snapshot = await factory.Redis().KeyDumpAsync("views:pending");
+        Assert.NotNull(snapshot);
+
+        await TickAsync();
+        Assert.Equal([dayOld], await FlushIdsAsync([dayOld]));
+
+        await factory.Redis().KeyRestoreAsync("views:pending", snapshot);
+        await TickAsync();
+
+        Assert.Equal(2, await ViewsAsync(video));
+        Assert.False(await BufferHoldsAnythingAsync());
+    }
+
+    /// <summary>
+    /// The pass claims its batch before it cleans. A batch that is still in Redis when its row passes 24 hours, because Redis was
+    /// out of reach meanwhile and every pass failed at its take, comes back to the next pass that reaches it: the claim finds the
+    /// row and the pass only clears the batch, cleaning nothing. The test ages the row by hand instead of moving the clock a day,
+    /// which would also cross into another day for the other tests of the class. A pass that cleaned before its claim would delete
+    /// the row first and count the batch again.
+    /// </summary>
+    [Fact]
+    public async Task A_batch_that_comes_back_after_its_id_is_24_hours_old_is_found_before_the_cleanup()
+    {
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, video, 3);
+        var batch = await BufferIdAsync();
+        var snapshot = await factory.Redis().KeyDumpAsync("views:pending");
+        Assert.NotNull(snapshot);
+        await TickAsync();
+        await factory.QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE view_flushes SET flushed_at = flushed_at - {ViewFlush.FlushIdRetention + TimeSpan.FromHours(1)} WHERE id = {batch}", Ct));
+
+        await factory.Redis().KeyRestoreAsync("views:pending", snapshot);
+        await TickAsync();
+
+        Assert.Equal(3, await ViewsAsync(video));
+        Assert.False(await BufferHoldsAnythingAsync());
+        Assert.Equal([batch], await FlushIdsAsync([batch]));
+
+        // The next batch that is applied cleans it, now that Redis no longer holds the batch.
+        await PostViewsAsync(client, video, 1);
+        await TickAsync();
+
+        Assert.Empty(await FlushIdsAsync([batch]));
+        Assert.Equal(4, await ViewsAsync(video));
+    }
+
+    /// <summary>A row of <c>view_flushes</c>, as a pass at <paramref name="flushedAt"/> would have left it.</summary>
+    private Task<int> InsertFlushAsync(Guid id, DateTimeOffset flushedAt) =>
+        factory.QueryAsync(db => db.Database.ExecuteSqlAsync($"INSERT INTO view_flushes (id, flushed_at) VALUES ({id}, {flushedAt})", Ct));
+
+    /// <summary>Which of <paramref name="ids"/> <c>view_flushes</c> holds.</summary>
+    private Task<List<Guid>> FlushIdsAsync(Guid[] ids) =>
+        factory.QueryAsync(db => db.ViewFlushes.Where(f => ids.Contains(f.Id)).Select(f => f.Id).ToListAsync(Ct));
+
+    /// <summary>The flush id of <c>views:pending</c>, set by the view that made it.</summary>
+    private async Task<Guid> BufferIdAsync() => Guid.Parse((string)(await factory.Redis().HashGetAsync("views:pending", "id"))!);
+
+    /// <summary>
     /// The lock order of the counters (A5): every writer takes a video's <c>video_stats</c> row before its
     /// <c>video_daily_stats</c> row. A like of the middle video is stopped between the two, holding its <c>video_stats</c> row;
     /// the flush of all three then waits for that row. A flush that took the day rows first would hold the one the like needs
@@ -230,9 +331,11 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
     /// The rule for every writer of many counter rows is ascending <c>video_id</c> (ADR 0041). A total that a like creates while a
     /// pass runs must not make the pass lock out of order. Two videos, <c>low</c> &lt; <c>high</c> in PostgreSQL's uuid order:
     /// <c>high</c> has a total, <c>low</c> has none. The pass is held just before it writes the totals, after its ordered lock. A
-    /// like of <c>low</c> then tries to create that total, and a transaction that keeps the rule (A8's publisher will) locks both
-    /// totals in ascending order and waits for <c>high</c>. Then the pass goes on. A pass that locked only the totals that existed
-    /// when it took its lock would now need <c>low</c>, which that transaction holds: a cycle, and PostgreSQL aborts one of them.
+    /// like of <c>low</c> then tries to create that total, and a transaction that keeps the rule (the stats publisher does) locks
+    /// the totals it can see in ascending order: only <c>high</c>, because <c>low</c> is still the pass's uncommitted row; it waits
+    /// for <c>high</c>. Then the pass goes on. A pass that locked only the totals that existed when it took its lock would let the
+    /// like create <c>low</c>; the ordered transaction would lock <c>low</c> and wait for <c>high</c>, and the pass would then need
+    /// <c>low</c>: a cycle, and PostgreSQL aborts one of them.
     /// </summary>
     [Fact]
     public async Task A_total_created_during_the_flush_does_not_break_its_lock_order()
@@ -272,6 +375,73 @@ public sealed class ViewFlushTests(ViewsAppFactory factory) : IClassFixture<View
         Assert.Equal(1, (await factory.StatsAsync(low))!.Likes);
         Assert.Equal(errorsBefore, ErrorCount());
     }
+
+    /// <summary>
+    /// The rule for a writer that creates counter rows (ADR 0041): it inserts them in ascending <c>video_id</c>,
+    /// <c>ON CONFLICT DO NOTHING</c>, before its ordered lock, as the flush does. Two public videos without a total,
+    /// <c>low</c> &lt; <c>high</c>, stored <c>high</c> first, so a plan that reads <c>videos</c> in the order the rows are stored
+    /// hands the flush <c>high</c> before <c>low</c>. A writer that keeps the rule creates <c>low</c> and waits; the flush of both
+    /// then waits for that row. The writer then creates <c>high</c> and commits. A flush that inserted in the order it read would
+    /// hold its new <c>high</c> while it waits for <c>low</c>, and the writer would wait for <c>high</c>: a cycle, and PostgreSQL
+    /// aborts one of the two.
+    /// </summary>
+    [Fact]
+    public async Task A_writer_that_creates_totals_in_order_beside_the_flush_does_not_deadlock()
+    {
+        var (low, high) = OrderedPair();
+        await PublicVideoAsync(high);
+        await PublicVideoAsync(low);
+        using var client = factory.CreateClient();
+        await PostViewsAsync(client, low, 1);
+        await PostViewsAsync(client, high, 1);
+        var errorsBefore = ErrorCount();
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<CommunityDbContext>();
+            await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+            await CreateTotalAsync(db, low);
+            factory.Clock.Advance(ViewsAppFactory.Interval);
+            await EventuallyAsync(async () => await LockWaitsAsync() > 0, "the flush waits for the writer's new row");
+            await CreateTotalAsync(db, high).WaitAsync(s_limit, Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        await WaitForTickAsync(factory.Clock.GetUtcNow(), factory.Services);
+        Assert.Equal((1L, 1L), (await ViewsAsync(low), await ViewsAsync(high)));
+        Assert.Equal(errorsBefore, ErrorCount());
+    }
+
+    /// <summary>Two new ids, the lower first in PostgreSQL's uuid order, which compares byte by byte as their lower-case text does.</summary>
+    private static (Guid Low, Guid High) OrderedPair()
+    {
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        return string.CompareOrdinal(a.ToString(), b.ToString()) < 0 ? (a, b) : (b, a);
+    }
+
+    /// <summary>A public video in Community's copy with the given id, written as the snapshot handler writes one.</summary>
+    private Task<int> PublicVideoAsync(Guid id) =>
+        factory.QueryAsync(db =>
+        {
+            db.Videos.Add(new Video
+            {
+                VideoId = id,
+                ChannelId = Guid.NewGuid(),
+                CreatorId = Guid.NewGuid(),
+                Title = "A video",
+                DurationSeconds = 60,
+                Status = "Published",
+                Visibility = "Public",
+                CommentsEnabled = true,
+                PublishedAt = factory.Clock.GetUtcNow(),
+                Version = 1,
+            });
+            return db.SaveChangesAsync(Ct);
+        });
+
+    /// <summary>What a writer that creates a total does first: the row with every counter at 0, or nothing when it exists.</summary>
+    private static Task<int> CreateTotalAsync(CommunityDbContext db, Guid videoId) =>
+        db.Database.ExecuteSqlAsync($"INSERT INTO video_stats (video_id) VALUES ({videoId}) ON CONFLICT (video_id) DO NOTHING", Ct);
 
     /// <summary>A transaction that keeps the rule: it locks the videos' totals in ascending <c>video_id</c>, then commits.</summary>
     private async Task LockTotalsInOrderAsync(Guid[] videoIds)
