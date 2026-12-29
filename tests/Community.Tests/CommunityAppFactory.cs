@@ -15,7 +15,8 @@ namespace NewStore.Community.Tests;
 /// <summary>
 /// Community on its own database, migrated before the host starts, with the assembly's Kafka and a Redis container of its own.
 /// A class fixture: each test class that asks for it gets one app, one database and one Redis. A test that stops Redis makes a
-/// factory of its own, so that it stops only the container it started. <see cref="ViewsAppFactory"/> adds a clock the test moves.
+/// factory of its own, so that it stops only the container it started. <see cref="ViewsAppFactory"/> adds a clock the test moves,
+/// and <see cref="StatsAppFactory"/> the stats publisher.
 /// </summary>
 public class CommunityAppFactory(PostgresServer postgres, KafkaServer kafka) : NewStoreAppFactory<Program>, IAsyncLifetime
 {
@@ -28,15 +29,21 @@ public class CommunityAppFactory(PostgresServer postgres, KafkaServer kafka) : N
     /// </summary>
     public LogCapture Logs { get; } = new();
 
-    public async ValueTask InitializeAsync()
+    public virtual async ValueTask InitializeAsync()
     {
         var ct = TestContext.Current.CancellationToken;
         Settings["ConnectionStrings:Community"] = await postgres.CreateDatabaseAsync("community", ct);
         await Redis.StartAsync(ct);
         Settings["ConnectionStrings:Redis"] = Redis.GetConnectionString();
         this.UseKafka(kafka);
+        // The stats publisher clears changed_at, which the writers' tests read right after a write, so here its pass is due only
+        // after 30 days, which no test reaches. StatsAppFactory runs it as configured.
+        Settings[StatsPublishIntervalKey] = "30.00:00:00";
         MigrateBeforeStart<CommunityDbContext>();
     }
+
+    /// <summary><c>Community:Stats:PublishInterval</c>.</summary>
+    protected const string StatsPublishIntervalKey = "Community:Stats:PublishInterval";
 
     /// <summary>
     /// A new video in Community's copy, as Catalog's snapshot of it reads: public unless the test says otherwise. Produced to the

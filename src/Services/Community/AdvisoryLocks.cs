@@ -13,4 +13,7 @@ internal static class AdvisoryLocks
 
     /// <summary>One view flush at a time across copies; the second key is always 0 (<c>ViewFlush</c>).</summary>
     public const int ViewFlush = 2;
+
+    /// <summary>One stats pass at a time across copies; the second key is always 0 (<c>StatsPublisher</c>).</summary>
+    public const int StatsPublisher = 3;
 }

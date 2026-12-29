@@ -11,7 +11,7 @@ namespace NewStore.Community;
 
 /// <summary>
 /// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions, the subscriptions,
-/// their counters and the applied view flushes so far; each feature adds its tables.
+/// their counters, the applied view flushes and the stats pass's day so far; each feature adds its tables.
 /// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
@@ -32,6 +32,8 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
     public DbSet<ChannelDailyStats> ChannelDailyStats => Set<ChannelDailyStats>();
 
     public DbSet<ViewFlushRow> ViewFlushes => Set<ViewFlushRow>();
+
+    public DbSet<StatsWindow> StatsWindows => Set<StatsWindow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -99,7 +101,16 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
             daily.Property(d => d.SubscribersLost).HasDefaultValue(0L);
         });
 
-        // The id comes from the pass that took the batch, so the database makes none.
-        modelBuilder.Entity<ViewFlushRow>(flush => flush.Property(f => f.Id).ValueGeneratedNever());
+        modelBuilder.Entity<ViewFlushRow>(flush =>
+        {
+            // The id comes from the buffer the batch was made from, so the database makes none.
+            flush.Property(f => f.Id).ValueGeneratedNever();
+            // The flush's cleanup deletes by age (ViewFlush.FlushIdRetention): a range of this index, the rows that passed the
+            // limit since the last applied batch.
+            flush.HasIndex(f => f.FlushedAt);
+        });
+
+        // One row, written by the stats pass under its advisory lock.
+        modelBuilder.Entity<StatsWindow>(window => window.Property(w => w.Id).ValueGeneratedNever());
     }
 }
