@@ -476,17 +476,17 @@ Issue #281. Lanes M, then C. **Two pull requests**, each within M: part 1 (`phas
 
 Implement. Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): stats snapshots of videos and channels, at most once a second`. **ADR 0040, "Counts reach Catalog as a snapshot; the viewer's own state is asked for separately":** the design's three options with their request counts, and why `GET /videos/{id}/me` is a call of its own.
 
-- [ ] **Step 2 (part 2): The first test is the sort at 100,000 videos (design, "not proven" row 5)**
+- [x] **Step 2 (part 2): The first test is the sort at 100,000 videos (design, "not proven" row 5)**
 
 `PopularSortTests.Sorting_by_popular_does_not_sort_every_stats_row_at_100_000_videos`: insert 100,000 published videos and their stats rows with `generate_series`, then `EXPLAIN (ANALYZE, FORMAT JSON)` the query behind `GET /videos?sort=popular&page=1&pageSize=20`. The design asks for this sort "without a slow query" at the existing page size. First run it with no new index and copy the plan and its time into the pull request. The assertion: the plan does not sort every row of `video_stats` to answer one page. If it does, apply the design's first fallback, an index on `video_stats (views_last_7_days DESC, video_id DESC)`, and run again. If it still sorts every row, **stop** and reply NEEDS_CONTEXT with both plans: the second fallback (a materialised "popular" list refreshed by the pass) is the owner's call. The count behind `total` (`VideoQueries.cs:118`) is today's cost and is not part of this assertion; write its time next to the other.
 
-- [ ] **Step 3 (part 2): Failing tests for the handlers and the card**
+- [x] **Step 3 (part 2): Failing tests for the handlers and the card**
 
 `StatsTests`: `Stats_reach_the_card_and_the_video_page`; `An_older_stats_snapshot_changes_nothing`; `Stats_for_an_unknown_video_are_stored` (Review Focus 5); `A_video_without_stats_shows_zeros` (Review Focus 5); `Rating_is_null_until_someone_rates`; `The_video_page_shows_new_stats_without_waiting_for_the_cache`; `Subscribers_reach_the_channel_page_and_the_video_pages_channel`; `Popular_orders_by_the_last_seven_days_then_id`; `Popular_lists_only_videos_with_stats`; `No_sort_keeps_todays_order`; `An_unknown_sort_is_a_validation_problem`.
 
 Implement, registering `AddTopic(CommunityEvents.Topic, CommunityEvents.Partitions)` and the two handlers. Expected: `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): counts on cards and channels, and the popular order`.
 
-- [ ] **Step 4: Pull requests**
+- [x] **Step 4: Pull requests**
 
 Walkthrough (in each part, its half): a sequence diagram from a like to the number on a card: the transaction, `changed_at`, the pass, the outbox, the topic, Catalog's upsert, the cache tag. How stale a count can be, added up from the intervals. Interview questions: "Two services need each other's data and may not call each other. What are the options?"; "Why publish at most once a second instead of on every like?"; "How do you sort by a number another service owns?"
 
