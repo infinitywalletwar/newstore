@@ -7,8 +7,8 @@ using Confluent.Kafka;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
+using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
-using NewStore.Catalog.Videos;
 using NewStore.Contracts.Inventory;
 using NewStore.Messaging;
 using NewStore.Messaging.Kafka;
@@ -47,12 +47,15 @@ public class EditionTests(SeededCatalogAppFactory factory) : IClassFixture<Seede
             .AsNoTracking().SingleOrDefaultAsync(e => e.Id == editionId, TestContext.Current.CancellationToken);
     }
 
-    /// <summary>The ids of the seeded videos, newest first.</summary>
+    /// <summary>
+    /// The ids of a seeded channel's videos, newest first. The video a test opens on a channel of its own is not among them, so
+    /// each test picks the same video whichever tests ran before it.
+    /// </summary>
     private async Task<Guid[]> VideoIdsAsync()
     {
         using var client = factory.CreateClient();
-        var page = await client.GetFromJsonAsync<PagedResult<VideoSummary>>("/videos?pageSize=5", TestContext.Current.CancellationToken);
-        return [.. page!.Items.Select(v => v.Id)];
+        var page = await client.GetFromJsonAsync<ChannelPage>("/channels/orbital-kitchen?pageSize=5", TestContext.Current.CancellationToken);
+        return [.. page!.Videos.Items.Select(v => v.Id)];
     }
 
     [Fact]
@@ -154,7 +157,11 @@ public class EditionTests(SeededCatalogAppFactory factory) : IClassFixture<Seede
     public async Task Snapshot_from_Kafka_reaches_the_endpoint()
     {
         var ct = TestContext.Current.CancellationToken;
-        var videoId = (await VideoIdsAsync())[2];
+        // A video only this app holds. Every Catalog app in the assembly reads the shared broker, and a seeded id is a video in
+        // each of their databases: an edition sent for one would go on sale in every other class's seeded catalog too.
+        var studio = await Studio.OpenAsync(factory);
+        var videoId = (await studio.AddVideoAsync("Sold through Kafka")).Id;
+        await Studio.PublishAsync(factory, videoId);
         var editionId = Guid.NewGuid();
         using var producer = new ProducerBuilder<string, string>(new ProducerConfig
         {

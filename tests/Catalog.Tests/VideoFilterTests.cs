@@ -178,7 +178,8 @@ public sealed class VideoFilterTests(SeededCatalogAppFactory factory) : IClassFi
         const string Combined = "?category=Education&format=Dvd&copiesLeftUnder=10";
         var word = Uri.EscapeDataString(match.Title.Split(' ')[0]);
 
-        // Only Education's first video is a DVD on sale with fewer than 10 copies; no other test sells an Education video.
+        // Only Education's first video is a DVD on sale with fewer than 10 copies. This class's other tests sell no Education video,
+        // and no test sends an event for a seeded id through the shared broker, which every app in the assembly reads.
         foreach (var query in new[] { Combined, Combined + "&onSale=true", Combined + "&sort=new", Combined + "&sort=scarce", Combined + $"&q={word}" })
         {
             var page = await ListAsync(client, query);
