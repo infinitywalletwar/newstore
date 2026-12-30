@@ -113,16 +113,25 @@ public static class VideoQueries
         })];
     }
 
-    /// <summary>A published video. A draft is not found: it is no one's page, its creator's included.</summary>
+    /// <summary>
+    /// A published video with its counts and its channel's subscribers, in one query. A draft is not found: it is no one's page,
+    /// its creator's included.
+    /// </summary>
     public static async Task<VideoDetails?> FindAsync(CatalogDbContext db, string mediaBaseUrl, Guid id, CancellationToken ct) =>
-        await (from v in db.Videos
-               join c in db.Channels on v.ChannelId equals c.Id
-               where v.Id == id && v.Status == VideoStatus.Published
-               select new VideoDetails(v.Id, v.Title, v.Description, v.DurationSeconds, v.PublishedAt!.Value,
-                   new ChannelRef(c.Id, c.Name, c.Slug),
-                   v.ThumbnailPath == null ? null : mediaBaseUrl + "/" + v.ThumbnailPath,
-                   v.PlaylistPath == null ? null : mediaBaseUrl + "/" + v.PlaylistPath,
-                   v.Category, v.Tags))
+        await (from r in Published(db)
+               where r.Video.Id == id
+               join cs in db.ChannelStats on r.Channel.Id equals cs.ChannelId into channelStats
+               from cs in channelStats.DefaultIfEmpty()
+               select new VideoDetails(
+                   r.Video.Id, r.Video.Title, r.Video.Description, r.Video.DurationSeconds, r.Video.PublishedAt!.Value,
+                   new VideoPageChannel(r.Channel.Id, r.Channel.Name, r.Channel.Slug, cs == null ? 0 : cs.Subscribers),
+                   r.Video.ThumbnailPath == null ? null : mediaBaseUrl + "/" + r.Video.ThumbnailPath,
+                   r.Video.PlaylistPath == null ? null : mediaBaseUrl + "/" + r.Video.PlaylistPath,
+                   r.Video.Category, r.Video.Tags,
+                   r.Stats == null ? 0 : r.Stats.Views,
+                   r.Stats == null ? 0 : r.Stats.Likes,
+                   r.Stats == null || r.Stats.RatingCount == 0 ? null : (double?)r.Stats.RatingSum / r.Stats.RatingCount,
+                   r.Stats == null ? 0 : r.Stats.RatingCount))
             .FirstOrDefaultAsync(ct);
 
     /// <summary>The videos of the channel <paramref name="creatorId"/> owns, of every status, newest created first.</summary>
@@ -189,16 +198,21 @@ public static class VideoQueries
         db.Editions.Where(e => e.EndedAt == null && e.CopiesLeft > 0);
 
     /// <summary>
-    /// The cards of the rows, in their order, without their editions. Picking the two editions in this projection made EF rank
-    /// every edition of the store with <c>ROW_NUMBER() OVER (PARTITION BY video_id ...)</c> on each page, so
-    /// <see cref="WithEditionsAsync"/> reads them for the page instead.
+    /// The cards of the rows, in their order, with their counts and without their editions. Picking the two editions in this
+    /// projection made EF rank every edition of the store with <c>ROW_NUMBER() OVER (PARTITION BY video_id ...)</c> on each page,
+    /// so <see cref="WithEditionsAsync"/> reads them for the page instead. The counts come from the row's own stats, one row
+    /// per video, so they cost no such ranking.
     /// </summary>
     private static IQueryable<VideoSummary> Cards(IQueryable<VideoRow> rows, string mediaBaseUrl) =>
         rows.Select(r => new VideoSummary(
             r.Video.Id, r.Video.Title, r.Video.DurationSeconds, r.Video.PublishedAt!.Value,
             new ChannelRef(r.Channel.Id, r.Channel.Name, r.Channel.Slug),
             r.Video.ThumbnailPath == null ? null : mediaBaseUrl + "/" + r.Video.ThumbnailPath,
-            r.Video.Category, null, null));
+            r.Video.Category, null, null,
+            r.Stats == null ? 0 : r.Stats.Views,
+            r.Stats == null ? 0 : r.Stats.Likes,
+            r.Stats == null || r.Stats.RatingCount == 0 ? null : (double?)r.Stats.RatingSum / r.Stats.RatingCount,
+            r.Stats == null ? 0 : r.Stats.RatingCount));
 
     private static EditionOnSale? OnCard(IEnumerable<EditionCopy> ordered) =>
         ordered.Select(e => new EditionOnSale(e.Format, e.Price, e.CopiesLeft)).FirstOrDefault();
