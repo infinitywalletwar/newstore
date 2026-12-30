@@ -25,8 +25,9 @@ jobs:
       - run: dotnet build NewStore.slnx -c Release --no-restore
       - name: Install FFmpeg for Media's tests
         # The runner is Ubuntu 24.04, so this is the same package as the worker image's (ADR 0020). The script tries the
-        # download up to 3 times, 90 s each, 10 s apart (#220). 6 minutes hold that and the install, and leave the tests
-        # their time: from 2026-12-24 to 12-30 the steps before took up to 139 s and the tests up to 314 s, of the job's 900.
+        # download up to 3 times, 90 s each, 10 s apart, and after one that ran out of time without the runner's first
+        # mirror (#220). 6 minutes hold that and the install, and leave the tests their time: from 2026-12-24 to 12-30
+        # the steps before took up to 139 s and the tests up to 314 s, of the job's 900.
         timeout-minutes: 6
         run: .github/scripts/install-ffmpeg.sh
       - run: dotnet test --solution NewStore.slnx -c Release --no-build

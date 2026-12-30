@@ -23,7 +23,8 @@ jobs:
           global-json-file: global.json
       - name: Install FFmpeg
         # The test makes its 1 GB sample with it. Ubuntu 24.04's package is the worker image's (ADR 0020). The script tries
-        # the download up to 3 times, 90 s each, 10 s apart (#220); 6 minutes hold that and the install, as in ci.yml.
+        # the download up to 3 times, 90 s each, 10 s apart, and after one that ran out of time without the runner's first
+        # mirror (#220); 6 minutes hold that and the install, as in ci.yml.
         timeout-minutes: 6
         run: .github/scripts/install-ffmpeg.sh
       - name: A 1 GB upload becomes playable
