@@ -197,7 +197,6 @@ public sealed class VideoFilterTests(SeededCatalogAppFactory factory) : IClassFi
     [InlineData("category=Cooking", "category")]
     [InlineData("category=food", "category")]
     [InlineData("format=Bluray", "format")]
-    [InlineData("sort=popular", "sort")]
     [InlineData("onSale=yes", "onSale")]
     [InlineData("copiesLeftUnder=0", "copiesLeftUnder")]
     [InlineData("copiesLeftUnder=10001", "copiesLeftUnder")]

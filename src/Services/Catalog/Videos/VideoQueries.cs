@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
+using NewStore.Catalog.Stats;
 
 namespace NewStore.Catalog.Videos;
 
@@ -59,6 +60,10 @@ public static class VideoQueries
             // The smallest copies_left on sale is the scarcest edition's, so the order and the card's ScarcestEdition agree.
             VideoSort.Scarce => rows.OrderBy(r => onSale.Where(e => e.VideoId == r.Video.Id).Min(e => e.CopiesLeft))
                 .ThenByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id),
+            // A video nobody has viewed or liked has no stats and is not popular. Both keys are video_stats' own columns, so the
+            // index ix_video_stats_popular hands the rows over in this order and the page stops after its last row (PopularSortTests).
+            VideoSort.Popular => rows.Where(r => r.Stats != null)
+                .OrderByDescending(r => r.Stats!.ViewsLast7Days).ThenByDescending(r => r.Stats!.VideoId),
             VideoSort.Default when search is not null => rows
                 .OrderByDescending(r => r.Video.SearchVector.Rank(EF.Functions.WebSearchToTsQuery("simple", search)))
                 .ThenByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id),
@@ -168,14 +173,16 @@ public static class VideoQueries
     }
 
     /// <summary>
-    /// Published videos with their channel: where every public list starts, so a list of ids that another service chose
-    /// passes the same check as a page of the home page.
+    /// Published videos with their channel and their stats, if any: where every public list starts, so a list of ids that another
+    /// service chose passes the same check as a page of the home page.
     /// </summary>
     private static IQueryable<VideoRow> Published(CatalogDbContext db) =>
         from v in db.Videos
         join c in db.Channels on v.ChannelId equals c.Id
+        join s in db.VideoStats on v.Id equals s.VideoId into stats
+        from s in stats.DefaultIfEmpty()
         where v.Status == VideoStatus.Published
-        select new VideoRow { Video = v, Channel = c };
+        select new VideoRow { Video = v, Channel = c, Stats = s };
 
     /// <summary>Editions on sale in Catalog's copy of Inventory's editions (ADR 0011): the sale runs and copies are left.</summary>
     private static IQueryable<EditionCopy> OnSale(CatalogDbContext db) =>
@@ -230,11 +237,14 @@ public static class VideoQueries
             .Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal);
 
-    /// <summary>A video joined to its channel, so the lists can filter and order on both.</summary>
+    /// <summary>A video joined to its channel and its stats, so the lists can filter and order on all three.</summary>
     private sealed class VideoRow
     {
         public required Video Video { get; init; }
 
         public required Channel Channel { get; init; }
+
+        /// <summary>Null until Community has published the video's first stats (a left join).</summary>
+        public required VideoStatsCopy? Stats { get; init; }
     }
 }
