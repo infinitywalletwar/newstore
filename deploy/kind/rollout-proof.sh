@@ -21,8 +21,9 @@
 # Usage: deploy/kind/rollout-proof.sh [--drain]   (the cluster up with --values load)
 #   CI's kind-smoke runs it without --drain on every pull request, as its last check that replaces pods (only the check
 #   that every Deployment is Available and nothing restarted comes after it); nightly.yml's kind-drain runs it
-#   with --drain. The drain is not a gate: on two 5 GiB workers, whether the kept worker has room for what the drain
-#   moves depends on where the scheduler put the pods (ADR 0034, "The drain is not a gate").
+#   with --drain, when the workflow is started by hand (#333). The drain is not a gate: on two 5 GiB workers, whether
+#   the kept worker has room for what the drain moves depends on where the scheduler put the pods (ADR 0034, "The
+#   drain is not a gate").
 # Exit codes: 0 every check passed; 1 a check failed (a lost request among them); 3 no room: placement, the drain was
 # not tried; 4 the drain did not finish (its timeout with pods Pending, or an error of kubectl drain), so the proof says
 # nothing about requests. Any other failure exits 1 (the ERR trap), so 3 and 4 mean only these.

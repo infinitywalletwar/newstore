@@ -8,7 +8,7 @@
 - `deploy/kind/check-consumer-stop.sh`: one pod of `orders` and one of `delivery` deleted;
 - `deploy/kind/check-rollback.sh`: a release of `catalog` whose new pod never becomes ready, rolled back by Helm.
 
-- `deploy/kind/rollout-proof.sh --drain`: the same with a drain of `newstore-worker2` after the restart. Not a pull-request gate: `nightly.yml`'s job `kind-drain` runs it (ADR 0034). Its dropped arrivals warn and do not fail it (`DROPPED_ARRIVALS=report`, below).
+- `deploy/kind/rollout-proof.sh --drain`: the same with a drain of `newstore-worker2` after the restart. Not a pull-request gate: `nightly.yml`'s job `kind-drain` runs it when the workflow is started by hand (`gh workflow run nightly`), not every night: of 12 nights 3 measured a drain, because the pods of the drained worker rarely fit on the kept one (#333; ADR 0034). Its dropped arrivals warn and do not fail it (`DROPPED_ARRIVALS=report`, below).
 
 Each starts k6 in a container on the host's network (`deploy/kind/lib.sh`, `start_load`), with the cluster's CA mounted and `SSL_CERT_FILE` pointing at it, so the certificate is checked. The executor is `constant-arrival-rate`: a request starts every 20 ms whether or not the last one has answered, so a slow moment costs requests in flight instead of slowing the test down. All 100 VUs exist before the first request (the lesson of #102 below).
 
@@ -31,7 +31,7 @@ Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 | Drain with the sleep (CI run 49693624331, values-2 and values-3) | restart, then a drain of newstore-worker2 | 5,963 and 5,857 | 0 and 0 | 37 and 144 | 2.40 s / 5.79 s and 3.58 s / 5.75 s |
 | Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
 
-The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain (#258). Two experiments on 21 fresh clusters found the runner's CPU starved by the drain while no request failed (ADR 0034, the note of 2026-12-30), so in the drain a dropped arrival is a warning, and a failed request or a 5xx still fails it. The drain runs nightly, not on pull requests (ADR 0034).
+The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain (#258). Two experiments on 21 fresh clusters found the runner's CPU starved by the drain while no request failed (ADR 0034, the note of 2026-12-30), so in the drain a dropped arrival is a warning, and a failed request or a 5xx still fails it. The drain runs by hand, not on pull requests and not every night (ADR 0034, #333).
 
 ## last-copy.js on kind (Phase 5, ADR 0036)
 

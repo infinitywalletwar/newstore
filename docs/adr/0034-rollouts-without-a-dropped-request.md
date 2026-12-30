@@ -48,9 +48,9 @@ Each runs `tests/load/rollout.js` (50 searches a second for 120 s through `https
 
 ### The drain is not a gate
 
-`kind-smoke` runs the rolling restart, the consumer stops and the rollback on every pull request. The drain runs in `nightly.yml`'s job `kind-drain` (`rollout-proof.sh --drain`), every night and on demand. The owner decided this on 2026-12-16, because on this cluster whether a drain can run depends on where the scheduler put the pods. Total pod requests are about 8.8 GiB on two workers of 5,120 MiB, and the drain must fit what `newstore-worker2` holds onto `newstore-worker`. Of six fresh clusters (below), two had too little room on `newstore-worker` for the largest budgeted pod (182 and 278 MiB free against orders' 320), and one drain timed out with replacements Pending.
+`kind-smoke` runs the rolling restart, the consumer stops and the rollback on every pull request. The drain runs in `nightly.yml`'s job `kind-drain` (`rollout-proof.sh --drain`), since 2026-12-30 only when the workflow is started by hand (the note of that date, below). The owner decided this on 2026-12-16, because on this cluster whether a drain can run depends on where the scheduler put the pods. Total pod requests are about 8.8 GiB on two workers of 5,120 MiB, and the drain must fit what `newstore-worker2` holds onto `newstore-worker`. Of six fresh clusters (below), two had too little room on `newstore-worker` for the largest budgeted pod (182 and 278 MiB free against orders' 320), and one drain timed out with replacements Pending.
 
-The script tells those cases apart, so the nightly job can report them honestly: exit 3 and "no room: placement" when the room check refuses, exit 4 when the drain times out, exit 1 when a request is lost or another check fails.
+The script tells those cases apart, so the job `kind-drain` can report them honestly: exit 3 and "no room: placement" when the room check refuses, exit 4 when the drain times out, exit 1 when a request is lost or another check fails.
 
 ### Measured on the GitHub runner
 
@@ -89,8 +89,8 @@ All on GitHub's `ubuntu-24.04` runner's kind cluster, never on the Mac (Docker i
 
 - Every .NET workload stops in the same order with the same numbers; a change is one place in the library chart, and the proofs in `kind-smoke` show what it costs.
 - A stop takes at least 5 s more than it needs to (the sleep), and a rollout of two copies takes two pod starts. Both are cheap next to a lost request.
-- `rollout-proof.sh` replaces pods, so it is the last step of `kind-smoke` that does (since 2026-12-23, Phase 5 Task 12, only the check that every Deployment is Available and nothing restarted comes after it); with `--drain` it moves pods between the workers and leaves `newstore-worker` nearly full (5,110 of 5,120 MiB after the drains measured), so a second drain on the same cluster finds no room. The nightly job runs it once, on a fresh cluster.
-- The drain proves less than a gate would: a pull request that breaks the drain is noticed the next night, not before the merge. And when the nightly run fails with "no room: placement", nothing about requests was proved that night.
+- `rollout-proof.sh` replaces pods, so it is the last step of `kind-smoke` that does (since 2026-12-23, Phase 5 Task 12, only the check that every Deployment is Available and nothing restarted comes after it); with `--drain` it moves pods between the workers and leaves `newstore-worker` nearly full (5,110 of 5,120 MiB after the drains measured), so a second drain on the same cluster finds no room. The job `kind-drain` runs it once, on a fresh cluster.
+- The drain proves less than a gate would: a pull request that breaks the drain is noticed only when someone starts the job (until 2026-12-30, the next night), not before the merge. And when a run fails with "no room: placement", nothing about requests was proved by it.
 - The proofs run in CI on the GitHub runner's cluster. They are scripts, so the Mac's cluster can run them the same way (`deploy/kind/up.sh --values load`, then the script); nobody has done that yet.
 
 ## Note, 2026-12-30 (#258): in the drain, a dropped arrival warns
@@ -102,3 +102,7 @@ All on GitHub's `ubuntu-24.04` runner's kind cluster, never on the Mac (Docker i
 **What does not change.** A failed request or a 5xx still fails the drain. The rolling restart on every pull request (`rollout-proof.sh` without `--drain`), `check-consumer-stop.sh` and `check-rollback.sh` still fail on one dropped arrival. The stall itself is not fixed, and the nights on which the proof never reaches the drain ("no room: placement", exit 3; the drain's timeout, exit 4) are #333's.
 
 The owner decided this on 2026-12-30 (option (a) of the second experiment's report, "2 а"), on #258.
+
+## Note, 2026-12-30 (#333): the drain runs by hand
+
+`nightly.yml`'s job `kind-drain` runs only when the workflow is started by hand (`if: github.event_name == 'workflow_dispatch'`; `gh workflow run nightly`), and no longer on the nightly schedule. Of its 12 runs from 2026-12-16 to 12-27, 3 measured a drain (all three dropped arrivals, #258), 5 found no room on the kept worker (exit 3), 2 timed out on a refused eviction (exit 4), 1 lost its result to an image pull and 1 passed without draining (#333's table): the pods of the drained worker rarely fit on the kept one. What is lost: no night measures a drain any more, so a change that breaks the drain is seen only when someone starts the job. The exit codes 3 and 4 and the question of what a drain proof should assert on this cluster stay open in #333. The owner decided this on 2026-12-30, on #333: running the drain proof every night is not essential now, and the simplest change is taken.
