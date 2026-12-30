@@ -450,7 +450,8 @@ rollout_export "$setup/clean.json" 6000 0 0 0 1280.56
 rollout_export "$setup/failed.json" 5823 177 14 14 7350.1
 echo '{ "root_group": {}, "metrics": {} }' > "$setup/rollout-no-metrics.json"
 # <what> <k6's exit code> <summary file> <gate or report> <passes or fails> <a line it must print> <a warning, or none>
-# Under errexit, as rollout-proof.sh runs it.
+# On the left of ||, as rollout-proof.sh calls it: errexit does not apply there (the set -e inside is ignored), so
+# judge_load must return its verdict itself, which is what this checks.
 expect_judge() {
     local what="$1" code="$2" file="$3" mode="$4" want="$5" line="$6" warning="$7" got=0
     ( set -e; judge_load "$code" "$file" "$mode" "$runner" ) > "$setup/out.txt" 2>&1 || got=$?
@@ -486,6 +487,52 @@ expect_judge "the rolling restart, nothing dropped" 0 "$setup/clean.json" gate p
 expect_judge "the drain, k6 failed without a count to show" 99 "$setup/clean.json" report fails "k6 exited with 99" none
 expect_judge "the drain, a summary without metrics" 0 "$setup/rollout-no-metrics.json" report fails "cannot be read" none
 expect_judge "the drain, no summary at all" 0 "$setup/missing.json" report fails "cannot be read" none
+
+echo "== which proof gets the lenient mode: only rollout-proof.sh --drain (the owner, 2026-12-30, #258)"
+# The choice, dropped_arrivals_for (deploy/kind/lib.sh): report for the drain, gate for anything else.
+for case in "true report" "false gate" "_ gate" "yes gate"; do
+    with_drain="${case% *}" want="${case#* }"
+    [ "$with_drain" = _ ] && with_drain=""
+    got="$(dropped_arrivals_for "$with_drain")"
+    if [ "$got" = "$want" ]; then echo "ok   dropped_arrivals_for '$with_drain': $got"
+    else fail "dropped_arrivals_for '$with_drain': $got, wanted $want"; fi
+done
+# The default every other proof gets: check-consumer-stop.sh and check-rollback.sh never set it.
+if [ "$load_dropped_arrivals" = gate ]; then echo "ok   load_dropped_arrivals is gate by default"
+else fail "load_dropped_arrivals is '$load_dropped_arrivals' by default, wanted gate"; fi
+# What start_load hands k6: a stand-in docker records the run's arguments (and front_door_ca needs no cluster).
+docker() { [ "$1" = run ] && echo "$*" > "$setup/docker-run.txt"; return 0; }
+front_door_ca() { :; }
+for mode in gate report; do
+    rm -f "$setup/docker-run.txt"
+    load_dropped_arrivals="$mode"
+    start_load "$setup" > /dev/null
+    wait "$load_pid" 2> /dev/null || true
+    if grep -qF -- "-e DROPPED_ARRIVALS=$mode " "$setup/docker-run.txt" 2> /dev/null; then
+        echo "ok   start_load with load_dropped_arrivals=$mode hands k6 DROPPED_ARRIVALS=$mode"
+    else
+        fail "start_load with load_dropped_arrivals=$mode: k6 got '$(cat "$setup/docker-run.txt" 2> /dev/null)'"
+    fi
+done
+load_pid="" load_dropped_arrivals=gate
+unset -f docker front_door_ca
+# rollout-proof.sh needs a cluster to run, so its wiring is read, not run: the mode comes from dropped_arrivals_for and
+# its --drain flag alone, and step 6 judges with that mode. One line each, exactly.
+proof="$repo_root/deploy/kind/rollout-proof.sh"
+choice="$(grep -n 'load_dropped_arrivals=' "$proof" || true)"
+judge="$(grep -n '^judge_load ' "$proof" || true)"
+# shellcheck disable=SC2016 # single quotes: the pattern is rollout-proof.sh's own text, $ and all
+if [ "$(wc -l <<< "$choice")" -eq 1 ] && [[ "$choice" == *':load_dropped_arrivals="$(dropped_arrivals_for "$with_drain")"' ]]; then
+    echo "ok   rollout-proof.sh picks the mode once, by dropped_arrivals_for \"\$with_drain\""
+else
+    fail "rollout-proof.sh picks the mode otherwise than once by dropped_arrivals_for \"\$with_drain\": $choice"
+fi
+# shellcheck disable=SC2016 # single quotes: the pattern is rollout-proof.sh's own text, $ and all
+if [ "$(wc -l <<< "$judge")" -eq 1 ] && [[ "$judge" == *'judge_load "$k6_code" "$work/out/summary.json" "$load_dropped_arrivals" '* ]]; then
+    echo "ok   rollout-proof.sh judges with that mode"
+else
+    fail "rollout-proof.sh does not judge with load_dropped_arrivals: $judge"
+fi
 
 echo "== unexpected.js: an unexpected response is printed once a VU, and its check still fails the run (#300)"
 # A k6 run of the pinned image with made-up responses: one the step expects, then two it does not. Only the first

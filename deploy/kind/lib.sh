@@ -149,7 +149,7 @@ check_the_api_server_memory() {
 #   finish_load              waits for k6, prints its summary and returns its exit code (99: a threshold failed)
 #   stop_load                stops k6 if it still runs; each script's EXIT trap calls it
 # load_dropped_arrivals, set before start_load, is rollout.js's DROPPED_ARRIVALS: gate (the default: a dropped arrival
-# fails k6) or report (rollout-proof.sh --drain: it cannot, and judge_load warns instead).
+# fails k6) or report (k6 cannot fail on one, and judge_load warns instead). dropped_arrivals_for picks it.
 # The container has a name of its own, so a run whose script was killed (and could not stop it) is removed by the next.
 # k6 checks the front door's certificate against the cluster's CA: Go, which k6 is written in, takes its trusted roots
 # from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool).
@@ -165,6 +165,11 @@ load_started=0
 load_dir=""
 load_container=newstore-rollout-k6
 load_dropped_arrivals=gate
+# rollout.js's DROPPED_ARRIVALS for a proof: report only for the drain (rollout-proof.sh --drain; the owner, 2026-12-30,
+# #258), gate for everything else. Anything but "true" is not the drain: the rule fails closed.
+dropped_arrivals_for() { # <with_drain: true or false>
+    if [ "${1:-}" = true ]; then echo report; else echo gate; fi
+}
 start_load() {
     load_dir="$1"
     local rate="${2:-50}" duration="${3:-120s}"
@@ -208,7 +213,8 @@ stop_load() {
 # The summary is k6's --summary-export, as grafana/k6:2.4.0 writes it (measured against a stand-in server): counts under
 # .metrics[<name>].count, times in milliseconds, and http_req_failed's failed requests as .passes (the samples that were
 # true). The arrivals are the iterations k6 started and the ones it dropped. Each count must be there, or the run is not
-# judged: rollout.js keeps every one of them with a threshold.
+# judged. k6 writes its built-in metrics (http_reqs, http_req_failed, iterations, http_req_duration) once a request has
+# run; dropped_iterations and server_errors appear at 0 only because rollout.js gives each a threshold.
 judge_load() { # <k6 exit code> <summary export> <gate or report> <runner, as runner_named prints it>
     local code="$1" summary="$2" drops="$3" runner="$4" counts requests failed errors dropped iterations slowest bad=0
     case "$drops" in
@@ -238,7 +244,7 @@ judge_load() { # <k6 exit code> <summary export> <gate or report> <runner, as ru
         bad=1
     fi
     if [ "$bad" = 0 ] && [ "$dropped" != 0 ]; then
-        echo "::warning title=The drain proof dropped arrivals (#258)::$runner: $dropped of $((iterations + dropped)) arrivals dropped, the slowest request $slowest ms. No request failed and none was a 5xx; in the drain a dropped arrival warns and does not fail (the owner, 2026-12-30)."
+        echo "::warning title=The drain proof dropped arrivals (#258)::$runner: $dropped of $((iterations + dropped)) arrivals dropped, the slowest request $slowest ms. No request failed and none was a 5xx; in the drain proof a dropped arrival warns and does not fail, the rolling restart's in the same run too, since one load covers both (the owner, 2026-12-30)."
     fi
     return "$bad"
 }

@@ -35,14 +35,16 @@ jobs:
           if-no-files-found: ignore
 
   # The node drain under load (ADR 0034): rollout-proof.sh --drain on a fresh kind cluster, only when the workflow is
-  # started by hand (gh workflow run nightly), not on the schedule: of 12 nights 3 measured a drain, because the pods of
+  # started by hand (gh workflow run nightly), not on the schedule: of 12 runs 3 measured a drain, because the pods of
   # the drained worker rarely fit on the kept one (#333; the owner, 2026-12-30).
   # Not a pull request gate: on two workers of 5,120 MiB, whether the kept worker has room for what the drain moves
   # depends on where the scheduler put the pods, so a run can fail without any request being lost. The script's exit
   # code says which: 3 is "no room: placement" (the drain was not tried), 4 a drain that timed out with pods Pending,
   # 1 a failed check such as a lost request. The job fails on all three, and its summary names which it was.
   kind-drain:
-    # github.event_name is "the name of the event that triggered the workflow run"; on the schedule the job is skipped.
+    # github.event_name is "the name of the event that triggered the workflow run"
+    # (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context); a job whose if is
+    # false "will be marked as skipped" (https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idif).
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 40

@@ -40,10 +40,8 @@ case "${1:-}" in
     "") ;;
     *) echo "usage: $0 [--drain]" >&2; exit 2 ;;
 esac
-if [[ "$with_drain" == true ]]; then
-    # rollout.js's DROPPED_ARRIVALS (lib.sh, start_load): k6 counts the drops, and step 6 judges them.
-    load_dropped_arrivals=report
-fi
+# rollout.js's DROPPED_ARRIVALS (lib.sh): report with --drain, gate without. k6 counts the drops, and step 6 judges them.
+load_dropped_arrivals="$(dropped_arrivals_for "$with_drain")"
 drained=newstore-worker2
 kept=newstore-worker
 work="$(mktemp -d)"
