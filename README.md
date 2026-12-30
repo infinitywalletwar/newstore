@@ -28,72 +28,79 @@ What is out of scope, what would make the project fail even if every feature wor
 ## The system
 
 ```mermaid
-flowchart TB
+flowchart LR
     Browser(["Browser: the React app"])
-    Nginx["Nginx, https://localhost:8443: TLS and the app's files"]
+    Nginx["Nginx at https://localhost:8443<br/>TLS and the app's files"]
     Gateway["Gateway: YARP, the BFF"]
-    Keycloak["Keycloak"]
-    FakePay["FakePay: the test payment provider"]
-    subgraph svc["Services: each owns its database, and all use Kafka"]
-        Catalog
-        Inventory
-        Orders
-        Payments
-        Media["Media API"]
-        Worker["Media worker: FFmpeg"]
-        Delivery["Delivery API, two instances"]
-        Courier["Delivery courier"]
-        Community["Community: no route yet"]
-    end
-    S3[("S3: Floci on the Mac")]
+    Keycloak["Keycloak: users, the sign-in page"]
+    FakePay["FakePay: the payment page"]
+    Catalog["Catalog"]
+    Community["Community: no route yet"]
+    Delivery["Delivery API, two instances"]
+    Courier["Delivery courier: no port"]
+    Inventory["Inventory"]
+    Orders["Orders"]
+    Payments["Payments: no route"]
+    Media["Media API"]
+    Worker["Media worker: no port"]
     Redis[("Redis")]
-    PG[("PostgreSQL: a database per service")]
-    Kafka[("Kafka")]
+    S3[("S3: Floci on the Mac")]
 
     Browser --> Nginx
-    Nginx -- "/api/, /auth/, sign-in callbacks" --> Gateway
+    Nginx -- "/api/, /auth/,<br/>sign-in callbacks" --> Gateway
     Browser -. "sign-in page" .-> Keycloak
-    Gateway -. "sign-in, tokens" .-> Keycloak
     Browser -. "payment page" .-> FakePay
+    Gateway -- "sessions" --> Redis
+    Gateway --> Catalog & Delivery & Inventory & Orders & Media
+    Gateway ~~~ Community & Courier & Payments & Worker
+    Catalog -- "cache" --> Redis
+    Community -- "views" --> Redis
+    Delivery -- "backplane" --> Redis
+    Media & Worker -- "files" --> S3
     Browser -. "upload parts, playback, downloads" .-> S3
-    Gateway --> Catalog & Inventory & Orders & Media & Delivery
-    Orders --> Inventory & Payments
-    Inventory & Media --> Catalog
-    Payments --> FakePay
-    FakePay -- "webhook" --> Payments
-    Media & Worker --> S3
-    Gateway & Catalog & Delivery & Community --> Redis
-    svc --- PG
-    svc <--> Kafka
 ```
 
 The browser talks to Nginx at `https://localhost:8443`, which serves the app's files and passes `/api/`, `/auth/` and the two sign-in callbacks to the gateway. The gateway signs the user in with Keycloak, keeps the session in Redis, and forwards each API call with the user's access token to the service that owns the path. Three things bypass it: Keycloak's sign-in page, FakePay's payment page, and the video bytes, which go between the browser and S3 directly.
 
-A service calls another only where an arrow shows: Orders, Inventory and Media with a token of their own from Keycloak (ADR 0012), Payments with FakePay's API key, and FakePay back with a signed webhook. Everything else between services is a Kafka event (next section). Redis holds the gateway's sessions, Catalog's cache, Delivery's SignalR backplane and Community's views. The gateway has no route to Community yet (Phase 8a), so only its own port reaches it. Every service, the gateway, Nginx and FakePay send their telemetry to an OpenTelemetry Collector (Monitoring, in [`docs/architecture.md`](docs/architecture.md#cross-cutting)).
+Each service behind the gateway keeps its rows in a PostgreSQL database of its own (the worker and the courier use Media's and Delivery's) and publishes or consumes Kafka events; the diagram leaves both out. Redis holds the gateway's sessions, Catalog's cache, Delivery's SignalR backplane and Community's views, and S3 holds Media's files. Payments, the Media worker and the courier have no route of their own, and the gateway has no route to Community yet (Phase 8a), so only Community's own port reaches it. Every service, the gateway, Nginx and FakePay send their telemetry to an OpenTelemetry Collector (Monitoring, in [`docs/architecture.md`](docs/architecture.md#cross-cutting)).
 
 ### Services
 
-Each service is an ASP.NET Core app with its own PostgreSQL database, accessed through EF Core. A service reads and changes only its own data. Other services learn about that data through its API or its Kafka events.
+| Service | Owns |
+|---|---|
+| Gateway (YARP) | user sessions, in Redis |
+| Nginx | the certificate it makes for itself |
+| Catalog | channels, videos and whether each is published, a copy of editions |
+| Media | uploads, processing jobs, files in S3, owners of digital copies |
+| Inventory | editions, stock, reservations, copies: the last copy is decided here |
+| Orders | orders, and the checkout saga |
+| Payments | payment attempts |
+| Delivery | shipments, position history, the couriers' leases |
+| Delivery courier | nothing: it leases shipments in Delivery's database |
+| Keycloak | users, service clients |
+| FakePay | payment sessions, in memory |
+| Community | reactions, subscriptions, view counts, copies of videos and channels; more planned |
 
-| Service | Owns | Job |
-|---------|------|-----|
-| Gateway (YARP) | user sessions, in Redis | The backend-for-frontend: signs the browser in, keeps its tokens on the server and forwards API calls with the user's access token. From Phase 4 it also limits request rates, by user, and trusts Nginx alone for the request's scheme and the client's address. |
-| Nginx (from Phase 4) | the certificate it makes for itself | The front door: ends HTTPS, serves the web app, passes `/api`, `/auth` and the two sign-in callbacks to the gateway, and starts each request's trace. The trace id, returned as `X-Trace-Id`, is the correlation id. It's off-the-shelf software with our configuration. |
-| Catalog | channels, video details and whether each video is a draft or published, a read copy of editions | Browsing, search and channel pages, and the creator's own channel and videos: reading them, drafts included, and editing their name, title and description. A channel's slug never changes. |
-| Media | uploads, processing jobs, files in S3, the owners of digital copies (from Inventory's events) | Upload links, FFmpeg conversion to HLS in a worker container of its own, download links. |
-| Inventory | editions, stock, reservations, copies | Reservations and copy numbers. This is where the last copy is decided. |
-| Orders | orders | Runs the checkout saga. |
-| Payments | payment attempts | Talks to the payment provider and handles its callbacks idempotently. |
-| Delivery | shipments, position history, the couriers' leases | Shipments, tracking and the SignalR hub for live maps. It runs as two API instances behind the gateway. |
-| Delivery courier | nothing of its own: it leases shipments in Delivery's database | A third container of Delivery's image, beside the two API instances (`Delivery:Role` Courier), that drives the simulated couriers and produces their positions straight to Kafka (ADR 0022). |
-| Keycloak | users, service clients | Sign-in, and tokens for calls between services. It's off-the-shelf software, not our code. |
-| FakePay | payment sessions, in memory | A stand-in for a hosted payment page until Stripe test mode in Phase 7. A test double, not part of the store. |
-| Community (from Phase 8; partly built) | reactions, subscriptions, view counts and a read copy of videos and channels (from Catalog's events); planned: comments, reviews, watch history and lists, notifications, and a read copy of who owns which copy (from Inventory's) | The social side of the site. It calls no service and no service calls it. Watching and buying work without it. |
+What each one does, and what Community plans to own, is in [the full table](docs/architecture.md#services).
+
+## Calls between services
+
+```mermaid
+flowchart LR
+    Orders -- "reserve, hold, confirm, release" --> Inventory
+    Orders -- "create a payment" --> Payments
+    Inventory -- "a video's owner" --> Catalog
+    Media["Media API"] -- "a video's owner" --> Catalog
+    Payments -- "checkout session, refund" --> FakePay
+    FakePay -- "webhook, signed" --> Payments
+```
+
+These are the only calls from one service to another. Orders reserves, holds, confirms and releases copies in Inventory and creates the payment in Payments; Inventory and Media ask Catalog who owns a video. Each caller sends a token of its own from Keycloak, and each callee names the callers it accepts (ADR 0012). Payments calls FakePay with an API key, and FakePay calls Payments back with a signed webhook. Everything else between services is an event.
 
 ## Events between services
 
 ```mermaid
-flowchart LR
+flowchart TB
     Inventory -- "EditionSnapshot" --> T1[["inventory.editions"]] --> Catalog
     Inventory -- "CopyAssigned" --> T2[["inventory.copies"]] --> MediaApi["Media API"]
     Worker["Media worker"] -- "VideoPublished" --> T3[["media.videos"]] --> Catalog
@@ -258,17 +265,17 @@ The browser warns once about the stack's self-signed certificate. Every other co
 | Infrastructure | Terraform, from Phase 6 |
 | CI/CD | GitHub Actions |
 
-Phase 6's cloud is Azure (the owner, 2026-12-27). The AWS names in this README and in older documents (AWS in the goals, S3 and CloudFront in the cloud, EKS, Cognito) were the earlier plan; Phase 6's design picks the Azure services.
+Phase 6's cloud is Azure (the owner, 2026-12-27; [Decisions so far](docs/decisions.md#decisions-so-far)). The AWS names in this README and in older documents (AWS in the goals, S3 and CloudFront in the cloud, EKS, Cognito) were the earlier plan; Phase 6's design picks the Azure services.
 
 ## Where things live
 
 | Document | What it holds | The old README sections in it |
 |---|---|---|
 | [`docs/requirements.md`](docs/requirements.md) | What the system must do, and every user story with its id | Non-goals, Anti-goals, Users, Terms, Requirements (now "User stories"), Constraints |
-| [`docs/architecture.md`](docs/architecture.md) | The details: what the services share, Kubernetes, Community, the folders | Cross-cutting, On Kubernetes, Community, Repository layout |
+| [`docs/architecture.md`](docs/architecture.md) | The details: each service's job, what they share, Kubernetes, Community, the folders | Services (the full table), Cross-cutting, On Kubernetes, Community, Repository layout |
 | [`docs/phases.md`](docs/phases.md) | Each phase with its "done when" test, where each stands, how we work | Status, Phases, How we work |
 | [`docs/decisions.md`](docs/decisions.md) | How decisions are recorded, and every decision so far | Decision records, Decisions so far |
-| This README | What newstore is, the system and its flows, how to run it, the stack | Goals, Architecture (its diagram redrawn as the two above), Services, The checkout flow, The video flow, Stack |
+| This README | What newstore is, the system and its flows, how to run it, the stack | Goals, Architecture (its diagram redrawn as the three above), Services (a short form), The checkout flow, The video flow, Stack |
 | [`docs/adr/`](docs/adr/) | The decision records | |
 | [`docs/plans/`](docs/plans/), [`docs/sprints/`](docs/sprints/) | A plan per phase, ticked as tasks merge; a note per sprint | |
 | [`docs/getting-started.md`](docs/getting-started.md) | How a fresh session starts a phase or picks it up | |

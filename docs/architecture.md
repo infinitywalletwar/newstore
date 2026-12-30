@@ -1,6 +1,25 @@
 # Architecture
 
-The [README](../README.md) shows the system, its events and its three main flows as diagrams, with the table of services. This document holds the details: what the services share, the system on Kubernetes, Community, and the repository layout. Why each choice was made is in the [decision records](adr/) and in [Decisions so far](decisions.md#decisions-so-far).
+The [README](../README.md) shows the system, the calls and events between services, and its three main flows as diagrams, with a short table of services. This document holds the details: each service's job, what the services share, the system on Kubernetes, Community, and the repository layout. Why each choice was made is in the [decision records](adr/) and in [Decisions so far](decisions.md#decisions-so-far).
+
+## Services
+
+Each service is an ASP.NET Core app with its own PostgreSQL database, accessed through EF Core. A service reads and changes only its own data. Other services learn about that data through its API or its Kafka events.
+
+| Service | Owns | Job |
+|---------|------|-----|
+| Gateway (YARP) | user sessions, in Redis | The backend-for-frontend: signs the browser in, keeps its tokens on the server and forwards API calls with the user's access token. From Phase 4 it also limits request rates, by user, and trusts Nginx alone for the request's scheme and the client's address. |
+| Nginx (from Phase 4) | the certificate it makes for itself | The front door: ends HTTPS, serves the web app, passes `/api`, `/auth` and the two sign-in callbacks to the gateway, and starts each request's trace. The trace id, returned as `X-Trace-Id`, is the correlation id. It's off-the-shelf software with our configuration. |
+| Catalog | channels, video details and whether each video is a draft or published, a read copy of editions | Browsing, search and channel pages, and the creator's own channel and videos: reading them, drafts included, and editing their name, title and description. A channel's slug never changes. |
+| Media | uploads, processing jobs, files in S3, the owners of digital copies (from Inventory's events) | Upload links, FFmpeg conversion to HLS in a worker container of its own, download links. |
+| Inventory | editions, stock, reservations, copies | Reservations and copy numbers. This is where the last copy is decided. |
+| Orders | orders | Runs the checkout saga. |
+| Payments | payment attempts | Talks to the payment provider and handles its callbacks idempotently. |
+| Delivery | shipments, position history, the couriers' leases | Shipments, tracking and the SignalR hub for live maps. It runs as two API instances behind the gateway. |
+| Delivery courier | nothing of its own: it leases shipments in Delivery's database | A third container of Delivery's image, beside the two API instances (`Delivery:Role` Courier), that drives the simulated couriers and produces their positions straight to Kafka (ADR 0022). |
+| Keycloak | users, service clients | Sign-in, and tokens for calls between services. It's off-the-shelf software, not our code. |
+| FakePay | payment sessions, in memory | A stand-in for a hosted payment page until Stripe test mode in Phase 7. A test double, not part of the store. |
+| Community (from Phase 8; partly built) | reactions, subscriptions, view counts and a read copy of videos and channels (from Catalog's events); planned: comments, reviews, watch history and lists, notifications, and a read copy of who owns which copy (from Inventory's) | The social side of the site. It calls no service and no service calls it. Watching and buying work without it. |
 
 ## Cross-cutting
 
@@ -18,42 +37,35 @@ Phase 5 runs the same services on a kind cluster, built the way production teams
 ```mermaid
 flowchart TB
     Browser["Browser on the Mac"]
-    subgraph cluster["kind cluster: 1 control plane node, 2 workers"]
-        Envoy["Envoy Gateway: the Gateway, TLS, the trace's start"]
-        subgraph nsApp["newstore"]
-            Web["web: Nginx, files only x2"]
-            BFF["gateway: YARP BFF x2"]
-            Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2"]
-            Bg["media-worker, delivery-courier"]
-        end
-        subgraph nsData["data"]
-            PG[("Postgres: CloudNativePG")]
-            Kafka[("Kafka: Strimzi")]
-            Redis[("Redis")]
-        end
-        KC["identity: Keycloak"]
-        Stubs["stubs: Floci (S3 and the secret store), FakePay"]
-        Obs["observability: two collectors, Prometheus, Loki, Tempo, Grafana"]
+    Envoy["Envoy Gateway: the Gateway, TLS, the trace's start"]
+    subgraph nsApp["newstore"]
+        Web["web: Nginx, files only x2"]
+        BFF["gateway: YARP BFF x2"]
+        Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2;<br/>media-worker and delivery-courier, which have no port"]
     end
+    subgraph nsData["data"]
+        PG[("Postgres: CloudNativePG")]
+        Kafka[("Kafka: Strimzi")]
+        Redis[("Redis")]
+    end
+    KC["identity: Keycloak"]
+    Stubs["stubs: Floci (S3 and the secret store), FakePay"]
+    Obs["observability: two collectors, Prometheus, Loki, Tempo, Grafana"]
     Browser -- "https://localhost:8443" --> Envoy
     Browser -. "4566: S3; 8105: the payment page" .-> Stubs
     Envoy -- "/" --> Web
     Envoy -- "/api, /auth, sign-in callbacks" --> BFF
     Envoy -. "8180: sign-in page" .-> KC
     BFF --> Svc
-    BFF & Svc -. "keys, tokens" .-> KC
-    Svc & Bg --> PG
+    Svc --> PG
     Svc <--> Kafka
     BFF & Svc --> Redis
-    Bg --> Kafka
-    Svc -- "S3, FakePay" --> Stubs
-    Bg -- "S3: the worker" --> Stubs
-    nsApp -. "OTLP" .-> Obs
+    nsApp -.-> Obs
 ```
 
-Community is not on the cluster yet: its chart is Phase 8a's Task A2.
+Not drawn: the gateway and the services get keys and tokens from Keycloak, Payments calls FakePay, and Media and its worker use Floci's S3 (`deploy/kind/paths.txt`). Community is not on the cluster yet: its chart is Phase 8a's Task A2.
 
-The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is a trust zone, and a network policy says who may call whom.
+The browser reaches the app through one thing in the cluster, the Envoy proxy. Floci's S3 and FakePay's page, which stand in for outside services, have ports of their own on the Mac, as do Grafana and Prometheus. Each namespace is a trust zone, and a network policy says who may call whom.
 
 - **Cluster:** kind with one control plane node and two workers, on Kubernetes 1.34. Two workers make a node drain, a disruption budget and a spread constraint real. Each node's allocatable memory is cut down, so the cluster can never take more than about 12 GiB, whatever the pods' limits say (ADR 0028).
 - **State:** operators run it. CloudNativePG runs one Postgres instance with a database and a role per service, as ADR 0002 has it; a `pg_hba` rule lets a role connect only to the database of its own name (ADR 0030). Strimzi runs one Kafka node, and the services still create their own topics. Redis is one plain Deployment. Each is one instance on the Mac; the count is a value for EKS.
@@ -69,21 +81,20 @@ The browser reaches one thing in the cluster, the Envoy proxy. Each namespace is
 Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable on its own port until the gateway routes them; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and Catalog does not store the counts yet.
 
 ```mermaid
-flowchart LR
+flowchart TB
     Web[React app] --> Gateway[YARP gateway]
+    Gateway -. "planned: Task A11" .-> Community
     Gateway --> Catalog
-    Gateway -. "planned: the social calls (8a, Task A11)" .-> Community
-    Community --> CommunityDb[(community database)]
+    Inventory -- "copy assigned" --> T3[["inventory.copies"]]
+    T3 -. "planned" .-> Community
+    Catalog -- "video and channel snapshots" --> T1[["catalog.snapshots"]] --> Community
+    Community --> DB[(community database)]
     Community --> Redis[(Redis: view memory and buffer)]
-    Catalog -- "video and channel snapshots" --> Kafka[(Kafka)]
-    Kafka -- "catalog.snapshots" --> Community
-    Community -- "video and channel stats" --> Kafka
-    Kafka -. "planned: community.stats (8a, Task A8)" .-> Catalog
-    Inventory -- "copy assigned" --> Kafka
-    Kafka -. "planned: copy assigned" .-> Community
+    Community -- "video and channel stats" --> T2[["community.stats"]]
+    T2 -. "planned: Task A8" .-> Catalog
 ```
 
-Solid arrows are built; dashed ones are planned.
+Solid arrows are built; dashed ones are planned: the gateway's routes to Community (Phase 8a, Task A11), Catalog storing the counts from `community.stats` (Task A8), and Community's copy of who owns which copy, from `inventory.copies`.
 
 The gateway sends a browser's social calls to Community and everything else where it goes today. Catalog and Community talk only through Kafka: Catalog tells Community what exists, and Community tells Catalog the counts.
 

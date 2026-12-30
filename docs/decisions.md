@@ -42,6 +42,8 @@ Any choice with a real trade-off gets a short decision record in `docs/adr/`, st
     - 2026-12-23: on kind the burst's p99 is printed, with a warning when it reaches 8 s, and no longer fails the run; kind keeps gating correctness and the steady bound, and Compose keeps gating the burst at 8 s (ADR 0036). The steady load gets enough virtual users to reach its latency bound, so "nothing dropped" is no longer a stricter rule than the bound (#102). On the slowest CPU model, the AMD EPYC 7763, `compose-smoke`'s latency bounds and drops only warn and correctness still gates; the list of such models is one place in `tests/load/lib.sh`, and an unknown model gates (ADR 0036).
     - 2026-12-24: the same rule on kind's front door: on a listed model its steady bound and drops only warn too; the in-cluster Job is unchanged (ADR 0036). Every steady VU signs in during a warm-up before the measured window, so the steady bound measures buys, not sign-ins.
   - Two sprints: the first ends when the whole system runs on kind, the second when it rolls out, drains and scales.
+- Phase 6, decided 2026-12-27:
+  - Phase 6's cloud is Azure. The AWS names elsewhere (EKS, CloudFront, and AWS where the Constraints and Phase 6's row name it) are the earlier plan; Phase 6's design picks the services.
 
 **Proposed by Claude and open to change:**
 
