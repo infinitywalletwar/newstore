@@ -31,6 +31,10 @@ public class ProcessingFixture : MediaFixture
         Settings["Media:Processing:MaxRetryPause"] = "00:00:00.200";
     }
 
+    // How long WaitForFinalAsync waits unless a test says otherwise. It returns as soon as the upload is final, so a green run
+    // never waits it out. 20 s ran out three times on CI's runner (the last in run 51987296406); the owner chose 60 s.
+    private static readonly TimeSpan FinalWait = TimeSpan.FromSeconds(60);
+
     // The browser: no AWS credentials, no redirects, no cookies. It reads the public HLS files too.
     private static readonly HttpClient Browser = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 
@@ -87,11 +91,15 @@ public class ProcessingFixture : MediaFixture
         return sample;
     }
 
-    /// <summary>Asks the API for the upload until it is Published or Failed, as the creator's page does.</summary>
+    /// <summary>
+    /// Asks the API for the upload until it is Published or Failed, as the creator's page does, for up to
+    /// <paramref name="timeout"/> (<see cref="FinalWait"/> when null).
+    /// </summary>
     public async Task<UploadResponse> WaitForFinalAsync(SampleUpload upload, TimeSpan? timeout = null)
     {
         using var client = CreateClient();
-        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(20));
+        var wait = timeout ?? FinalWait;
+        var deadline = DateTime.UtcNow + wait;
         while (true)
         {
             var state = await client.GetAsync(upload.CreatorId, upload.UploadId);
@@ -100,7 +108,7 @@ public class ProcessingFixture : MediaFixture
                 return state;
             }
 
-            Assert.True(DateTime.UtcNow < deadline, $"The upload is still {state.Status} after {timeout ?? TimeSpan.FromSeconds(20)}.");
+            Assert.True(DateTime.UtcNow < deadline, $"The upload is still {state.Status} after {wait}.");
             await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
         }
     }
