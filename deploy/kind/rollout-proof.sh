@@ -10,7 +10,10 @@
 #      allocatable minus its pods' requests), drains newstore-worker2, prints each eviction the budgets refused (the
 #      drain waited for a replacement rather than take both copies), lists the pods left Pending, then uncordons it;
 #   5. waits for every Deployment to be Available;
-#   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
+#   6. takes k6's result and prints its counts (lib.sh, judge_load): no failed request, no 5xx, no dropped arrival.
+#      With --drain a dropped arrival is a warning that names #258, the count and the runner, not a failure (the
+#      owner, 2026-12-30: on GitHub's runners the drain starves the runner's CPU, and k6 drops arrivals while no
+#      request fails);
 #   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes, and names the groups that lag;
 #   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted),
 #      after printing why: its last termination, its previous log and its events (lib.sh, explain_restarts).
@@ -36,6 +39,10 @@ case "${1:-}" in
     "") ;;
     *) echo "usage: $0 [--drain]" >&2; exit 2 ;;
 esac
+if [[ "$with_drain" == true ]]; then
+    # rollout.js's DROPPED_ARRIVALS (lib.sh, start_load): k6 counts the drops, and step 6 judges them.
+    load_dropped_arrivals=report
+fi
 drained=newstore-worker2
 kept=newstore-worker
 work="$(mktemp -d)"
@@ -204,7 +211,10 @@ echo "every Deployment is Available ($(since_load))"
 echo "== 6. k6's result"
 k6_code=0
 finish_load || k6_code=$?
-[[ "$k6_code" == 0 ]] || fail "k6 exited with $k6_code: a threshold failed (see its summary above)"
+# shellcheck disable=SC2119 # without a file, runner_cpu_model reads this host's lscpu
+runner="$(runner_named "$(runner_cloud)" "$(runner_cpu_model)")"
+judge_load "$k6_code" "$work/out/summary.json" "$load_dropped_arrivals" "$runner" \
+    || fail "k6's result fails the proof (why above)"
 # The load lasts 120 s; a drain that ended after it proved nothing about requests.
 [[ "$with_drain" == false || "$drain_ended" -lt 120 ]] \
     || fail "the drain ended $drain_ended s after the load started, after the load's 120 s"

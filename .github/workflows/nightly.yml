@@ -59,10 +59,10 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           case "$status" in
-            0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed" ;;
+            0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed (dropped arrivals only warn here: #258)" ;;
             3) verdict="no room: placement. The kept worker had no room for the drain's largest budgeted pod; the drain was not tried and no request was judged" ;;
             4) verdict="the drain did not finish (its timeout with pods Pending, or a kubectl drain error; see the log); the proof says nothing about requests" ;;
-            *) verdict="FAIL: a check failed (a lost or dropped request, a lagging consumer or a restart); see the log" ;;
+            *) verdict="FAIL: a check failed (a failed request or a 5xx, a lagging consumer or a restart); see the log" ;;
           esac
           {
             echo "## Rolling restart and node drain"
@@ -70,7 +70,7 @@ jobs:
             echo "$verdict"
             echo
             echo '```'
-            grep -E "^FAIL|^PASS|MiB of requests free|evictions a budget refused|drain finished|http_req_failed\.\.|dropped_iterations\.\.|server_errors\.\." proof.txt || true
+            grep -E "^FAIL|^PASS|MiB of requests free|evictions a budget refused|drain finished|^k6's result|^::warning" proof.txt || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$verdict"

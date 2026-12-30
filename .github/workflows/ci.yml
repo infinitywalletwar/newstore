@@ -96,7 +96,9 @@ jobs:
         # runner whose cloud is not AWS, an unknown one included (set-up files written there); compose-smoke and kind's
         # front door report their latency on a CPU model of slow_cpu_models and gate it everywhere else, an unknown model
         # included; report_latency and report_signins warn and never fail (lscpu outputs and summaries written there);
-        # and unexpected.js only prints: a failed check still fails k6, also when the printing throws.
+        # unexpected.js only prints: a failed check still fails k6, also when the printing throws; and rollout.js fails
+        # on a dropped arrival unless DROPPED_ARRIVALS=report, the drain's, where judge_load warns instead and still
+        # fails on a failed request or a 5xx (#258).
         run: tests/load/check-thresholds.sh
 
   compose-smoke:

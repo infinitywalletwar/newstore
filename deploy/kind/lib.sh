@@ -143,10 +143,13 @@ check_the_api_server_memory() {
 # The steady load of tests/load/rollout.js (50 searches a second for 120 s, unless a rate and a duration are given), from
 # k6 in a container on the host's network, through the front door at https://localhost:8443, as a browser comes in.
 # Runs in the background:
-#   start_load <directory> [<rate> <duration>]   writes k6's output to <directory>/k6.txt and sets load_pid and
-#                                                load_started ($SECONDS); e.g. start_load "$work" 200 330s
+#   start_load <directory> [<rate> <duration>]   writes k6's output to <directory>/k6.txt and its summary export to
+#                                                <directory>/out/summary.json, and sets load_pid and load_started
+#                                                ($SECONDS); e.g. start_load "$work" 200 330s
 #   finish_load              waits for k6, prints its summary and returns its exit code (99: a threshold failed)
 #   stop_load                stops k6 if it still runs; each script's EXIT trap calls it
+# load_dropped_arrivals, set before start_load, is rollout.js's DROPPED_ARRIVALS: gate (the default: a dropped arrival
+# fails k6) or report (rollout-proof.sh --drain: it cannot, and judge_load warns instead).
 # The container has a name of its own, so a run whose script was killed (and could not stop it) is removed by the next.
 # k6 checks the front door's certificate against the cluster's CA: Go, which k6 is written in, takes its trusted roots
 # from SSL_CERT_FILE when it is set (https://pkg.go.dev/crypto/x509#SystemCertPool).
@@ -161,21 +164,27 @@ load_pid=""
 load_started=0
 load_dir=""
 load_container=newstore-rollout-k6
+load_dropped_arrivals=gate
 start_load() {
     load_dir="$1"
     local rate="${2:-50}" duration="${3:-120s}"
     front_door_ca "$load_dir"
+    # Where k6 writes its summary export: the image's user (k6, uid 12345) must be able to write there.
+    mkdir -p "$load_dir/out"
+    chmod 777 "$load_dir/out"
     # Pulled first, so the load starts when load_started says, not after a download.
     docker pull --quiet "$K6_IMAGE" > /dev/null
     docker rm -f "$load_container" > /dev/null 2>&1 || true
     docker run --rm --name "$load_container" --network host \
-        -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -e SSL_CERT_FILE=/ca/ca.crt \
-        "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' \
-        -e "RATE=$rate" -e "DURATION=$duration" /scripts/rollout.js \
+        -v "$repo_root/tests/load:/scripts:ro" -v "$load_dir:/ca:ro" -v "$load_dir/out:/out" \
+        -e SSL_CERT_FILE=/ca/ca.crt "$K6_IMAGE" run --quiet --no-color '--summary-trend-stats=med,p(95),p(99),max' \
+        --summary-export=/out/summary.json \
+        -e "RATE=$rate" -e "DURATION=$duration" -e "DROPPED_ARRIVALS=$load_dropped_arrivals" /scripts/rollout.js \
         > "$load_dir/k6.txt" 2>&1 &
     load_pid=$!
     load_started=$SECONDS
-    echo "k6 runs rollout.js ($K6_IMAGE): $rate requests a second for $duration to https://localhost:8443/api/videos"
+    echo "k6 runs rollout.js ($K6_IMAGE): $rate requests a second for $duration to https://localhost:8443/api/videos" \
+        "(dropped arrivals: $load_dropped_arrivals)"
 }
 finish_load() {
     local code=0
@@ -189,6 +198,49 @@ stop_load() {
     [[ -n "$load_pid" ]] && kill "$load_pid" 2> /dev/null || true
     load_pid=""
     docker rm -f "$load_container" > /dev/null 2>&1 || true
+}
+# Judges a run of rollout.js from k6's exit code and its summary export, and prints its counts on every run, 0 dropped
+# included, so a log shows the trend:
+#   k6's result: <n> requests, <n> failed, <n> with a 5xx; <n> of <n> arrivals dropped; the slowest request <ms> ms
+# It fails (returns 1 and says why) when k6 exited with any code but 0, the summary cannot be read, or a request failed
+# or was a 5xx. A dropped arrival fails it too with gate. With report (the drain; the owner, 2026-12-30, #258) it is a
+# GitHub Actions warning instead, which names the runner (its cloud and CPU model), the count and the slowest request.
+# The summary is k6's --summary-export, as grafana/k6:2.4.0 writes it (measured against a stand-in server): counts under
+# .metrics[<name>].count, times in milliseconds, and http_req_failed's failed requests as .passes (the samples that were
+# true). The arrivals are the iterations k6 started and the ones it dropped. Each count must be there, or the run is not
+# judged: rollout.js keeps every one of them with a threshold.
+judge_load() { # <k6 exit code> <summary export> <gate or report> <runner, as runner_named prints it>
+    local code="$1" summary="$2" drops="$3" runner="$4" counts requests failed errors dropped iterations slowest bad=0
+    case "$drops" in
+        gate | report) ;;
+        *) echo "judge_load: dropped arrivals are gate or report, not '$drops'" >&2; return 2 ;;
+    esac
+    if ! counts="$(jq -er '.metrics
+            | [.http_reqs.count, .http_req_failed.passes, .server_errors.count, .dropped_iterations.count,
+               .iterations.count, .http_req_duration.max]
+            | if all(type == "number") then "\(.[0]) \(.[1]) \(.[2]) \(.[3]) \(.[4]) \(.[5] * 10 | floor / 10)" else empty end' \
+            "$summary" 2> /dev/null)"; then
+        echo "k6's summary export ($summary) cannot be read, so the run cannot be judged"
+        return 1
+    fi
+    read -r requests failed errors dropped iterations slowest <<< "$counts"
+    echo "k6's result: $requests requests, $failed failed, $errors with a 5xx; $dropped of $((iterations + dropped)) arrivals dropped; the slowest request $slowest ms"
+    if [ "$code" != 0 ]; then
+        echo "k6 exited with $code: a threshold it gates on failed, or k6 did not finish (its summary is above)"
+        bad=1
+    fi
+    if [ "$failed" != 0 ] || [ "$errors" != 0 ]; then
+        echo "$failed request(s) failed, $errors with a 5xx: a failed request fails the run"
+        bad=1
+    fi
+    if [ "$dropped" != 0 ] && [ "$drops" = gate ]; then
+        echo "$dropped arrival(s) dropped: here a dropped arrival fails the run"
+        bad=1
+    fi
+    if [ "$bad" = 0 ] && [ "$dropped" != 0 ]; then
+        echo "::warning title=The drain proof dropped arrivals (#258)::$runner: $dropped of $((iterations + dropped)) arrivals dropped, the slowest request $slowest ms. No request failed and none was a 5xx; in the drain a dropped arrival warns and does not fail (the owner, 2026-12-30)."
+    fi
+    return "$bad"
 }
 # Why containers restarted: for each line "<namespace>/<pod>/<container> …" of a file, the container's last
 # termination (reason, exit code, start and end), the last 80 lines of its previous run's log, and the pod's events.
