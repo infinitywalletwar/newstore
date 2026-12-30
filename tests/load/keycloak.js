@@ -8,7 +8,7 @@ import { expectStatus } from './unexpected.js';
 
 // The Mac's published port; Compose passes the container URL (compose.load.yaml).
 const KEYCLOAK_URL = __ENV.KEYCLOAK_URL || 'http://localhost:8180';
-// Local-only credentials (AGENTS.md). Compose passes them; there is no default.
+// Local-only credentials (.claude/rules/local-stack.md). Compose passes them; there is no default.
 const ADMIN_USER = __ENV.KEYCLOAK_ADMIN_USER;
 const ADMIN_PASSWORD = __ENV.KEYCLOAK_ADMIN_PASSWORD;
 

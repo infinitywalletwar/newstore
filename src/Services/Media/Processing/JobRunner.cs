@@ -9,7 +9,7 @@ namespace NewStore.Media.Processing;
 
 /// <summary>
 /// Takes one claimed job from the original to Published: download, probe, encode, upload, and the one transaction that publishes.
-/// It also decides what a failure means (the rule of AGENTS.md for consumers: retry what may pass, fail what cannot):
+/// It also decides what a failure means (the rule of .claude/rules/messaging.md for consumers: retry what may pass, fail what cannot):
 /// <list type="bullet">
 /// <item>a <see cref="PermanentProcessingException"/> fails the job and the upload at once, with its reason;</item>
 /// <item>the job's timeout kills FFmpeg and fails it with <c>timed-out</c>;</item>

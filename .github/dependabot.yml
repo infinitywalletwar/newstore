@@ -4,7 +4,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # Two weeks, the rule of deploy/kind/versions.env (.claude/rules/cluster.md, "Version pins"): a release is taken once it is at least
     # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
     cooldown:
       default-days: 14
@@ -12,7 +12,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # Two weeks, the rule of deploy/kind/versions.env (.claude/rules/cluster.md, "Version pins"): a release is taken once it is at least
     # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
     cooldown:
       default-days: 14
@@ -40,7 +40,7 @@ updates:
     directories: ["/src/Services/*", "/src/Gateway", "/src/Fakes/*", "/web"]
     schedule:
       interval: "weekly"
-    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # Two weeks, the rule of deploy/kind/versions.env (.claude/rules/cluster.md, "Version pins"): a release is taken once it is at least
     # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
     cooldown:
       default-days: 14
@@ -56,7 +56,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # Two weeks, the rule of deploy/kind/versions.env (.claude/rules/cluster.md, "Version pins"): a release is taken once it is at least
     # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
     cooldown:
       default-days: 14
@@ -68,7 +68,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # Two weeks, the rule of deploy/kind/versions.env (AGENTS.md, "Cluster"): a release is taken once it is at least
+    # Two weeks, the rule of deploy/kind/versions.env (.claude/rules/cluster.md, "Version pins"): a release is taken once it is at least
     # 14 days old. Version updates only; security updates are not delayed (Dependabot options reference, cooldown).
     cooldown:
       default-days: 14

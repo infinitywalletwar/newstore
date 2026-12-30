@@ -32,7 +32,7 @@ workloads:
       Gateway__PublicOrigins__0: "{{ .Values.env.publicOrigin }}"
       Gateway__PublicOrigins__1: https://localhost:4200
       # The Envoy proxies have no fixed address, so the gateway believes X-Forwarded-For from the pod network. That is
-      # safe only because the NetworkPolicy (callers.envoy) lets no other pod connect (AGENTS.md, "Cluster").
+      # safe only because the NetworkPolicy (callers.envoy) lets no other pod connect (.claude/rules/cluster.md, "Network policies").
       Gateway__TrustedNetworks__0: "{{ .Values.env.podCidr }}"
     secrets:
       - { env: Oidc__ClientSecret, secret: gateway-client, key: client-secret }
