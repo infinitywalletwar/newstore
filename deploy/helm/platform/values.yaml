@@ -148,8 +148,9 @@ redis:
   enabled: false
   image: ""
   resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }
-  # Redis's own bound, under the limit above: at 96 MiB of data the container measured 112 to 118 MiB (ADR 0043). Change the
-  # two together.
+  # Redis's own bound, under the limit above: at 96 MiB of data the container measured 112 to 118 MiB (ADR 0043). A change
+  # of this value also changes the limit above if needed, the args in deploy/helm/tests/platform.assert.jq, the bytes
+  # deploy/kind/check-data.sh expects, and ADR 0043. If Redis is OOM-killed, lower this bound; do not raise the limit.
   maxmemory: 96mb
 
 # Keycloak in production mode on the cluster's Postgres, with newstore's realm (ADR 0033). The image comes from
