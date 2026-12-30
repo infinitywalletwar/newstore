@@ -11,8 +11,8 @@
 #               label cannot open the port;
 #   Kafka:      Ready; a pod with the client label lists topics on the bootstrap address, and one without it cannot
 #               open the port;
-#   Redis:      with the Secret's password it answers PONG, without it NOAUTH; a pod without the label cannot open
-#               the port.
+#   Redis:      with the Secret's password it answers PONG, without it NOAUTH; it holds at most 96 MiB and evicts
+#               keys with a TTL first (ADR 0043); a pod without the label cannot open the port.
 #
 # Usage: deploy/kind/check-data.sh   (removes the pods it starts, also when it fails)
 set -euo pipefail
@@ -199,11 +199,17 @@ try_redis='
   password="$(printf "%s" "$CONNECTION" | tr "," "\n" | sed -n "s/^password=//p")"
   for try in 1 2 3; do answer="$(redis-cli -h redis.data --no-auth-warning -a "$password" ping 2>&1)"; [ "$answer" = PONG ] && break; sleep 2; done
   echo "with: $answer"
-  echo "without: $(redis-cli -h redis.data ping 2>&1)"'
+  echo "without: $(redis-cli -h redis.data ping 2>&1)"
+  for setting in maxmemory maxmemory-policy; do
+    echo "$setting: $(redis-cli -h redis.data --no-auth-warning -a "$password" config get "$setting" 2>&1 | tail -n 1)"
+  done'
 once newstore check-redis-client "$REDIS_IMAGE" "$redis_client" "$redis_env" sh -c "$try_redis" > "$work/redis.txt" || true
 cat "$work/redis.txt"
 grep -qx 'with: PONG' "$work/redis.txt" || fail "Redis does not answer PONG to its password"
 grep -q '^without: NOAUTH' "$work/redis.txt" || fail "Redis answers without its password"
+# The values the platform chart sets: 96mb is 100663296 bytes (deploy/helm/platform/values.yaml, redis.maxmemory).
+grep -qx 'maxmemory: 100663296' "$work/redis.txt" || fail "Redis is not bounded at 96 MiB"
+grep -qx 'maxmemory-policy: volatile-ttl' "$work/redis.txt" || fail "Redis does not evict keys with a TTL first"
 if connects newstore check-redis-other '{ "app": "check-redis-other" }' redis.data 6379; then
     fail "a pod without the client label opened redis.data:6379"
 fi

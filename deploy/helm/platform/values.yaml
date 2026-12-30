@@ -148,6 +148,9 @@ redis:
   enabled: false
   image: ""
   resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }
+  # Redis's own bound, under the limit above: at 96 MiB of data the container measured 112 to 118 MiB (ADR 0043). Change the
+  # two together.
+  maxmemory: 96mb
 
 # Keycloak in production mode on the cluster's Postgres, with newstore's realm (ADR 0033). The image comes from
 # KEYCLOAK_IMAGE in deploy/kind/versions.env: up.sh sets it (lib.sh, platform_pins), the chart never names a version.
