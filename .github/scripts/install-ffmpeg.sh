@@ -2,42 +2,66 @@
 # Installs Ubuntu's ffmpeg package on a GitHub-hosted Ubuntu 24.04 runner: the same package as the worker image's
 # (ADR 0020).
 #
-# Usage: .github/scripts/install-ffmpeg.sh        (ci.yml's build-test and nightly.yml's large-upload run it)
+# Usage: FFMPEG_ATTEMPT_SECONDS="90 90 90" .github/scripts/install-ffmpeg.sh
+#   (ci.yml's build-test and nightly.yml's large-upload run it). FFMPEG_ATTEMPT_SECONDS holds one bound in seconds per
+#   attempt, so its length is the number of attempts; "90 90 90" when it is not set. The caller's step sets it, next to
+#   the timeout-minutes that must hold the attempts, the pauses and the install.
 #
-# Four times from 2026-12-21 to 12-30 a mirror that sent at 80 to 154 kB/s from start to end cost build-test its 15
-# minutes (#220). apt's own timeout ends a connection that sends nothing, never one that is only slow, so the download
-# is bounded here: up to 3 attempts of 90 s each, 10 s apart. An attempt only downloads (apt-get --download-only), so
-# cutting one never leaves dpkg half done; dpkg installs once, from apt's cache, after an attempt has finished.
+# Four times from 2026-12-21 to 12-30 a mirror that sent the lists or the packages at 80 to 154 kB/s, until the
+# step ended, cost build-test its 15 minutes (#220). apt's own timeout ends a connection that sends nothing, never one
+# that is only slow, so each attempt is bounded here, 10 s apart. An attempt only downloads (apt-get
+# --download-only), so cutting one never leaves dpkg half done; dpkg installs once, from apt's cache, after an attempt
+# has finished.
 #
 # The runner reads Ubuntu's archive through a list of mirrors: its sources name mirror+file:/etc/apt/apt-mirrors.txt,
 # whose first mirror is its cloud's (azure.archive.ubuntu.com on Azure), then archive.ubuntu.com, then
 # security.ubuntu.com (runner-images, configure-apt-sources.sh). apt leaves a mirror when a file fails, never when it is
 # slow. So once an attempt has run out of time, the next ones read the same sources through a copy of that list without
 # its first mirror. An attempt that apt itself failed is tried again on the same mirror. Either way apt checks the
-# archive's signature with the keyring the sources name (Signed-By), so every mirror serves the same package.
+# archive's signature with the keyring the sources name (Signed-By): the package is one that Ubuntu's archive key
+# signed, from whichever mirror. That does not prove a mirror is up to date; the version line printed at the end shows
+# which version was installed.
 # When the attempt that worked was not the first, a warning annotation says which one it was and which mirrors each
 # attempt asked. The workflow step's timeout-minutes bounds the whole.
 set -euo pipefail
 
-attempts=3
-seconds=90 # one attempt: apt-get update and the download, which took 6 to 20 s in 17 green runs
-pause=10   # seconds between two attempts
+# One bound per attempt, in seconds. The download (apt-get update and the packages) took 6 to 20 s in 17 green runs.
+read -r -a bounds <<< "${FFMPEG_ATTEMPT_SECONDS:-90 90 90}"
+for bound in "${bounds[@]}"; do
+  if ! [[ $bound =~ ^[1-9][0-9]*$ ]]; then
+    echo "::error title=FFMPEG_ATTEMPT_SECONDS is not a list of seconds (#220)::'${FFMPEG_ATTEMPT_SECONDS:-}'"
+    exit 2
+  fi
+done
+if [[ ${#bounds[@]} -eq 0 ]]; then
+  echo "::error title=FFMPEG_ATTEMPT_SECONDS is not a list of seconds (#220)::it is empty"
+  exit 2
+fi
+attempts=${#bounds[@]}
+pause=10 # seconds between two attempts
 mirrors=/etc/apt/apt-mirrors.txt
 sources=/etc/apt/sources.list.d/ubuntu.sources
 
 apt_options=() # none: the runner's sources; after a cut attempt, a copy of them without the first mirror
 without=""     # the mirror the attempts left, for the log and the annotation
+copy=""        # the folder of that copy
+output="$(mktemp)"
+# The copy and the attempts' output go when the script ends, whether it passes, fails or is stopped by a signal.
+cleanup() {
+  rm -f "$output"
+  if [[ -n "$copy" ]]; then rm -rf "$copy"; fi
+}
+trap cleanup EXIT
 
 # Points apt_options at a copy of the runner's sources whose mirror list lacks its first mirror, or says why it cannot.
 leave_the_first_mirror() {
-  local first copy
+  local first
   first="$(awk 'NF && $1 !~ /^#/ { print $1; exit }' "$mirrors" 2> /dev/null || true)"
   if [[ -z "$first" ]] || ! grep -qF "mirror+file:$mirrors" "$sources" 2> /dev/null; then
     echo "The sources read no mirror list ($mirrors), so the next attempt uses the same mirror"
     return 0
   fi
   copy="$(mktemp -d)"
-  chmod 755 "$copy" # apt reads the mirror list as its user _apt
   grep -vF "$first" "$mirrors" > "$copy/apt-mirrors.txt" || true
   if ! grep -q '[^[:space:]]' "$copy/apt-mirrors.txt"; then
     echo "$mirrors names no mirror after $first, so the next attempt uses the same mirror"
@@ -45,7 +69,14 @@ leave_the_first_mirror() {
   fi
   mkdir "$copy/sources.list.d"
   sed "s|mirror+file:$mirrors|mirror+file:$copy/apt-mirrors.txt|" "$sources" > "$copy/sources.list.d/ubuntu.sources"
-  apt_options=(-o "Dir::Etc::SourceParts=$copy/sources.list.d")
+  : > "$copy/sources.list"
+  # apt downloads as its user _apt, and the copy is the runner's: readable by all, whatever the umask.
+  chmod 755 "$copy" "$copy/sources.list.d"
+  chmod 644 "$copy/apt-mirrors.txt" "$copy/sources.list" "$copy/sources.list.d/ubuntu.sources"
+  # Exactly the copy, not the classic sources.list as well; and List-Cleanup off, or apt-get update would erase the
+  # lists of every source the copy does not name, the runner's own among them (apt-get(8), --list-cleanup).
+  apt_options=(-o "Dir::Etc::SourceList=$copy/sources.list" -o "Dir::Etc::SourceParts=$copy/sources.list.d"
+    -o APT::Get::List-Cleanup=false)
   without="${first#*://}"
   without="${without%%/*}"
   echo "The next attempts read Ubuntu's archive without $without, from:" \
@@ -62,8 +93,8 @@ served() { # <output>
 }
 
 earlier=""
-output="$(mktemp)"
 for attempt in $(seq "$attempts"); do
+  seconds=${bounds[attempt - 1]}
   where="${without:+, without $without}"
   echo "Download attempt $attempt of $attempts (up to $seconds s$where)"
   status=0
