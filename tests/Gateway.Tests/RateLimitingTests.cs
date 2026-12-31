@@ -252,6 +252,18 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     }
 
     [Fact]
+    public async Task The_view_limit_counts_an_address_whatever_its_user_agent()
+    {
+        // The viewer key includes the User-Agent, which the client writes. A limit keyed like the viewer would give every new
+        // User-Agent a new budget, so the limit counts the client: here the address the proxy reported.
+        await using var gateway = await StartAsync(view: 2);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1", userAgent: "agent-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1", userAgent: "agent-2")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await AnonymousViewAsync(gateway, "203.0.113.1", userAgent: "agent-3")).StatusCode);
+    }
+
+    [Fact]
     public async Task Disabled_limiter_lets_the_social_routes_through()
     {
         await using var gateway = await StartAsync(view: 1, social: 1, enabled: false);
@@ -398,12 +410,17 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     }
 
     /// <summary>An anonymous view of <see cref="VideoId"/>, with no cookie, from <paramref name="client"/>.</summary>
-    private static Task<HttpResponseMessage> AnonymousViewAsync(GatewayHarness gateway, string client)
+    private static Task<HttpResponseMessage> AnonymousViewAsync(GatewayHarness gateway, string client, string? userAgent = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/videos/{VideoId}/views");
         foreach (var (name, value) in From(client))
         {
             request.Headers.Add(name, value);
+        }
+
+        if (userAgent is not null)
+        {
+            request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         }
 
         return gateway.Browser.Gateway.SendAsync(request, Ct);

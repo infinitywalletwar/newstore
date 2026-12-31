@@ -94,6 +94,20 @@ public sealed class ViewerKeyTests(GatewayKeycloak keycloak)
     }
 
     [Fact]
+    public async Task A_view_with_a_token_the_gateway_cannot_validate_carries_the_token_and_a_key()
+    {
+        await using var gateway = await StartAsync();
+
+        var forwarded = await ViewAsync(gateway, remote: Proxy, forwardedFor: "203.0.113.7", Firefox, bearer: "not-a-valid-token");
+
+        // The caller is anonymous at the gateway, so the view gets a key. The token goes along as it came, as every bearer
+        // request's does; Community cannot validate it either, and on a call that is not authenticated it reads the key
+        // (ViewEndpoints.ViewerOf).
+        Assert.Equal(Expected("203.0.113.7", Firefox), KeyOf(forwarded));
+        Assert.Equal("not-a-valid-token", forwarded.Headers.Authorization?.Parameter);
+    }
+
+    [Fact]
     public async Task Other_routes_never_carry_the_key()
     {
         await using var gateway = await StartAsync();
@@ -145,14 +159,22 @@ public sealed class ViewerKeyTests(GatewayKeycloak keycloak)
         app.Stub.On(HttpMethod.Post, "/videos/{id}/views", _ => new HttpResponseMessage(HttpStatusCode.Accepted));
     });
 
-    /// <summary>An anonymous view, with no cookie, from <paramref name="remote"/>. Returns what Community's stub received.</summary>
+    /// <summary>
+    /// A view with no cookie from <paramref name="remote"/>, anonymous unless <paramref name="bearer"/> is a valid token. Returns what
+    /// Community's stub received.
+    /// </summary>
     private static async Task<HttpRequestMessage> ViewAsync(
-        GatewayHarness gateway, string remote, string forwardedFor, string userAgent, string? viewerKey = null)
+        GatewayHarness gateway, string remote, string forwardedFor, string userAgent, string? viewerKey = null, string? bearer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/videos/{VideoId}/views");
         foreach (var (name, value) in Headers(remote, forwardedFor, userAgent, viewerKey))
         {
             request.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        if (bearer is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         }
 
         var response = await gateway.Browser.Gateway.SendAsync(request, TestContext.Current.CancellationToken);

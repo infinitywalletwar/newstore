@@ -131,6 +131,25 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
         Assert.Null(forwarded.Headers.Authorization);
     }
 
+    [Theory]
+    [InlineData("/api/videos/00000000-0000-7000-8001-000000000011/related")]
+    [InlineData("/api/search/suggest?q=sour")]
+    public async Task Up_next_and_suggestions_are_forwarded_without_a_token(string path)
+    {
+        // Signed-out visitors see "Up next" and the suggestions too, so both routes are anonymous.
+        await using var gateway = await GatewayHarness.StartAsync(keycloak);
+        gateway.Stub
+            .On(HttpMethod.Get, "/videos/{id}/related", _ => Json("[]"))
+            .On(HttpMethod.Get, "/search/suggest", _ => Json("[]"));
+
+        var response = await gateway.Browser.GetAsync(path);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var forwarded = Assert.Single(gateway.Stub.Requests);
+        Assert.Equal($"http://catalog.test{path["/api".Length..]}", forwarded.RequestUri!.ToString());
+        Assert.Null(forwarded.Headers.Authorization);
+    }
+
     [Fact]
     public async Task Community_down_fails_only_its_own_routes()
     {
