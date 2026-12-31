@@ -152,9 +152,9 @@ has the measurements and the reasons behind every bound here.
 ## The three proofs under a steady load
 
 ADR 0034. Each runs `tests/load/rollout.js` (50 searches a second for 120 s through `https://localhost:8443`) with k6
-in a container on the host's network, and fails on one failed request, one 5xx or one dropped arrival. The cluster
-must be up with `--values load`. CI's `kind-smoke` runs all three on every pull request, `rollout-proof.sh` without
-`--drain`.
+in a container on the host's network, and fails on one failed request or one 5xx, and on one dropped arrival
+everywhere but in the drain, where dropped arrivals are a warning (#258; the owner, 2026-12-30). The cluster must be
+up with `--values load`. CI's `kind-smoke` runs all three on every pull request, `rollout-proof.sh` without `--drain`.
 
 - `deploy/kind/rollout-proof.sh [--drain]`: a rolling restart of `gateway` and `catalog`, and with `--drain` a drain
   of `newstore-worker2`.
@@ -163,8 +163,15 @@ must be up with `--values load`. CI's `kind-smoke` runs all three on every pull 
   - With `--drain` it refuses to drain unless `newstore-worker` has room for the largest budgeted pod on
     `newstore-worker2` (exit 3, "no room: placement"), prints each eviction a budget refused, and exits 4 when the
     drain times out.
-  - The drain is not a gate: `nightly.yml`'s job `kind-drain` runs it every night and on `workflow_dispatch`, on a
-    fresh cluster, because a drain leaves `newstore-worker` too full for another.
+  - It prints k6's counts on every run (`judge_load` in `lib.sh`): requests, failed, 5xx, dropped arrivals of all
+    arrivals, the slowest request.
+  - With `--drain` dropped arrivals do not fail it: they are a warning that names #258, the count, the slowest
+    request and the runner's cloud and CPU model, because on GitHub's runners the drain starves the runner's CPU and
+    k6 drops arrivals while no request fails (ADR 0034, the note of 2026-12-30).
+  - The drain is not a gate: `nightly.yml`'s job `kind-drain` runs it on a fresh cluster, because a drain leaves
+    `newstore-worker` too full for another, and only when the workflow is started by hand (`workflow_dispatch`:
+    `gh workflow run nightly`), not on its schedule: of 12 runs 3 measured a drain, because the pods of the drained
+    worker rarely fit on the kept one (#333; the owner, 2026-12-30).
 - `deploy/kind/check-consumer-stop.sh`: deletes a pod of `orders` and of `delivery`; each leaves its consumer groups
   within 5 s of being gone, and Delivery's other copy keeps consuming positions.
 - `deploy/kind/check-rollback.sh`: upgrades `catalog` with a readiness path that answers 404, with
