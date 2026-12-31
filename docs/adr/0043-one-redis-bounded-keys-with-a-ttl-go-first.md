@@ -2,7 +2,12 @@
 
 ## Status
 
-Accepted
+Accepted (the owner, 2026-12-27 and 2026-12-30) for the policy and for Compose's 128 MiB. Three points wait for the owner (Consequences, "The cluster's number: an open choice" and "The cluster's Redis requests 64Mi"):
+- the cluster's number, 96 MiB or 80 MiB;
+- the proposal to answer an OOM kill of Redis with a lower bound rather than a higher limit;
+- whether to raise the cluster's Redis request from 64Mi.
+
+Until the owner answers, the cluster runs 96 MiB, the owner's answer of 2026-12-30, with its 64Mi request, and AGENTS.md's memory rule stands as written.
 
 ## Date
 
@@ -97,17 +102,20 @@ Everything else stays as it was: Compose keeps the image's snapshot defaults (`C
   | 80 MiB | 2 | 96 MiB | 107, 116 MiB | 0 | 571,000 |
 
   - **Pods on the cluster cannot swap.** Kubernetes' default behaviour is `NoSwap`: "Workloads running as Pods on this node do not and cannot use swap" ([Swap memory management, 1.34](https://v1-34.docs.kubernetes.io/docs/concepts/cluster-administration/swap-memory-management/#swap-behaviors)). kind v0.33.0's kubelet configuration sets `failSwapOn: false` and no swap behaviour ([its template](https://github.com/kubernetes-sigs/kind/blob/v0.33.0/pkg/cluster/internal/kubeadm/config.go)), and `deploy/kind/cluster.yaml` sets only `system-reserved`.
-  - **So the 5 MiB that went to swap in Docker would, on the cluster, be reclaimed or end in an OOM kill.** Which of the two is not measured.
+  - **So the 5 MiB that went to swap in Docker would need room another way on the cluster.** A dirty anonymous page is reclaimed by swapping it out: "the dirty page will be swapped out" ([Memory management concepts, "Anonymous Memory"](https://docs.kernel.org/admin-guide/mm/concepts.html#anonymous-memory)). With no swap, the kernel would have to reclaim page cache instead, or kill Redis (["OOM killer"](https://docs.kernel.org/admin-guide/mm/concepts.html#oom-killer)). Which of the two would happen is not measured.
   - **By the rule that chose Compose's number, 96 MiB fails and 80 MiB passes.** "Holds at the planned loads" is no argument for either: the planned loads use a few MB.
-  - **The owner chooses.** Keeping 96 MiB accepts the tighter margin. 80 MiB costs nothing at the planned loads: 571,000 viewer memories fit, against 1,000 from a `social.js` run. Taking it changes:
+  - **The owner chooses.** Keeping 96 MiB accepts the tighter margin. The margin matters only when Redis is full, and what it guards against is an OOM kill. On the cluster Redis keeps nothing on disk, so a restart empties it: every session is signed out, and the pending views are lost (ADR 0041, Consequences). 80 MiB costs nothing at the planned loads: 571,000 viewer memories fit, against 1,000 from a `social.js` run. Taking it changes:
     - `redis.maxmemory` in `deploy/helm/platform/values.yaml`, with its comment;
     - the args in `platform.assert.jq`;
     - the bytes `check-data.sh` expects (83886080), its header and its message;
     - the documents that name 96 MiB: this record, ADR 0041's "Memory" and README's "Caching".
-  - **An OOM kill of Redis calls for a lower bound, not a higher limit.** This is an exception to AGENTS.md's memory rule ("When a pod is OOM-killed, raise its limit"). Redis's memory follows its bound: at the bound it holds as much as the bound lets it, plus overhead. A higher limit buys back room that the same bound would fill again, and it counts against the cluster's budget of limits (`check-budget.sh`). A lower bound costs only keys Redis may evict, and none at the planned loads.
-- **The cluster's Redis requests 64Mi** (`deploy/helm/platform/values.yaml`) but uses 112 to 118 MiB at its bound. On a node short of memory that puts it first in line:
-  - The kubelet ranks first for eviction "BestEffort or Burstable pods where the usage exceeds requests" ([Node-pressure eviction, 1.34](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction)).
-  - This cluster's memory eviction threshold is zero (ADR 0028), so the kernel's OOM killer acts first, and "Containers in low QoS pods that consume a large amount of memory relative to their scheduling requests are killed first" ([Node out of memory behavior](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#node-out-of-memory-behavior)).
+  - **A proposal for the owner: answer an OOM kill of Redis with a lower bound rather than a higher limit.** AGENTS.md's memory rule says "When a pod is OOM-killed, raise its limit". This record does not change that rule; if the owner agrees, one clause goes into it.
+    - **Both answers buy the same room.** Redis's memory follows its bound: at the bound it "evicts keys according to the chosen eviction policy until the total memory used is back below the limit" ([Key eviction](https://redis.io/docs/latest/develop/reference/eviction/)). So a higher limit adds headroom above what the same bound holds, and a lower bound makes Redis hold less under the same limit.
+    - **They differ in cost.** The higher limit counts against the cluster's budget of limits (`check-budget.sh`) all the time, whether Redis is full or not. The lower bound costs only keys Redis may evict, and none at the planned loads.
+- **The cluster's Redis requests 64Mi** (`deploy/helm/platform/values.yaml`) but uses 112 to 118 MiB at its bound. On a node short of memory that puts it among the first to go:
+  - The kubelet's first tier for eviction is "BestEffort or Burstable pods where the usage exceeds requests", ordered by priority and then by how far usage exceeds the request ([Node-pressure eviction, 1.34](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction)).
+  - This cluster's memory eviction threshold is zero (ADR 0028), so the kernel's OOM killer acts first. It scores each container by its share of memory plus an `oom_score_adj` that a low request raises, and "Containers in low QoS pods that consume a large amount of memory relative to their scheduling requests are killed first" ([Node out of memory behavior](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#node-out-of-memory-behavior)).
+  - A .NET pod using more memory could still score higher than Redis; that is reasoned, not measured.
 
   Whether to raise the request is a question for the owner; this record changes no request.
 - **Catalog's tag keys keep accumulating**, one per video or channel ever changed. With the longest TTL, they are the last keys with a TTL to go.
