@@ -23,6 +23,9 @@ workloads:
       Services__Inventory: http://inventory:8080
       Services__Orders: http://orders:8080
       Services__Media: http://media:8080
+      # Community's routes (src/Gateway/Proxy/ProxyExtensions.cs). The gateway stops at start without it. Until Community's
+      # chart is installed, its routes answer the gateway's error for a destination it cannot reach; every other route works.
+      Services__Community: http://community:8080
       # One address: Delivery's Service balances its pods, and readiness takes a pod out of it, so the gateway's own
       # health checks of each address (Compose's two containers) are off.
       Services__Delivery__0: http://delivery:8080

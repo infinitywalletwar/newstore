@@ -16,6 +16,7 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
     private static readonly Guid EditionId = Guid.Parse("00000000-0000-7000-8000-0000000000e1");
     private static readonly Guid UploadId = Guid.Parse("00000000-0000-7000-8000-0000000000a1");
     private static readonly Guid VideoId = Guid.Parse("00000000-0000-7000-8001-000000000011");
+    private static readonly Guid ChannelId = Guid.Parse("00000000-0000-7000-8001-000000000001");
 
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
@@ -117,6 +118,41 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
     }
 
     [Fact]
+    public async Task An_anonymous_view_is_forwarded_without_a_token()
+    {
+        await using var gateway = await GatewayHarness.StartAsync(keycloak);
+        gateway.Stub.On(HttpMethod.Post, "/videos/{id}/views", _ => new HttpResponseMessage(HttpStatusCode.Accepted));
+
+        var response = await gateway.Browser.SendAsync(HttpMethod.Post, $"/api/videos/{VideoId}/views");
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var forwarded = Assert.Single(gateway.Stub.Requests);
+        Assert.Equal($"http://community.test/videos/{VideoId}/views", forwarded.RequestUri!.ToString());
+        Assert.Null(forwarded.Headers.Authorization);
+    }
+
+    [Fact]
+    public async Task Community_down_fails_only_its_own_routes()
+    {
+        // Compose starts the gateway without waiting for Community: the shop must work while Community is stopped.
+        await using var gateway = await GatewayHarness.StartAsync(keycloak);
+        gateway.Stub
+            .On(HttpMethod.Post, "/videos/{id}/views", request => request.RequestUri!.Host == "community.test"
+                ? throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused (community.test:80)")
+                : new HttpResponseMessage(HttpStatusCode.Accepted))
+            .On(HttpMethod.Get, "/videos", _ => Json("""{"total":0}"""));
+
+        var view = await gateway.Browser.SendAsync(HttpMethod.Post, $"/api/videos/{VideoId}/views");
+        var search = await gateway.Browser.GetAsync("/api/videos");
+
+        // YARP's answer when it cannot reach the destination (ForwarderError.Request); it writes no body, so the status-code
+        // pages make it a problem.
+        Assert.Equal(HttpStatusCode.BadGateway, view.StatusCode);
+        Assert.Equal("application/problem+json", view.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+    }
+
+    [Fact]
     public async Task Other_authorization_headers_are_not_forwarded()
     {
         await using var gateway = await GatewayHarness.StartAsync(keycloak);
@@ -143,22 +179,41 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
         Assert.Empty(gateway.Stub.Requests);
     }
 
-    public static TheoryData<string, string, string> NewRoutes => new()
-    {
-        { "POST", "/api/videos", "catalog.test" },
-        { "GET", "/api/me/videos", "catalog.test" },
-        { "GET", "/api/me/channel", "catalog.test" },
-        { "PATCH", "/api/me/channel", "catalog.test" },
-        { "GET", $"/api/me/videos/{VideoId}", "catalog.test" },
-        { "PATCH", $"/api/videos/{VideoId}", "catalog.test" },
-        { "POST", "/api/uploads", "media.test" },
-        { "GET", $"/api/uploads/{UploadId}", "media.test" },
-        { "POST", $"/api/uploads/{UploadId}/complete", "media.test" },
-        { "DELETE", $"/api/uploads/{UploadId}", "media.test" },
-        { "GET", "/api/me/uploads", "media.test" },
-        { "POST", "/api/downloads", "media.test" },
-        { "GET", "/api/me/editions", "inventory.test" },
-    };
+    /// <summary>The newer routes that need a signed-in user.</summary>
+    private static readonly (string Method, string Path, string Host)[] SignedInRoutes =
+    [
+        ("POST", "/api/videos", "catalog.test"),
+        ("GET", "/api/me/videos", "catalog.test"),
+        ("GET", "/api/me/channel", "catalog.test"),
+        ("PATCH", "/api/me/channel", "catalog.test"),
+        ("GET", $"/api/me/videos/{VideoId}", "catalog.test"),
+        ("PATCH", $"/api/videos/{VideoId}", "catalog.test"),
+        ("POST", "/api/uploads", "media.test"),
+        ("GET", $"/api/uploads/{UploadId}", "media.test"),
+        ("POST", $"/api/uploads/{UploadId}/complete", "media.test"),
+        ("DELETE", $"/api/uploads/{UploadId}", "media.test"),
+        ("GET", "/api/me/uploads", "media.test"),
+        ("POST", "/api/downloads", "media.test"),
+        ("GET", "/api/me/editions", "inventory.test"),
+        ("GET", $"/api/videos/{VideoId}/me", "community.test"),
+        ("PUT", $"/api/videos/{VideoId}/reaction", "community.test"),
+        ("DELETE", $"/api/videos/{VideoId}/reaction", "community.test"),
+        ("PUT", $"/api/channels/{ChannelId}/subscription", "community.test"),
+        ("DELETE", $"/api/channels/{ChannelId}/subscription", "community.test"),
+        ("GET", "/api/me/subscriptions", "community.test"),
+        ("GET", "/api/me/feed", "community.test"),
+    ];
+
+    /// <summary>The newer routes anyone may call. A signed-in caller's token still goes with the request.</summary>
+    private static readonly (string Method, string Path, string Host)[] AnonymousRoutes =
+    [
+        // Catalog answers these from A10 on; until then it answers 404, and the gateway still forwards them.
+        ("GET", $"/api/videos/{VideoId}/related", "catalog.test"),
+        ("GET", "/api/search/suggest", "catalog.test"),
+        ("POST", $"/api/videos/{VideoId}/views", "community.test"),
+    ];
+
+    public static TheoryData<string, string, string> NewRoutes => [.. SignedInRoutes, .. AnonymousRoutes];
 
     [Theory]
     [MemberData(nameof(NewRoutes))]
@@ -178,22 +233,10 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
         Assert.False(forwarded.Headers.Contains("Cookie"), "The session cookie must stop at the gateway.");
     }
 
-    public static TheoryData<string, string> NewRoutePaths
-    {
-        get
-        {
-            var data = new TheoryData<string, string>();
-            foreach (var row in NewRoutes)
-            {
-                data.Add(row.Data.Item1, row.Data.Item2);
-            }
-
-            return data;
-        }
-    }
+    public static TheoryData<string, string> SignedInRoutePaths => [.. SignedInRoutes.Select(route => (route.Method, route.Path))];
 
     [Theory]
-    [MemberData(nameof(NewRoutePaths))]
+    [MemberData(nameof(SignedInRoutePaths))]
     public async Task New_routes_need_a_signed_in_user(string method, string path)
     {
         await using var gateway = await GatewayHarness.StartAsync(keycloak);

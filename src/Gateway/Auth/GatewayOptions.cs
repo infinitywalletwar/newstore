@@ -1,5 +1,7 @@
 using System.Net;
 
+using Microsoft.Extensions.Options;
+
 namespace NewStore.Gateway.Auth;
 
 /// <summary>Bound from the "Gateway" section and checked when the gateway starts.</summary>
@@ -42,7 +44,7 @@ public sealed class GatewayOptions
     public RateLimitingOptions RateLimiting { get; set; } = new();
 }
 
-/// <summary>Two limits: a token bucket on every request, and a stricter sliding window on the routes that buy.</summary>
+/// <summary>A token bucket on every request, and a stricter sliding window on each kind of route that costs more.</summary>
 public sealed class RateLimitingOptions
 {
     /// <summary>False switches the limits off: the load test's overlay does, because its buyers would hit them.</summary>
@@ -53,6 +55,12 @@ public sealed class RateLimitingOptions
 
     /// <summary>On the routes that create or pay an order.</summary>
     public SlidingWindowSettings Checkout { get; set; } = new();
+
+    /// <summary>On the route that reports a view: 30 a minute per viewer.</summary>
+    public SlidingWindowSettings View { get; set; } = new() { PermitLimit = 30 };
+
+    /// <summary>On the routes that like, dislike or subscribe, or take that back: 60 a minute per user, all four together.</summary>
+    public SlidingWindowSettings Social { get; set; } = new() { PermitLimit = 60 };
 }
 
 public sealed class TokenBucketSettings
@@ -100,14 +108,21 @@ public static class GatewayOptionsExtensions
             .Validate(o => o.RateLimiting.General.TokensPerPeriod >= 1, "Gateway:RateLimiting:General:TokensPerPeriod must be at least 1.")
             .Validate(o => o.RateLimiting.General.ReplenishmentPeriod > TimeSpan.Zero,
                 "Gateway:RateLimiting:General:ReplenishmentPeriod must be positive.")
-            .Validate(o => o.RateLimiting.Checkout.PermitLimit >= 1, "Gateway:RateLimiting:Checkout:PermitLimit must be at least 1.")
-            .Validate(o => o.RateLimiting.Checkout.Window > TimeSpan.Zero, "Gateway:RateLimiting:Checkout:Window must be positive.")
-            .Validate(o => o.RateLimiting.Checkout.SegmentsPerWindow >= 1,
-                "Gateway:RateLimiting:Checkout:SegmentsPerWindow must be at least 1.")
+            .ValidateSlidingWindow("Checkout", o => o.RateLimiting.Checkout)
+            .ValidateSlidingWindow("View", o => o.RateLimiting.View)
+            .ValidateSlidingWindow("Social", o => o.RateLimiting.Social)
             .ValidateOnStart();
 
         return builder.Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>() ?? new GatewayOptions();
     }
+
+    /// <summary>The three checks of a sliding window, each message naming the setting <c>Gateway:RateLimiting:&lt;name&gt;:…</c>.</summary>
+    private static OptionsBuilder<GatewayOptions> ValidateSlidingWindow(
+        this OptionsBuilder<GatewayOptions> options, string name, Func<GatewayOptions, SlidingWindowSettings> window) =>
+        options
+            .Validate(o => window(o).PermitLimit >= 1, $"Gateway:RateLimiting:{name}:PermitLimit must be at least 1.")
+            .Validate(o => window(o).Window > TimeSpan.Zero, $"Gateway:RateLimiting:{name}:Window must be positive.")
+            .Validate(o => window(o).SegmentsPerWindow >= 1, $"Gateway:RateLimiting:{name}:SegmentsPerWindow must be at least 1.");
 
     /// <summary>The value an <c>Origin</c> header is compared with: no trailing <c>/</c>, so <c>http://a/</c> equals <c>http://a</c>.</summary>
     internal static string NormalizeOrigin(string origin) => origin.TrimEnd('/');
