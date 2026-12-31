@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 
 using NewStore.Catalog.Channels;
+using NewStore.Catalog.Stats;
 using NewStore.Catalog.Videos;
 using NewStore.Contracts.Community;
 using NewStore.Messaging;
@@ -172,6 +175,40 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
     }
 
     [Fact]
+    public async Task A_channels_stats_drop_its_published_video_pages_then_its_own()
+    {
+        var (studio, first) = await PublishedVideoAsync();
+        var second = await PublishedVideoAsync(studio, "Second");
+        await studio.AddVideoAsync("A draft, whose page is never cached");
+        var channelId = await ChannelIdAsync(studio);
+        var cache = new RecordingHybridCache();
+
+        await HandleWithAsync<ChannelStatsHandler, ChannelStats>(cache, ChannelStatsOf(channelId, version: 1, subscribers: 3));
+
+        // The videos' drops overlap, so their order is free; the channel's page comes after all of them.
+        Assert.Equal($"channel:{studio.Slug}", cache.Dropped[^1]);
+        Assert.Equal(new[] { $"video:{first}", $"video:{second}" }.Order(), cache.Dropped[..^1].Order());
+    }
+
+    [Fact]
+    public async Task A_stale_snapshot_drops_nothing()
+    {
+        var (studio, videoId) = await PublishedVideoAsync();
+        var channelId = await ChannelIdAsync(studio);
+        var cache = new RecordingHybridCache();
+        await HandleWithAsync<VideoStatsHandler, VideoStats>(cache, Stats(videoId, version: 2, views: 5));
+        await HandleWithAsync<ChannelStatsHandler, ChannelStats>(cache, ChannelStatsOf(channelId, version: 2, subscribers: 5));
+        var drops = cache.Dropped.Length;
+
+        await HandleWithAsync<VideoStatsHandler, VideoStats>(cache, Stats(videoId, version: 1, views: 4));
+        await HandleWithAsync<VideoStatsHandler, VideoStats>(cache, Stats(videoId, version: 2, views: 6));
+        await HandleWithAsync<ChannelStatsHandler, ChannelStats>(cache, ChannelStatsOf(channelId, version: 1, subscribers: 4));
+        await HandleWithAsync<ChannelStatsHandler, ChannelStats>(cache, ChannelStatsOf(channelId, version: 2, subscribers: 6));
+
+        Assert.Equal(drops, cache.Dropped.Length);
+    }
+
+    [Fact]
     public async Task Popular_orders_by_the_last_seven_days_then_id()
     {
         var (studio, first) = await PublishedVideoAsync();
@@ -264,6 +301,21 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
         return videoId;
     }
 
+    private async Task<Guid> ChannelIdAsync(Studio studio)
+    {
+        using var client = factory.CreateClient();
+        return (await client.GetFromJsonAsync<ChannelPage>($"/channels/{studio.Slug}", Ct))!.Id;
+    }
+
+    /// <summary>Through a handler built with <paramref name="cache"/> in place of the app's HybridCache.</summary>
+    private async Task HandleWithAsync<THandler, TEvent>(RecordingHybridCache cache, TEvent integrationEvent)
+        where THandler : IIntegrationEventHandler<TEvent>
+        where TEvent : IIntegrationEvent
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await ActivatorUtilities.CreateInstance<THandler>(scope.ServiceProvider, cache).HandleAsync(integrationEvent, Ct);
+    }
+
     /// <summary>Through the handler the consumer calls, outside Kafka and outside the inbox's transaction.</summary>
     private async Task HandleAsync<TEvent>(TEvent integrationEvent)
         where TEvent : IIntegrationEvent
@@ -314,5 +366,30 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
         }
 
         Assert.Fail("The message was not handled within 15 seconds.");
+    }
+
+    /// <summary>A HybridCache that only records the tags it is asked to drop, in the order the calls start.</summary>
+    private sealed class RecordingHybridCache : HybridCache
+    {
+        private readonly ConcurrentQueue<string> _dropped = new();
+
+        public string[] Dropped => [.. _dropped];
+
+        public override ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default)
+        {
+            _dropped.Enqueue(tag);
+            return ValueTask.CompletedTask;
+        }
+
+        public override ValueTask<T> GetOrCreateAsync<TState, T>(
+            string key, TState state, Func<TState, CancellationToken, ValueTask<T>> factory, HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public override ValueTask SetAsync<T>(
+            string key, T value, HybridCacheEntryOptions? options = null, IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public override ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }
