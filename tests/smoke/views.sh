@@ -8,7 +8,7 @@
 #         Community drops a call with two keys, the count is the same; ViewerKeyTests proves the replacing.)
 #   5.    the first User-Agent with a forged X-Forwarded-For: the front door writes that header itself, so the first viewer again.
 # The count reaches Catalog through Community's flush (5 s), its stats publisher and Kafka, so it is polled; a read that fails
-# while polling is tried again until the deadline.
+# while polling is tried again until the deadline, but the last read, at the end of the settle window, must succeed.
 #
 # Usage: tests/smoke/views.sh <origin> [ca-file]
 #        <origin> is the front door, such as https://localhost:8443. ca-file is the certificate to trust for https. Needs curl
@@ -98,5 +98,9 @@ while [ $((SECONDS - settled)) -lt "$settle_seconds" ]; do
     false
   fi
 done
+# The count judged at the end is one read now, with no ride-over: a window in which every read failed fails here.
+now="$(views)"
+echo "views after the settle window: $now (expected $expected)"
+test "$now" -eq "$expected"
 
 echo "views.sh: all checks passed (views $before -> $now)"
