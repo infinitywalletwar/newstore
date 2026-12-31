@@ -533,6 +533,23 @@ if [ "$(wc -l <<< "$judge")" -eq 1 ] && [[ "$judge" == *'judge_load "$k6_code" "
 else
     fail "rollout-proof.sh does not judge with load_dropped_arrivals: $judge"
 fi
+# ...and fails the proof on the judge's verdict: the line after the call.
+verdict="$(grep -A1 '^judge_load ' "$proof" | tail -n 1)"
+if [ "$verdict" = '    || fail "k6'"'"'s result fails the proof (why above)"' ]; then
+    echo "ok   rollout-proof.sh fails the proof when judge_load fails"
+else
+    fail "rollout-proof.sh does not fail on judge_load's verdict: '$verdict'"
+fi
+# No other script picks a mode: only lib.sh (the default) and rollout-proof.sh assign it, and only start_load hands k6
+# DROPPED_ARRIVALS, so check-consumer-stop.sh, check-rollback.sh or a workflow step cannot make a drop pass. A line with
+# a # before the name is a comment (ci.yml's charts step names DROPPED_ARRIVALS=report in one).
+setters="$(cd "$repo_root" && grep -rlE '^[^#]*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' deploy .github tests/load \
+    --include='*.sh' --include='*.yml' --include='*.js' | grep -vx 'tests/load/check-thresholds.sh' | sort | paste -sd ' ' -)"
+if [ "$setters" = "deploy/kind/lib.sh deploy/kind/rollout-proof.sh" ]; then
+    echo "ok   only lib.sh and rollout-proof.sh set the mode: $setters"
+else
+    fail "the mode is set in: $setters (wanted deploy/kind/lib.sh deploy/kind/rollout-proof.sh)"
+fi
 
 echo "== unexpected.js: an unexpected response is printed once a VU, and its check still fails the run (#300)"
 # A k6 run of the pinned image with made-up responses: one the step expects, then two it does not. Only the first

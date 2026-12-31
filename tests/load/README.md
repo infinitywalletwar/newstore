@@ -31,7 +31,7 @@ Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 | Drain with the sleep (CI run 49693624331, values-2 and values-3) | restart, then a drain of newstore-worker2 | 5,963 and 5,857 | 0 and 0 | 37 and 144 | 2.40 s / 5.79 s and 3.58 s / 5.75 s |
 | Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
 
-The drains' dropped arrivals come from a stall during the drain (#258): the slowest request took up to about 5.8 s in the runs above, 2.16 to 6.79 s in the first experiment's drains and 1.78 to 15.08 s in the second's, whose drain came while the request path was still warming up (ADR 0034, the note of 2026-12-30). Two experiments on 21 fresh clusters found the runner's CPU starved by the drain while no request failed (ADR 0034, the note of 2026-12-30), so in the drain a dropped arrival is a warning, and a failed request or a 5xx still fails it. The drain runs by hand, not on pull requests and not every night (ADR 0034, #333).
+The drains' dropped arrivals come from a stall during the drain (#258): the slowest request took up to about 5.8 s in the drains with the sleep above, 2.16 to 6.79 s in the first experiment's drains and 1.78 to 15.08 s in the second's, whose drain came while the request path was still warming up (ADR 0034, the note of 2026-12-30). Two experiments on 21 fresh clusters found the runner's CPU starved by the drain while no request failed (ADR 0034, the note of 2026-12-30), so in the drain a dropped arrival is a warning, and a failed request or a 5xx still fails it. The drain runs by hand, not on pull requests and not every night (ADR 0034, #333).
 
 ## last-copy.js on kind (Phase 5, ADR 0036)
 
