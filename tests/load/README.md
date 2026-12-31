@@ -8,7 +8,7 @@
 - `deploy/kind/check-consumer-stop.sh`: one pod of `orders` and one of `delivery` deleted;
 - `deploy/kind/check-rollback.sh`: a release of `catalog` whose new pod never becomes ready, rolled back by Helm.
 
-- `deploy/kind/rollout-proof.sh --drain`: the same with a drain of `newstore-worker2` after the restart. Not a pull-request gate: `nightly.yml`'s job `kind-drain` runs it (ADR 0034).
+- `deploy/kind/rollout-proof.sh --drain`: the same with a drain of `newstore-worker2` after the restart. Not a pull-request gate: `nightly.yml`'s job `kind-drain` runs it when the workflow is started by hand (`gh workflow run nightly`), not every night: of 12 runs 3 measured a drain, because the pods of the drained worker rarely fit on the kept one (#333; ADR 0034). Its dropped arrivals warn and do not fail it (`DROPPED_ARRIVALS=report`, below).
 
 Each starts k6 in a container on the host's network (`deploy/kind/lib.sh`, `start_load`), with the cluster's CA mounted and `SSL_CERT_FILE` pointing at it, so the certificate is checked. The executor is `constant-arrival-rate`: a request starts every 20 ms whether or not the last one has answered, so a slow moment costs requests in flight instead of slowing the test down. All 100 VUs exist before the first request (the lesson of #102 below).
 
@@ -17,6 +17,8 @@ Each starts k6 in a container on the host's network (`deploy/kind/lib.sh`, `star
 | `http_req_failed: rate==0` | No request had a status outside 200 to 399, k6's "expected" range by default. |
 | `server_errors: count==0` | No 5xx, counted on its own so the summary names the kind of failure. |
 | `dropped_iterations: count==0` | k6 started all 6,000 requests: it never ran out of VUs. |
+
+With `DROPPED_ARRIVALS=report`, which only `rollout-proof.sh --drain` passes (`load_dropped_arrivals` in `deploy/kind/lib.sh`), the last one is `count>=0` and cannot fail: k6 still counts the drops, and the script prints them on every run and warns, naming #258, when there are any (`judge_load`). A failed request and a 5xx fail every run. Any other value of `DROPPED_ARRIVALS` than `gate` (the default) or `report` stops the script.
 
 Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 
@@ -29,7 +31,7 @@ Measured on GitHub's runner (kind, `--values load`; never on the Mac):
 | Drain with the sleep (CI run 49693624331, values-2 and values-3) | restart, then a drain of newstore-worker2 | 5,963 and 5,857 | 0 and 0 | 37 and 144 | 2.40 s / 5.79 s and 3.58 s / 5.75 s |
 | Drain without the sleep (CI run 49693624331, prestop0-3) | the same, gateway and catalog at `preStopSeconds: 0` | 5,823 | 14 (all 5xx) | 177 | 3.77 s / 7.35 s |
 
-The drains' dropped arrivals come from a stall of up to about 5.8 s during the drain, whose cause is not known yet (#258). The drain runs nightly, not on pull requests (ADR 0034).
+The drains' dropped arrivals come from a stall during the drain (#258): the slowest request took up to about 5.8 s in the drains with the sleep above, 2.16 to 6.79 s in the first experiment's drains and 1.78 to 15.08 s in the second's, whose drain came while the request path was still warming up (ADR 0034, the note of 2026-12-30). Two experiments on 21 fresh clusters found the runner's CPU starved by the drain while no request failed (ADR 0034, the note of 2026-12-30), so in the drain a dropped arrival is a warning, and a failed request or a 5xx still fails it. The drain runs by hand, not on pull requests and not every night (ADR 0034, #333).
 
 ## last-copy.js on kind (Phase 5, ADR 0036)
 
