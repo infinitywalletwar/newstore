@@ -74,7 +74,7 @@ describe('video card', () => {
     });
 
     expect(within(card).getByTestId('card-views')).toHaveTextContent('1.2K views');
-    expect(within(card).getByTestId('card-price')).toHaveTextContent('DVD from 19.99');
+    expect(within(card).getByTestId('card-price')).toHaveTextContent(/^DVD 19\.99$/);
     expect(within(card).getByTestId('card-copies-left')).toHaveTextContent('3 left');
   });
 
@@ -93,9 +93,8 @@ describe('video card', () => {
     );
 
     const cheapest = screen.getByTestId('video-card');
-    expect(within(cheapest).getByTestId('card-price')).toHaveTextContent('Digital from 4.99');
+    expect(within(cheapest).getByTestId('card-price')).toHaveTextContent(/^Digital 4\.99$/);
     expect(within(cheapest).getByTestId('card-copies-left')).toHaveTextContent('962 left');
-    // One edition, not the start of a range of prices: no "from".
     const scarcest = screen.getByTestId('shelf-card');
     expect(within(scarcest).getByTestId('card-price')).toHaveTextContent(/^DVD 29\.00$/);
     expect(within(scarcest).getByTestId('card-copies-left')).toHaveTextContent('2 left');
