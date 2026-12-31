@@ -118,6 +118,21 @@ Everything else stays as it was: Compose keeps the image's snapshot defaults (`C
   - This cluster's memory eviction threshold is zero (ADR 0028), so the kernel's OOM killer acts first. It scores each container by its share of memory plus an `oom_score_adj` that a low request raises, and "Containers in low QoS pods that consume a large amount of memory relative to their scheduling requests are killed first" ([Node out of memory behavior](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#node-out-of-memory-behavior)).
   - A .NET pod using more memory could still score higher than Redis; that is reasoned, not measured.
 
-  The owner decided on 2026-12-31 to raise the request if the budget holds.
+  The owner decided on 2026-12-31 to raise the request if the budget holds. It is now **128Mi, equal to its limit**, as a .NET pod's request equals its limit (AGENTS.md, "The memory rule"). 128Mi covers both container peaks measured at 80 MiB (107 and 116 MiB); 112Mi, for example, would not. The budget, from `deploy/helm/tests/check-budget.sh`, in MiB:
+
+  | | Request 64Mi | Request 128Mi | Ceiling |
+  |---|---|---|---|
+  | Requests at rest, with Kubernetes itself | 10,584 | 10,648 | 12,288 |
+  | Requests with every autoscaler at its maximum | 11,992 | 12,056 | 12,288 |
+  | Limits at rest | 15,052 | 15,052 | 15,053 |
+  | `data`'s quota: at rest, then with Redis's surge pod | 1,216, then 1,280 | 1,280, then 1,408 | 1,408 |
+
+  - **`data`'s quota now holds exactly, with no room left.** Postgres's 384, Kafka's 768 and Redis's 128 at rest, plus 128 for Redis's surge pod in a rollout, make 1,408 of 1,408. A pod added to `data` needs the quota raised first.
+  - **`newstore`'s quota does not move:** 4,000 at rest of 5,120. `check-policies.sh`'s 60 probes in `newstore`, 16 MiB each (960 MiB), keep their 1,120 MiB of headroom. No probe and no `check-data.sh` pod runs in `data`.
+  - **The drain proof's room check does not move.**
+    - Redis ran on `newstore-worker2` in the four nightly drain runs of 2026-12-28 to 2026-12-31 (`kubectl get pods -o wide` in their logs).
+    - The check compares the free requests on `newstore-worker` with the largest pod under a disruption budget on `newstore-worker2`. Redis has no disruption budget, and its request sits on the drained node, so the check's numbers stay the same (on 2026-12-31, 210 MiB free against orders' 320 MiB).
+    - The drain itself must place Redis on `newstore-worker`: 128 MiB now, instead of 64.
+    - A run in which the scheduler puts Redis on `newstore-worker` would have 64 MiB less free there than before.
 - **Catalog's tag keys keep accumulating**, one per video or channel ever changed. With the longest TTL, they are the last keys with a TTL to go.
 - **The measurements ran on Compose's pin, `redis:8.12.1`,** and the cluster's count on its pin, `8.12.0`; the tests' containers run `redis:8.10.3`.
