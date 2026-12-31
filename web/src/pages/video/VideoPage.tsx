@@ -253,7 +253,7 @@ function About({ video, own, social }: { video: VideoDetails; own: boolean | und
  */
 const FOLD_AFTER = { characters: 240, lines: 3 };
 
-/** The views (when Catalog sends them), the date, the category and the tags, then the description. */
+/** The views, the date, the category and the tags, then the description. */
 function Description({ video }: { video: VideoDetails }) {
   const [open, setOpen] = useState(false);
   const textId = useId();
@@ -265,7 +265,7 @@ function Description({ video }: { video: VideoDetails }) {
   return (
     <Card className="mt-6">
       <p className="tabular text-sm font-semibold text-ink">
-        {views !== undefined && `${formatCount(views)} ${views === 1 ? 'view' : 'views'} · `}
+        {`${formatCount(views)} ${views === 1 ? 'view' : 'views'} · `}
         <time dateTime={video.publishedAt}>{formatDate(video.publishedAt)}</time>
         {category && ` · ${category}`}
       </p>

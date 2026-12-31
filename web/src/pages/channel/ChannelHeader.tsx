@@ -28,10 +28,10 @@ export interface ChannelHeaderProps {
  * subscribers and videos, and Subscribe.
  *
  * The video count is `videos.total` of the whole channel, never the page shown or the On sale tab's. The subscriber
- * count is Catalog's, absent while Catalog does not send it; it moves with a click on Subscribe at once. Subscribe is
- * pressed when the channel is in `GET /api/me/subscriptions` (Community), the list the left menu shows. When that read
- * fails (Community down, or the gateway's 404 while it does not route Community) Subscribe is disabled under a short
- * note, and the rest of the page stays, as on the watch page.
+ * count is Catalog's; it moves with a click on Subscribe at once. Subscribe is pressed when the channel is in
+ * `GET /api/me/subscriptions` (Community), the list the left menu shows. When that read fails (Community down, or the
+ * gateway's 404 while it does not route Community) Subscribe is disabled under a short note, and the rest of the page
+ * stays, as on the watch page.
  *
  * For its owner (`owner`) the name is that read's, straight from Catalog's database, while the public page can be up
  * to a minute old in a Catalog copy's cache (ADR 0009): the owner sees their own edit at once.
@@ -59,16 +59,14 @@ export function ChannelHeader({ channel, owner, own }: ChannelHeaderProps) {
         return others && { items: to ? [...others, added] : others };
       });
       // Every page and tab of this channel (`queries.channel`'s keys start with its slug).
-      queryClient.setQueriesData<ChannelPage>({ queryKey: ['channels', channel.slug] }, (page) =>
-        page?.subscribers === undefined ? page : { ...page, subscribers: page.subscribers + Number(to) - Number(from) },
+      queryClient.setQueriesData<ChannelPage>(
+        { queryKey: ['channels', channel.slug] },
+        (page) => page && { ...page, subscribers: page.subscribers + Number(to) - Number(from) },
       );
     },
   });
   const off = isSignedIn && following.isError;
-  const subscribers =
-    channel.subscribers === undefined
-      ? undefined
-      : channel.subscribers + Number(subscription.subscribed) - Number(held);
+  const subscribers = channel.subscribers + Number(subscription.subscribed) - Number(held);
   const { total } = channel.videos;
   const { name } = owner ?? channel;
   const hue = hueOf(channel.slug);
@@ -93,14 +91,10 @@ export function ChannelHeader({ channel, owner, own }: ChannelHeaderProps) {
             {name}
           </h1>
           <p className="tabular mt-1 text-sm text-ink-muted">
-            {subscribers !== undefined && (
-              <>
-                <span data-testid="subscriber-count">
-                  {formatCount(subscribers)} {subscribers === 1 ? 'subscriber' : 'subscribers'}
-                </span>
-                <span aria-hidden="true"> · </span>
-              </>
-            )}
+            <span data-testid="subscriber-count">
+              {formatCount(subscribers)} {subscribers === 1 ? 'subscriber' : 'subscribers'}
+            </span>
+            <span aria-hidden="true"> · </span>
             <span data-testid="channel-video-count">
               {total} {total === 1 ? 'video' : 'videos'}
             </span>

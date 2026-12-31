@@ -50,8 +50,6 @@ export function VideoCard({
   channelLink = true,
   'data-testid': testId = 'video-card',
 }: VideoCardProps) {
-  // Catalog sends `views` on every card (models.ts); a card without it still shows no count, never a zero that was
-  // not sent.
   const { views } = video;
   const edition = which === 'cheapest' ? video.cheapestEdition : video.scarcestEdition;
   // One structure for both layouts (ARCHITECTURE.md, "Responsive"): the side layout restyles it from `lg` up.
@@ -94,14 +92,10 @@ export function VideoCard({
             )}
           </p>
           <p className={cx('tabular truncate text-sm text-ink-muted', side && 'lg:text-xs')}>
-            {views !== undefined && (
-              <>
-                <span data-testid="card-views">
-                  {formatCount(views)} {views === 1 ? 'view' : 'views'}
-                </span>
-                <span aria-hidden="true"> · </span>
-              </>
-            )}
+            <span data-testid="card-views">
+              {formatCount(views)} {views === 1 ? 'view' : 'views'}
+            </span>
+            <span aria-hidden="true"> · </span>
             <time dateTime={video.publishedAt} title={formatDate(video.publishedAt)}>
               {formatRelative(video.publishedAt)}
             </time>

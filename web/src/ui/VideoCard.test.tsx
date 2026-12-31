@@ -107,16 +107,6 @@ describe('video card', () => {
     expect(within(card).queryByTestId('card-price')).toBeNull();
     expect(within(card).queryByTestId('card-copies-left')).toBeNull();
   });
-
-  it('A_card_without_the_counts_shows_no_count', () => {
-    // Catalog sends the counts on every card since #346 (required in models.ts), so only a cast builds one without
-    // them. The card still guards it as it did before: it must not break, nor show a made-up zero.
-    const { views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
-    const card = renderCard(older as VideoSummary);
-
-    expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
-    expect(within(card).queryByTestId('card-views')).toBeNull();
-  });
 });
 
 describe('a card on a shelf', () => {
