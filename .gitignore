@@ -507,7 +507,7 @@ deploy/helm/services/*/Chart.lock
 web/.angular/
 
 # The agents' working notes (briefs, reports, reviews); a fresh clone has no .gitignore inside it
-.superpowers/
+/.superpowers/
 
 # Git worktrees, one per task branch; a fresh clone has no .gitignore inside it
-.worktrees/
+/.worktrees/
