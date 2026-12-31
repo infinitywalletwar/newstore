@@ -91,10 +91,10 @@ flowchart TB
     Community --> DB[(community database)]
     Community --> Redis[(Redis: view memory and buffer)]
     Community -- "video and channel stats" --> T2[["community.stats"]]
-    T2 -. "planned: Task A8" .-> Catalog
+    T2 -- "the counts on cards and pages" --> Catalog
 ```
 
-Solid arrows are built; dashed ones are planned: the gateway's routes to Community (Phase 8a, Task A11), Catalog storing the counts from `community.stats` (Task A8), and Community's copy of who owns which copy, from `inventory.copies`.
+Solid arrows are built; dashed ones are planned: the gateway's routes to Community (Phase 8a, Task A11), and Community's copy of who owns which copy, from `inventory.copies`.
 
 The gateway sends a browser's social calls to Community and everything else where it goes today. Catalog and Community talk only through Kafka: Catalog tells Community what exists, and Community tells Catalog the counts.
 

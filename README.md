@@ -109,13 +109,13 @@ flowchart TB
     T5 -- "RefundRequested" --> Payments
     T5 -- "ShipmentRequested" --> Delivery["Delivery API"]
     Catalog -- "VideoSnapshot, ChannelSnapshot" --> T6[["catalog.snapshots"]] --> Community
-    Community -- "VideoStats, ChannelStats" --> T7[["community.stats"]]
+    Community -- "VideoStats, ChannelStats" --> T7[["community.stats"]] --> Catalog
     Courier["Delivery courier"] == "CourierPosition: a stream" ==> T8[["delivery.positions"]] ==> Delivery
 ```
 
 An arrow into a topic is an event the producer writes to its outbox in the same transaction as the change; a relay publishes it to Kafka, keyed by the aggregate's id. An arrow out of a topic is a handler that runs in the consumer's inbox transaction, once per message id, so a repeat changes nothing (ADR 0008). On a shared topic a consumer skips the types it names as not its own: Payments skips `ShipmentRequested`, Delivery skips `RefundRequested`.
 
-The courier's positions are the one stream: produced without the outbox, read in batches without the inbox, and stored once per shipment and sequence number, because the next position replaces a lost one (ADR 0022). `community.stats` has no consumer yet; Catalog starts reading it in Phase 8a (ADR 0040). How to publish and consume: [`AGENTS.md`](AGENTS.md).
+The courier's positions are the one stream: produced without the outbox, read in batches without the inbox, and stored once per shipment and sequence number, because the next position replaces a lost one (ADR 0022). Catalog keeps the newest counts from `community.stats` for its cards, pages and popular order (ADR 0040). How to publish and consume: [`AGENTS.md`](AGENTS.md).
 
 ## The checkout
 
