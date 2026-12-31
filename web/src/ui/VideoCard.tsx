@@ -50,7 +50,8 @@ export function VideoCard({
   channelLink = true,
   'data-testid': testId = 'video-card',
 }: VideoCardProps) {
-  // `views` is absent until Catalog sends the counts (models.ts): no count then, never a zero that was not sent.
+  // Catalog sends `views` on every card (models.ts); a card without it still shows no count, never a zero that was
+  // not sent.
   const { views } = video;
   const edition = which === 'cheapest' ? video.cheapestEdition : video.scarcestEdition;
   // One structure for both layouts (ARCHITECTURE.md, "Responsive"): the side layout restyles it from `lg` up.

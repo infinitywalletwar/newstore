@@ -626,9 +626,12 @@ describe('watch page', () => {
   });
 
   it('A_video_without_the_new_counts_shows_no_numbers', async () => {
-    // Catalog sends the counts from A8 on: until then no views or likes on the video, no subscribers on its channel.
+    // Catalog sends the counts since #346 (required in models.ts), so only a cast builds an answer without them. The
+    // page still guards it as it did before: no views or likes on the video, no subscribers on its channel.
     const { likes, views, ...older } = video({ likes: 3 });
-    const { user } = await open({ details: { ...older, channel: { id: 'c1', name: 'Bakery', slug: 'bakery' } } });
+    const { user } = await open({
+      details: { ...older, channel: { id: 'c1', name: 'Bakery', slug: 'bakery' } } as VideoDetails,
+    });
 
     await user.click(await enabled('like'));
 

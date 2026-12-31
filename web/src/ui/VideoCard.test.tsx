@@ -109,10 +109,10 @@ describe('video card', () => {
   });
 
   it('A_card_without_the_counts_shows_no_count', () => {
-    // Until A8 reaches the running Catalog its cards come without the counts (optional in models.ts): the card must not
-    // break, nor show a made-up zero.
+    // Catalog sends the counts on every card since #346 (required in models.ts), so only a cast builds one without
+    // them. The card still guards it as it did before: it must not break, nor show a made-up zero.
     const { views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
-    const card = renderCard(older);
+    const card = renderCard(older as VideoSummary);
 
     expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
     expect(within(card).queryByTestId('card-views')).toBeNull();

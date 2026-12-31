@@ -761,9 +761,8 @@ describe('mock api', () => {
       expect(call(`GET /api/videos?${query}`).status, query).toBe(400);
     }
 
-    // The sorts: popular by views; scarce is on sale, the fewest copies left first (v2's last 2 DVDs); new by date.
-    const views = list('sort=popular&pageSize=100').map((v) => v.views);
-    expect(views).toEqual([...views].sort((a, b) => b - a));
+    // The sorts: popular has a test of its own; scarce is on sale, the fewest copies left first (v2's last 2 DVDs); new
+    // by date.
     const scarce = list('sort=scarce&pageSize=100');
     expect(scarce[0]?.id).toBe('v2');
     expect(scarce.every((v) => v.cheapestEdition !== null)).toBe(true);
@@ -771,7 +770,7 @@ describe('mock api', () => {
     expect(dates).toEqual([...dates].sort((a, b) => b - a));
 
     // A channel's page: its subscribers, and the on-sale filter.
-    const kitchen = call('GET /api/channels/orbital-kitchen?onSale=true').body as Required<ChannelPage>;
+    const kitchen = call('GET /api/channels/orbital-kitchen?onSale=true').body as ChannelPage;
     expect(kitchen.subscribers).toBeGreaterThan(0);
     expect(kitchen.videos.items.length).toBeGreaterThan(0);
     expect(kitchen.videos.items.every((v) => v.cheapestEdition !== null)).toBe(true);
@@ -815,7 +814,7 @@ describe('mock api', () => {
       name: 'Long Take Archive',
       avatarPath: null,
     });
-    const subscribers = () => (call('GET /api/channels/tape-garden').body as Required<ChannelPage>).subscribers;
+    const subscribers = () => (call('GET /api/channels/tape-garden').body as ChannelPage).subscribers;
     const before = subscribers();
     expect(call('PUT /api/channels/c-tape/subscription').status).toBe(204);
     expect(following().map((c) => c.slug)).toContain('tape-garden');
@@ -950,7 +949,7 @@ describe('mock api', () => {
       });
     }
 
-    // sort: `new` and `scarce` as Catalog has them, exactly; `popular` too, where the mock is ahead of Catalog (A8).
+    // sort: `new`, `scarce` and `popular`, as Catalog has them, exactly.
     for (const value of ['new', 'scarce', 'popular']) {
       expect(call(`GET /api/videos?sort=${value}`).status, value).toBe(200);
     }
@@ -966,5 +965,20 @@ describe('mock api', () => {
     const fifty = Array.from({ length: 50 }, (_, i) => `v${i + 1}`);
     expect(list(`ids=${fifty.join(',')}`)).toHaveLength(50);
     expect(refusal(`ids=${[...fifty, 'v1'].join(',')}`).errors).toEqual({ ids: ['ids takes at most 50 ids.'] });
+  });
+
+  it('Popular_is_Catalogs_order_by_the_last_seven_days_views_then_the_higher_id', () => {
+    // Catalog's `VideoQueries`: only videos with Community's stats, the most views of the last seven days first, then
+    // the higher id. A card's `views` counts every day, so v1, the most viewed, comes last.
+    const { world, call } = setup();
+    world.stats.clear();
+    world.stats.set('v1', { views: 9_000, likes: 0, viewsLast7Days: 5 });
+    world.stats.set('v2', { views: 10, likes: 0, viewsLast7Days: 50 });
+    world.stats.set('v3', { views: 20, likes: 0, viewsLast7Days: 5 });
+
+    const popular = call('GET /api/videos?sort=popular&pageSize=100').body as PagedResult<MockCard>;
+
+    expect(popular.items.map((v) => v.id)).toEqual(['v2', 'v3', 'v1']);
+    expect(popular.total).toBe(3);
   });
 });
