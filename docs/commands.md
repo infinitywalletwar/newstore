@@ -14,8 +14,9 @@ Every command, by task. Before you run one on the Mac, read "The owner's standin
 | Run a service from the IDE against the stack | `dotnet run --project src/Services/Catalog` (http://localhost:5101) |
 | Add a migration | [`.claude/rules/dotnet.md`](../.claude/rules/dotnet.md), "Migrations", has the command and its reason. |
 
-Media's tests run FFmpeg: `brew install ffmpeg` on the Mac; CI installs Ubuntu's package. The owner installs it: an
-agent installs nothing with Homebrew (`AGENTS.md`, "The owner's standing rules").
+Media's tests run FFmpeg: `brew install ffmpeg` on the Mac; CI installs Ubuntu's package, through
+`.github/scripts/install-ffmpeg.sh` (its attempts are bounded by `FFMPEG_ATTEMPT_SECONDS`, #220). On the Mac the owner
+installs it: an agent installs nothing with Homebrew (`AGENTS.md`, "The owner's standing rules").
 
 ## The 1 GB upload test
 
