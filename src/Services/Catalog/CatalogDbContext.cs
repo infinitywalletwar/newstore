@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
+using NewStore.Catalog.Stats;
 using NewStore.Catalog.Videos;
 using NewStore.Messaging;
 
@@ -24,6 +25,10 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
     public DbSet<Video> Videos => Set<Video>();
 
     public DbSet<EditionCopy> Editions => Set<EditionCopy>();
+
+    public DbSet<VideoStatsCopy> VideoStats => Set<VideoStatsCopy>();
+
+    public DbSet<ChannelStatsCopy> ChannelStats => Set<ChannelStatsCopy>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -74,6 +79,25 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
             edition.ToTable("editions");
             edition.Property(e => e.Id).ValueGeneratedNever();
             edition.HasIndex(e => e.VideoId);
+        });
+
+        // Community's counters (ADR 0040). Each key is the other row's id, not generated here, and there is no foreign key.
+        modelBuilder.Entity<VideoStatsCopy>(stats =>
+        {
+            stats.ToTable("video_stats");
+            stats.HasKey(s => s.VideoId);
+            stats.Property(s => s.VideoId).ValueGeneratedNever();
+            // The naming convention would write views_last7days.
+            stats.Property(s => s.ViewsLast7Days).HasColumnName("views_last_7_days");
+            // sort=popular's order, so a page reads its rows in order and stops, instead of sorting every row (PopularSortTests).
+            stats.HasIndex(s => new { s.ViewsLast7Days, s.VideoId }).IsDescending().HasDatabaseName("ix_video_stats_popular");
+        });
+
+        modelBuilder.Entity<ChannelStatsCopy>(stats =>
+        {
+            stats.ToTable("channel_stats");
+            stats.HasKey(s => s.ChannelId);
+            stats.Property(s => s.ChannelId).ValueGeneratedNever();
         });
     }
 }

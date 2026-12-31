@@ -6,8 +6,10 @@ using NewStore.Catalog.Channels;
 using NewStore.Catalog.Editions;
 using NewStore.Catalog.Seed;
 using NewStore.Catalog.Snapshots;
+using NewStore.Catalog.Stats;
 using NewStore.Catalog.Videos;
 using NewStore.Contracts.Catalog;
+using NewStore.Contracts.Community;
 using NewStore.Contracts.Inventory;
 using NewStore.Contracts.Media;
 using NewStore.Messaging;
@@ -39,7 +41,11 @@ builder.AddMessaging<CatalogDbContext>(m => m
     .AddTopic(EditionSnapshot.Topic, EditionSnapshot.Partitions)
     .AddHandler<EditionSnapshot, EditionSnapshotHandler>(EditionSnapshot.Topic)
     .AddTopic(VideoPublished.Topic, VideoPublished.Partitions)
-    .AddHandler<VideoPublished, VideoPublishedHandler>(VideoPublished.Topic));
+    .AddHandler<VideoPublished, VideoPublishedHandler>(VideoPublished.Topic)
+    // Community's counts (ADR 0040). Declared here too, so Catalog starts and is ready where Community has never run.
+    .AddTopic(CommunityEvents.Topic, CommunityEvents.Partitions)
+    .AddHandler<VideoStats, VideoStatsHandler>(CommunityEvents.Topic)
+    .AddHandler<ChannelStats, ChannelStatsHandler>(CommunityEvents.Topic));
 // Sends the rows whose snapshot is behind: those from before the snapshots, the seed's, a replay (ADR 0042).
 builder.Services.AddHostedService<SnapshotPass>();
 builder.AddCatalogCache();
