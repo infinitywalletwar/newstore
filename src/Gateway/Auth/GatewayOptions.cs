@@ -56,10 +56,16 @@ public sealed class RateLimitingOptions
     /// <summary>On the routes that create or pay an order.</summary>
     public SlidingWindowSettings Checkout { get; set; } = new();
 
-    /// <summary>On the route that reports a view: 30 a minute per viewer.</summary>
+    /// <summary>
+    /// On the route that reports a view: 30 a minute per client (ADR 0025), the user's <c>sub</c> or, for an anonymous caller, the
+    /// address the trusted proxy reported. Not per viewer key, which contains the <c>User-Agent</c> the client writes.
+    /// </summary>
     public SlidingWindowSettings View { get; set; } = new() { PermitLimit = 30 };
 
-    /// <summary>On the routes that like, dislike or subscribe, or take that back: 60 a minute per user, all four together.</summary>
+    /// <summary>
+    /// On the routes that like, dislike or subscribe, or take that back: 60 a minute per client (ADR 0025), all four together. The
+    /// routes are signed-in, so the client is the user.
+    /// </summary>
     public SlidingWindowSettings Social { get; set; } = new() { PermitLimit = 60 };
 }
 
