@@ -165,7 +165,12 @@ describe('mock api', () => {
 
   it.each<[Flag, string, string, Order['status']]>([
     ['payment-refused', 'payment-refused', 'The payment could not be started. The copy went back on sale.', 'Failed'],
-    ['hold-too-short', 'order-expired', 'The reservation ran out of time. The copy went back on sale.', 'Expired'],
+    [
+      'hold-too-short',
+      'too-late-to-pay',
+      'Too little time was left on the hold to start a payment. The copy went back on sale; you can order again if copies remain.',
+      'Expired',
+    ],
   ])('With_the_%s_flag_pay_is_a_409_and_the_order_closes', (flag, slug, title, status) => {
     const { call } = setup();
 

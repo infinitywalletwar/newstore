@@ -679,15 +679,19 @@ const ROUTES: [string, Handler][] = [
         return problem(409, 'not-payable', 'This order can no longer be paid.');
       }
       // `?mock=payment-refused` and `?mock=hold-too-short`: Payments refuses to open the checkout, and Orders closes the
-      // order before it answers 409 (#322): Failed after a refusal, Expired when the hold is too short for a payment
-      // session. Orders also gives the copy back; the mock leaves the edition's count as it is.
+      // order before it answers 409 (#322): Failed after a refusal, Expired with `too-late-to-pay` when the hold is too
+      // short for a payment session. Orders also gives the copy back; the mock leaves the edition's count as it is.
       if (request.flags.has('payment-refused')) {
         order.status = 'Failed';
         return problem(409, 'payment-refused', 'The payment could not be started. The copy went back on sale.');
       }
       if (request.flags.has('hold-too-short')) {
         order.status = 'Expired';
-        return problem(409, 'order-expired', 'The reservation ran out of time. The copy went back on sale.');
+        return problem(
+          409,
+          'too-late-to-pay',
+          'Too little time was left on the hold to start a payment. The copy went back on sale; you can order again if copies remain.',
+        );
       }
       // FakePay's part: a page of the mock with one button (below).
       return json({ checkoutUrl: `/mock-checkout?order=${order.id}` });
