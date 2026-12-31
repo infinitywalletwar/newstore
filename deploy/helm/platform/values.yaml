@@ -148,11 +148,12 @@ redis:
   enabled: false
   image: ""
   resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 128Mi } }
-  # Redis's own bound, under the limit above: at 96 MiB of data the container measured 112 to 118 MiB (ADR 0043). A change
-  # of this value also changes the limit above if needed, the args in deploy/helm/tests/platform.assert.jq, the bytes
-  # deploy/kind/check-data.sh expects, and ADR 0043. Redis's memory follows this bound, so an OOM kill can be answered by a
-  # lower bound as well as by a higher limit; ADR 0043 holds that choice open for the owner, with this value (96 or 80 MiB).
-  maxmemory: 96mb
+  # Redis's own bound, under the limit above: at 80 MiB of data the container measured 96 MiB of anonymous memory, and
+  # 107 and 116 MiB in all (ADR 0043). A change of this value also changes the args and the message in
+  # deploy/helm/tests/platform.assert.jq, the bytes deploy/kind/check-data.sh expects, and ADR 0043. If Redis is
+  # OOM-killed, lower this bound first: Redis's memory follows it, and a higher limit counts against the budget (the
+  # owner, 2026-12-31; ADR 0043; AGENTS.md, "The memory rule").
+  maxmemory: 80mb
 
 # Keycloak in production mode on the cluster's Postgres, with newstore's realm (ADR 0033). The image comes from
 # KEYCLOAK_IMAGE in deploy/kind/versions.env: up.sh sets it (lib.sh, platform_pins), the chart never names a version.

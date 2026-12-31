@@ -11,7 +11,7 @@
 #               label cannot open the port;
 #   Kafka:      Ready; a pod with the client label lists topics on the bootstrap address, and one without it cannot
 #               open the port;
-#   Redis:      with the Secret's password it answers PONG, without it NOAUTH; it holds at most 96 MiB and evicts
+#   Redis:      with the Secret's password it answers PONG, without it NOAUTH; it holds at most 80 MiB and evicts
 #               keys with a TTL first (ADR 0043); a pod without the label cannot open the port.
 #
 # Usage: deploy/kind/check-data.sh   (removes the pods it starts, also when it fails)
@@ -207,8 +207,8 @@ once newstore check-redis-client "$REDIS_IMAGE" "$redis_client" "$redis_env" sh 
 cat "$work/redis.txt"
 grep -qx 'with: PONG' "$work/redis.txt" || fail "Redis does not answer PONG to its password"
 grep -q '^without: NOAUTH' "$work/redis.txt" || fail "Redis answers without its password"
-# The values the platform chart sets: 96mb is 100663296 bytes (deploy/helm/platform/values.yaml, redis.maxmemory).
-grep -qx 'maxmemory: 100663296' "$work/redis.txt" || fail "Redis is not bounded at 96 MiB"
+# The values the platform chart sets: 80mb is 83886080 bytes (deploy/helm/platform/values.yaml, redis.maxmemory).
+grep -qx 'maxmemory: 83886080' "$work/redis.txt" || fail "Redis is not bounded at 80 MiB"
 grep -qx 'maxmemory-policy: volatile-ttl' "$work/redis.txt" || fail "Redis does not evict keys with a TTL first"
 if connects newstore check-redis-other '{ "app": "check-redis-other" }' redis.data 6379; then
     fail "a pod without the client label opened redis.data:6379"

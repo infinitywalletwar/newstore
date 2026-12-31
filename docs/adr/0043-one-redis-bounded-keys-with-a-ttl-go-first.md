@@ -2,16 +2,14 @@
 
 ## Status
 
-Accepted for the policy (the owner, 2026-12-27) and for Compose's bound. On 2026-12-30 the owner set its rule, "below 144 MiB, by measurement", and the number that rule gives, 128 MiB, is confirmed by merging. Three points wait for the owner (Consequences, "The cluster's number: an open choice" and "The cluster's Redis requests 64Mi"):
-- the cluster's number, 96 MiB or 80 MiB;
-- the proposal to answer an OOM kill of Redis with a lower bound rather than a higher limit;
-- whether to raise the cluster's Redis request from 64Mi.
-
-Until the owner answers, the cluster runs 96 MiB, the owner's answer of 2026-12-30, with its 64Mi request, and AGENTS.md's memory rule stands as written.
+Accepted.
+- **The policy:** the owner, 2026-12-27.
+- **Compose's bound:** the owner set its rule on 2026-12-30, "below 144 MiB, by measurement", and the number that rule gives, 128 MiB, is confirmed by merging.
+- **The cluster:** the owner decided three points on 2026-12-31 (#345). Its bound is 80 MiB. An OOM kill of Redis is answered by a lower bound rather than a higher limit. Redis's memory request is raised if the budget holds (Consequences, "The cluster's number" and "The cluster's Redis memory request").
 
 ## Date
 
-2026-12-30
+2026-12-30; the cluster's points 2026-12-31.
 
 ## Context
 
@@ -33,10 +31,11 @@ The loads the project plans for use a few MB: a `social.js` run adds 1,000 viewe
 
 ## Decision
 
-1. **A bound for Redis's data, below its container's limit:** `--maxmemory 128mb` in Compose (container 256m) and `--maxmemory 96mb` on the cluster (container 128Mi). The direction is the owner's (2026-12-27).
+1. **A bound for Redis's data, below its container's limit:** `--maxmemory 128mb` in Compose (container 256m) and `--maxmemory 80mb` on the cluster (container 128Mi). The direction is the owner's (2026-12-27).
    - **Compose's number** follows the owner's answer of 2026-12-30, "below 144 MiB, by measurement": the largest measured bound at which no run swapped and the heaviest one left room under the limit (Consequences, "The numbers"). That number, 128 MiB, is confirmed by merging.
-   - **The cluster's 96 MiB** is the owner's answer of 2026-12-30, given on one run (anon 112 MiB, no swap). The runs made after it reopen the choice. By the same rule, 96 MiB fails (one run of four swapped, three reached the limit) and 80 MiB passes (Consequences, "The cluster's number: an open choice"). The value stays 96 MiB until the owner chooses.
+   - **The cluster's 80 MiB** is the owner's answer of 2026-12-31 (#345). Their first answer, 96 MiB on 2026-12-30, rested on one run. The runs after it showed that 96 MiB fails the rule that chose Compose's number (one run of four swapped, three reached the limit) and 80 MiB passes it (Consequences, "The cluster's number").
 2. **At the bound, keys with a TTL go first:** `--maxmemory-policy volatile-ttl` in both. The policy evicts "keys with an associated expiration (TTL) that have the shortest remaining TTL value", and "The `volatile-xxx` policies behave like `noeviction` if no keys have an associated expiration" ([Key eviction](https://redis.io/docs/latest/develop/reference/eviction/#eviction-policies)). So Community's buffers and the gateway's key ring, which have no TTL, are never evicted.
+3. **An OOM kill of Redis is answered by a lower bound first, not a higher limit** (the owner, 2026-12-31). Redis's memory follows its bound, and a higher limit counts against the cluster's budget all the time (Consequences, "The cluster's number"). AGENTS.md's memory rule says so.
 
 Everything else stays as it was: Compose keeps the image's snapshot defaults (`CONFIG GET save` answers `3600 1 300 100 60 10000` with the new command), and the cluster keeps no snapshot.
 
@@ -69,7 +68,7 @@ Everything else stays as it was: Compose keeps the image's snapshot defaults (`C
   | viewer memories | about 1.35 million |
 
   So Catalog's entries, and sessions within 30 minutes of their end, go alongside viewer memories, not strictly before them. Such a session belongs to a user idle for at least 3.5 hours: the cookie handler renews a ticket on "a request which is more than halfway through the expiration window" ([SlidingExpiration](https://learn.microsoft.com/dotnet/api/microsoft.aspnetcore.authentication.cookies.cookieauthenticationoptions.slidingexpiration)), which is "enabled by default" ([cookie authentication](https://learn.microsoft.com/aspnet/core/security/authentication/cookie#absolute-cookie-expiration)). A session with more than 30 minutes left goes only when almost nothing with a shorter TTL is left.
-- **What the bound costs.** About 918,000 viewer memories fit beside the other families in Compose's 128 MiB. The owner was told about 1.3 million for 192 MiB; 1,354,000 were measured. On the cluster, 668,000 fit in 96 MiB and 571,000 in 80 MiB (on `redis:8.12.0`). These are counted viewer-video pairs per 30 minutes. A `social.js` run adds 1,000, about 0.1% of what fits in 128 MiB. So at the planned load the lower bound costs nothing; it costs something only when more distinct pairs arrive within 30 minutes than fit.
+- **What the bound costs.** About 918,000 viewer memories fit beside the other families in Compose's 128 MiB. The owner was told about 1.3 million for 192 MiB; 1,354,000 were measured. On the cluster, 571,000 fit in its 80 MiB (668,000 would in 96 MiB; both on `redis:8.12.0`). These are counted viewer-video pairs per 30 minutes. A `social.js` run adds 1,000, about 0.1% of what fits in 128 MiB. So at the planned load the lower bound costs nothing; it costs something only when more distinct pairs arrive within 30 minutes than fit.
 - **Redis refuses a write that adds data only once no key with a TTL is left** ("OOM command not allowed when used memory > 'maxmemory'"). The policy behaves "like `noeviction` if no keys have an associated expiration" ([Key eviction](https://redis.io/docs/latest/develop/reference/eviction/#eviction-policies)), and the measurement agrees:
   - The setup: an 8 MiB Redis with `volatile-ttl`, holding 300 sessions (8 h TTL) and 9 MB of keys without a TTL.
   - All 300 sessions were evicted. Then all 2,000 writes of a viewer memory were refused, as was a new session. `INFO keyspace` said `expires=0`.
@@ -80,7 +79,7 @@ Everything else stays as it was: Compose keeps the image's snapshot defaults (`C
   - **Catalog:** answers from PostgreSQL. `TolerantDistributedCache` skips Redis for 30 s after the first refusal.
   - **Community:** answers 202 and drops the view (`A_full_redis_answers_202_and_drops_the_view`).
   - **Delivery:** `PUBLISH`, which carries no `denyoom` flag (`COMMAND INFO publish`), was answered (`redis-cli`).
-- **Community's buffer can grow until that happens** (ADR 0041, "Memory"). `views:pending` has one field per video id and is emptied every 5 s by the flush. While the flush fails, for example with PostgreSQL down, it grows by about 71.5 B for each distinct video id viewed. The view call accepts any GUID, so about 1.9 million distinct ids fill Compose's 128 MiB. Once Redis is full, the take script's first write (`HSETNX` on a batch a failed pass left) is refused. Redis's documentation says so: "the first write command encountered in the script that uses additional memory will cause the script to abort" ([Scripting with Lua, "Execution under low memory conditions"](https://redis.io/docs/latest/develop/programmability/eval-intro/#execution-under-low-memory-conditions)). The flush then cannot take its batch, so the state does not clear by itself after PostgreSQL returns. Until #343 hardens the take, it needs an operator. Meanwhile every session has been evicted, so every user is signed out and nobody can sign in, and views are dropped.
+- **Community's buffer can grow until that happens** (ADR 0041, "Memory"). `views:pending` has one field per video id and is emptied every 5 s by the flush. While the flush fails, for example with PostgreSQL down, it grows by about 71.5 B for each distinct video id viewed. The view call accepts any GUID, so about 1.9 million distinct ids fill Compose's 128 MiB, and about 1.17 million the cluster's 80 MiB (computed from the 71.5 bytes an id). Once Redis is full, the take script's first write (`HSETNX` on a batch a failed pass left) is refused. Redis's documentation says so: "the first write command encountered in the script that uses additional memory will cause the script to abort" ([Scripting with Lua, "Execution under low memory conditions"](https://redis.io/docs/latest/develop/programmability/eval-intro/#execution-under-low-memory-conditions)). The flush then cannot take its batch, so the state does not clear by itself after PostgreSQL returns. Until #343 hardens the take, it needs an operator. Meanwhile every session has been evicted, so every user is signed out and nobody can sign in, and views are dropped.
 - **The numbers.** A snapshot forks Redis and relies on "copy-on-write semantics" ([Redis persistence, "How it works"](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/#how-it-works)). Every page the parent changes during the save is copied, so the container needs room beyond the data.
   - **Compose's runs:** a fresh `redis:8.12.1` in a 256 MiB container, with the families plus viewer memories past the bound, then `BGSAVE` under `redis-benchmark -c 10` writes. `instantaneous_ops_per_sec` read after the save was 39,000 to 121,000, and the one summary of `redis-benchmark` read said 139,334 a second. The cgroup's `memory.stat`, `memory.current` and `memory.swap.current` were sampled during the save, and the 128, 112 and 96 MiB runs also read `memory.peak` and `memory.swap.peak` at the end. "At the limit" means `memory.events` counted `max`:
 
@@ -94,30 +93,31 @@ Everything else stays as it was: Compose keeps the image's snapshot defaults (`C
     | 96 MiB | 2 | 164, 166 MiB | 172, 174 MiB | 0 | 53 MB |
 
   - **128 MiB leaves 34 MiB of anonymous memory under the limit.** In one of four runs, `memory.peak` touched 256 MiB: anonymous memory plus page cache reached the limit, and the kernel reclaimed cache without swapping. At a light load (about 1,000 writes a second) a snapshot at 192 MiB copied 3 MB and fitted.
-- **The cluster's number: an open choice.** Same write load, in a 128 MiB container, with no snapshot as on the cluster (on `redis:8.12.1`; the counts on the cluster's pin, `8.12.0`):
+- **The cluster's number: 80 MiB** (the owner, 2026-12-31). Both sets of runs, under the same write load, in a 128 MiB container, with no snapshot as on the cluster (on `redis:8.12.1`; the counts on the cluster's pin, `8.12.0`):
 
   | Bound | Runs | anon peak | container peak | swap in Docker | Viewer memories that fit |
   |---|---|---|---|---|---|
-  | 96 MiB (now) | 4 | 112 to 118 MiB | 128 MiB (the limit) in 3 | 5 MiB in 1 | 668,000 |
-  | 80 MiB | 2 | 96 MiB | 107, 116 MiB | 0 | 571,000 |
+  | 96 MiB (the first answer) | 4 | 112 to 118 MiB | 128 MiB (the limit) in 3 | 5 MiB in 1 | 668,000 |
+  | **80 MiB** (the cluster's bound) | 2 | 96 MiB | 107, 116 MiB | 0 | 571,000 |
 
   - **Pods on the cluster cannot swap.** Kubernetes' default behaviour is `NoSwap`: "Workloads running as Pods on this node do not and cannot use swap" ([Swap memory management, 1.34](https://v1-34.docs.kubernetes.io/docs/concepts/cluster-administration/swap-memory-management/#swap-behaviors)). kind v0.33.0's kubelet configuration sets `failSwapOn: false` and no swap behaviour ([its template](https://github.com/kubernetes-sigs/kind/blob/v0.33.0/pkg/cluster/internal/kubeadm/config.go)), and `deploy/kind/cluster.yaml` sets only `system-reserved`.
   - **So the 5 MiB that went to swap in Docker would need room another way on the cluster.** A dirty anonymous page is reclaimed by swapping it out: "the dirty page will be swapped out" ([Memory management concepts, "Anonymous Memory"](https://docs.kernel.org/admin-guide/mm/concepts.html#anonymous-memory)). With no swap, the kernel would have to reclaim page cache instead, or kill Redis: "If a cgroup's memory usage reaches this limit and can't be reduced, the OOM killer is invoked in the cgroup" ([cgroup v2, `memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files)). Which of the two would happen is not measured.
   - **By the rule that chose Compose's number, 96 MiB fails and 80 MiB passes.** "Holds at the planned loads" is no argument for either: the planned loads use a few MB.
-  - **The owner chooses.** Keeping 96 MiB accepts the tighter margin. The margin matters only when Redis is full, and what it guards against is an OOM kill. On the cluster Redis keeps nothing on disk, so a restart empties it: every session is signed out, and the pending views are lost (ADR 0041, Consequences). 80 MiB costs nothing at the planned loads: 571,000 viewer memories fit, against 1,000 from a `social.js` run. Taking it changes:
-    - `redis.maxmemory` in `deploy/helm/platform/values.yaml`, with its comment;
-    - the args in `platform.assert.jq`, and its message "holds at most 96 MiB";
-    - the bytes `check-data.sh` expects (83886080), its header and its message;
-    - the documents that name 96 MiB: this record, ADR 0041's "Memory" and README's "Caching".
-  - **A proposal for the owner: answer an OOM kill of Redis with a lower bound rather than a higher limit.** AGENTS.md's memory rule says "When a pod is OOM-killed, raise its limit". This record does not change that rule; if the owner agrees, one clause goes into it.
+  - **What 80 MiB buys:** anon peaked at 96 MiB, 32 MiB under the limit, with no swap. The margin matters only when Redis is full, and what it guards against is an OOM kill. On the cluster Redis keeps nothing on disk, so a restart empties it: every session is signed out, and the pending views are lost (ADR 0041, Consequences).
+  - **What 80 MiB costs against 96:**
+    - in keys Redis may evict, 571,000 viewer memories fit instead of 668,000 (measured);
+    - in room for the keys it may not, Community's view buffer reaches the refusal at about 1.17 million video ids instead of 1.41 million (computed: the bound divided by the 71.5 bytes an id, before the other families take their share).
+
+    Neither shows at the planned loads: 1,000 viewer memories from a `social.js` run on Compose, 250 on kind.
+  - **An OOM kill of Redis is answered by a lower bound first** (the owner, 2026-12-31; AGENTS.md's memory rule now says so).
     - **Both answers buy the same room.** Redis's memory follows its bound: at the bound it "evicts keys according to the chosen eviction policy until the total memory used is back below the limit" ([Key eviction](https://redis.io/docs/latest/develop/reference/eviction/)). So a higher limit adds headroom above what the same bound holds, and a lower bound makes Redis hold less under the same limit.
     - **They differ in cost.** The higher limit counts against the cluster's budget of limits (`check-budget.sh`) all the time, whether Redis is full or not.
     - **The lower bound costs keys Redis may evict, and room for the keys it may not.** While Community's flush fails, its view buffer reaches the refusal with fewer video ids: about 1.41 million at 96 MiB and 1.17 million at 80 MiB. That is computed, not measured: the bound divided by the 71.5 bytes an id measured, before the other families take their share. A higher limit leaves that room as it is. Neither cost shows at the planned loads.
-- **The cluster's Redis requests 64Mi** (`deploy/helm/platform/values.yaml`) but uses 112 to 118 MiB at its bound. On a node short of memory that puts it among the first to go:
+- **The cluster's Redis memory request.** It was 64Mi (`deploy/helm/platform/values.yaml`), while Redis uses 96 MiB of anonymous memory at its 80 MiB bound, and 107 and 116 MiB in all (112 to 118 MiB of anon at 96 MiB). On a node short of memory, a request below use puts Redis among the first to go:
   - The kubelet's first tier for eviction is "BestEffort or Burstable pods where the usage exceeds requests", ordered by priority and then by how far usage exceeds the request ([Node-pressure eviction, 1.34](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction)).
   - This cluster's memory eviction threshold is zero (ADR 0028), so the kernel's OOM killer acts first. It scores each container by its share of memory plus an `oom_score_adj` that a low request raises, and "Containers in low QoS pods that consume a large amount of memory relative to their scheduling requests are killed first" ([Node out of memory behavior](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#node-out-of-memory-behavior)).
   - A .NET pod using more memory could still score higher than Redis; that is reasoned, not measured.
 
-  Whether to raise the request is a question for the owner; this record changes no request.
+  The owner decided on 2026-12-31 to raise the request if the budget holds.
 - **Catalog's tag keys keep accumulating**, one per video or channel ever changed. With the longest TTL, they are the last keys with a TTL to go.
 - **The measurements ran on Compose's pin, `redis:8.12.1`,** and the cluster's count on its pin, `8.12.0`; the tests' containers run `redis:8.10.3`.
