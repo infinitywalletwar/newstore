@@ -24,11 +24,14 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
     {
         var (_, videoId) = await PublishedVideoAsync();
         using var client = factory.CreateClient();
+        // The page is in the cache before the event, so the read after it shows the handler dropped it.
+        Assert.Equal(0, (await client.GetFromJsonAsync<VideoDetails>($"/videos/{videoId}", Ct))!.Views);
 
         var stats = Stats(videoId, version: 1, views: 120, likes: 7, last7Days: 30);
         await kafka.PublishAsync(CommunityEvents.Topic, videoId.ToString(), stats, Ct);
+        await WaitUntilAsync(async () => await StoredVersionAsync(videoId) == 1);
 
-        var page = await PollAsync(() => client.GetFromJsonAsync<VideoDetails>($"/videos/{videoId}", Ct), p => p?.Views == 120);
+        var page = (await client.GetFromJsonAsync<VideoDetails>($"/videos/{videoId}", Ct))!;
         var card = Assert.Single((await client.GetFromJsonAsync<PagedResult<VideoSummary>>($"/videos?ids={videoId}", Ct))!.Items);
         Assert.Equal((120L, 7L, (double?)null, 0), (page.Views, page.Likes, page.Rating, page.RatingCount));
         Assert.Equal((120L, 7L, (double?)null, 0), (card.Views, card.Likes, card.Rating, card.RatingCount));
@@ -162,8 +165,9 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
 
         // Both pages are in the cache now; the event goes through Kafka, so the handler is the registered one.
         await kafka.PublishAsync(CommunityEvents.Topic, channelId.ToString(), ChannelStatsOf(channelId, version: 1, subscribers: 42), Ct);
+        await WaitUntilAsync(async () => await StoredChannelVersionAsync(channelId) == 1);
 
-        await PollAsync(() => client.GetFromJsonAsync<ChannelPage>($"/channels/{studio.Slug}", Ct), p => p?.Subscribers == 42);
+        Assert.Equal(42, (await client.GetFromJsonAsync<ChannelPage>($"/channels/{studio.Slug}", Ct))!.Subscribers);
         Assert.Equal(42, (await client.GetFromJsonAsync<VideoDetails>($"/videos/{videoId}", Ct))!.Channel.Subscribers);
     }
 
@@ -277,22 +281,38 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
         return (row.Views, row.Version);
     }
 
-    private static async Task<T> PollAsync<T>(Func<Task<T?>> read, Func<T?, bool> done)
+    /// <summary>The stored row's version, or null without one: committed, so the handler's drop has happened too.</summary>
+    private async Task<long?> StoredVersionAsync(Guid videoId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().VideoStats
+            .Where(s => s.VideoId == videoId).Select(s => (long?)s.Version).SingleOrDefaultAsync(Ct);
+    }
+
+    private async Task<long?> StoredChannelVersionAsync(Guid channelId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().ChannelStats
+            .Where(s => s.ChannelId == channelId).Select(s => (long?)s.Version).SingleOrDefaultAsync(Ct);
+    }
+
+    /// <summary>
+    /// Waits for a message the consumer handles, by the row it commits, and reads no page meanwhile. The handler drops the cached
+    /// page before the inbox's commit, so a page read between the two would cache the old row again for 60 s.
+    /// </summary>
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        T? last = default;
         while (DateTime.UtcNow < deadline)
         {
-            last = await read();
-            if (done(last))
+            if (await condition())
             {
-                return last!;
+                return;
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
         }
 
-        Assert.Fail($"The condition did not hold within 15 seconds; the last answer was {last}.");
-        return last!;
+        Assert.Fail("The message was not handled within 15 seconds.");
     }
 }
