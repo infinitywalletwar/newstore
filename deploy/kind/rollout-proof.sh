@@ -10,7 +10,10 @@
 #      allocatable minus its pods' requests), drains newstore-worker2, prints each eviction the budgets refused (the
 #      drain waited for a replacement rather than take both copies), lists the pods left Pending, then uncordons it;
 #   5. waits for every Deployment to be Available;
-#   6. takes k6's result: no failed request, no 5xx, no dropped iteration;
+#   6. takes k6's result and prints its counts (lib.sh, judge_load): no failed request, no 5xx, no dropped arrival.
+#      With --drain a dropped arrival is a warning that names #258, the count and the runner, not a failure (the
+#      owner, 2026-12-30: on GitHub's runners the drain starves the runner's CPU, and k6 drops arrivals while no
+#      request fails);
 #   7. fails unless max(kafka_consumer_group_lag) in Prometheus is 0 within 2 minutes, and names the groups that lag;
 #   8. fails if a container in any namespace restarted while the proof ran (a restart from before it is not counted),
 #      after printing why: its last termination, its previous log and its events (lib.sh, explain_restarts).
@@ -18,8 +21,9 @@
 # Usage: deploy/kind/rollout-proof.sh [--drain]   (the cluster up with --values load)
 #   CI's kind-smoke runs it without --drain on every pull request, as its last check that replaces pods (only the check
 #   that every Deployment is Available and nothing restarted comes after it); nightly.yml's kind-drain runs it
-#   with --drain. The drain is not a gate: on two 5 GiB workers, whether the kept worker has room for what the drain
-#   moves depends on where the scheduler put the pods (ADR 0034, "The drain is not a gate").
+#   with --drain, when the workflow is started by hand (#333). The drain is not a gate: on two 5 GiB workers, whether
+#   the kept worker has room for what the drain moves depends on where the scheduler put the pods (ADR 0034, "The
+#   drain is not a gate").
 # Exit codes: 0 every check passed; 1 a check failed (a lost request among them); 3 no room: placement, the drain was
 # not tried; 4 the drain did not finish (its timeout with pods Pending, or an error of kubectl drain), so the proof says
 # nothing about requests. Any other failure exits 1 (the ERR trap), so 3 and 4 mean only these.
@@ -36,6 +40,8 @@ case "${1:-}" in
     "") ;;
     *) echo "usage: $0 [--drain]" >&2; exit 2 ;;
 esac
+# rollout.js's DROPPED_ARRIVALS (lib.sh): report with --drain, gate without. k6 counts the drops, and step 6 judges them.
+load_dropped_arrivals="$(dropped_arrivals_for "$with_drain")"
 drained=newstore-worker2
 kept=newstore-worker
 work="$(mktemp -d)"
@@ -204,7 +210,10 @@ echo "every Deployment is Available ($(since_load))"
 echo "== 6. k6's result"
 k6_code=0
 finish_load || k6_code=$?
-[[ "$k6_code" == 0 ]] || fail "k6 exited with $k6_code: a threshold failed (see its summary above)"
+# shellcheck disable=SC2119 # without a file, runner_cpu_model reads this host's lscpu
+runner="$(runner_named "$(runner_cloud)" "$(runner_cpu_model)")"
+judge_load "$k6_code" "$work/out/summary.json" "$load_dropped_arrivals" "$runner" \
+    || fail "k6's result fails the proof (why above)"
 # The load lasts 120 s; a drain that ended after it proved nothing about requests.
 [[ "$with_drain" == false || "$drain_ended" -lt 120 ]] \
     || fail "the drain ended $drain_ended s after the load started, after the load's 120 s"

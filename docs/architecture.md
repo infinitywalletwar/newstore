@@ -10,7 +10,7 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 |---------|------|-----|
 | Gateway (YARP) | user sessions, in Redis | The backend-for-frontend: signs the browser in, keeps its tokens on the server and forwards API calls with the user's access token. From Phase 4 it also limits request rates, by user, and trusts Nginx alone for the request's scheme and the client's address. |
 | Nginx (from Phase 4) | the certificate it makes for itself | The front door: ends HTTPS, serves the web app, passes `/api`, `/auth` and the two sign-in callbacks to the gateway, and starts each request's trace. The trace id, returned as `X-Trace-Id`, is the correlation id. It's off-the-shelf software with our configuration. |
-| Catalog | channels, video details and whether each video is a draft or published, a read copy of editions | Browsing, search and channel pages, and the creator's own channel and videos: reading them, drafts included, and editing their name, title and description. A channel's slug never changes. |
+| Catalog | channels, video details and whether each video is a draft or published, a read copy of editions, a read copy of Community's counts | Browsing, search and channel pages, with each video's counts and the popular order, and the creator's own channel and videos: reading them, drafts included, and editing their name, title and description. A channel's slug never changes. |
 | Media | uploads, processing jobs, files in S3, the owners of digital copies (from Inventory's events) | Upload links, FFmpeg conversion to HLS in a worker container of its own, download links. |
 | Inventory | editions, stock, reservations, copies | Reservations and copy numbers. This is where the last copy is decided. |
 | Orders | orders | Runs the checkout saga. |
@@ -72,13 +72,13 @@ The browser reaches the app through one thing in the cluster, the Envoy proxy. F
 - **Front door:** Envoy Gateway, through the Gateway API, takes over what ADR 0024 gave Nginx: TLS (with a certificate cert-manager issues and renews), the security headers, the body limit, the edge's own error bodies and the start of the trace. A small Nginx pod only serves the app's files. The YARP gateway is unchanged. It trusts forwarded headers from the pod network, and a network policy lets only the Envoy pods connect to it. In telemetry both stacks' front doors are named `front-door` (ADR 0032).
 - **Configuration and secrets:** non-secret settings are a ConfigMap per service, loaded as the same `Section__Key` variables as Compose. A secret is made once, with a random value, in a secret store (Floci's Secrets Manager on kind, AWS Secrets Manager in Phase 6). External Secrets copies it into ordinary Secrets, so Postgres and a service get the same password and git holds no value. Rotation is by hand: a new value in the store, a refresh, then a rollout (ADR 0031).
 - **Deploys:** every service is its own Helm release on one shared library chart, so a service deploys and rolls back alone. A migration runs as a hook Job before the pods are replaced; if it fails, the release fails and the old pods keep serving. One script installs everything in order. There is no GitOps controller yet.
-- **Health and shutdown:** startup and liveness probes call `/health/live`, readiness calls `/health/ready`. A pod sleeps 5 s before it stops, then has 30 s to finish requests, commit its Kafka offsets and close, and at most 3 s more to send its last telemetry, inside a 45 s grace period. A rolling update removes no pod before its replacement is ready, a test on every pull request proves that a rolling restart drops no request, and a nightly job drains a node under the same load (ADR 0034).
+- **Health and shutdown:** startup and liveness probes call `/health/live`, readiness calls `/health/ready`. A pod sleeps 5 s before it stops, then has 30 s to finish requests, commit its Kafka offsets and close, and at most 3 s more to send its last telemetry, inside a 45 s grace period. A rolling update removes no pod before its replacement is ready, a test on every pull request proves that a rolling restart drops no request, and a job started by hand drains a node under the same load, where a dropped arrival only warns and a failed request still fails (ADR 0034).
 - **Scaling:** the services on the request path run as two copies. The HTTP services scale on CPU with an HPA, and Delivery scales on the lag of the positions stream with KEDA, up to the partition count of its smallest topic. The last-copy test passes with two copies of Orders and of Inventory, which shows that correctness lives in Postgres and not in one process.
 - **Monitoring:** the same stores and dashboards as Compose. Prometheus also scrapes what cannot push (the cluster's own state, the operators), and a second collector on each node reads the logs of pods that do not speak OTLP. A third dashboard shows the cluster: restarts, OOM kills, throttling and pending pods.
 
 ## Community (from Phase 8)
 
-Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable on its own port until the gateway routes them; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and Catalog does not store the counts yet.
+Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable on its own port until the gateway routes them; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and so is Catalog's copy of the counts, on its cards and pages and in `sort=popular`.
 
 ```mermaid
 flowchart TB
@@ -119,7 +119,7 @@ newstore/
 ├── src/
 │   ├── Gateway/
 │   │   NewStore.Gateway: Auth/ (OIDC sign-in, session cookie in Redis, CSRF header), Proxy/ (YARP routes, access-token transform), Redis/
-│   ├── Services/     one folder per service; Catalog: Channels/, Videos/, Editions/, Caching/, Seed/ (sample-catalog.json)
+│   ├── Services/     one folder per service; Catalog: Channels/, Videos/, Editions/, Caching/, Seed/ (sample-catalog.json), Snapshots/, Stats/ (Community's counts)
 │   │                 Orders: Orders/ (buy, pay, my copies), Clients/ (Inventory and Payments), Saga/ (the handlers of Payments' events)
 │   │                 Media: Storage/ (the two S3 clients, bucket setup, object keys), Uploads/ (resumable multipart uploads, expiry), Clients/ (Catalog)
 │   │                 Media: Processing/ (the jobs table with a lease, FFmpeg and ffprobe, the worker), Seed/ (the HLS sample, sample-videos.json)
@@ -139,9 +139,9 @@ newstore/
 │   Dockerfile (two targets: front-door, Compose's Nginx, and files, the cluster's files-only Nginx) and nginx/ (the front door's
 │   configuration, its security headers, the script that makes its certificate, and files.conf for the cluster)
 ├── .github/          workflows/ci.yml (every pull request: build-test, web, charts, compose-smoke, kind-smoke, kind-autoscale,
-│                     kind-e2e), workflows/nightly.yml (nightly and on demand: the 1 GB upload, the node drain on kind,
-│                     Compose's browser tests), actions/kind-up/ (the kind jobs' shared start: the pinned kind and Helm,
-│                     then up.sh)
+│                     kind-e2e), workflows/nightly.yml (nightly and on demand: the 1 GB upload and Compose's browser tests;
+│                     on demand only: the node drain on kind), actions/kind-up/ (the kind jobs' shared start: the pinned
+│                     kind and Helm, then up.sh)
 ├── compose.load.yaml overlay for the k6 load test: a short reservation TTL, FakePay's test endpoints and the k6 service
 ├── compose.e2e.yaml  overlay for the nightly e2e job, Compose's browser tests: the courier's trip takes 30 s instead of 5 minutes
 ├── tests/            unit, integration, contract and load tests
