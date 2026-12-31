@@ -39,8 +39,9 @@ public static partial class ChannelEndpoints
             }
 
             // Copies left must lag only as Catalog's copy of the editions does (E-3, ADR 0011), not by the cache's 60 s. So the
-            // whole channel is cached as before, without counts, and the tab "On sale", whose very list changes with a sale, is
-            // read each time, as search is (ADR 0009). Either way the cards get their editions after this, in one query.
+            // whole channel is cached as before, without copies left, and the tab "On sale", whose very list changes with a sale, is
+            // read each time, as search is (ADR 0009). Either way the cards get their editions after this, in one query. Community's
+            // counts are in the cached page: ChannelStats drops it, VideoStats does not (ADR 0040).
             var channelPage = onlyOnSale
                 ? await LoadAsync(db, mediaBaseUrl, slug, onSale: true, pageNumber, size, ct)
                 : await CachedAsync(db, cache, mediaBaseUrl, slug, pageNumber, size, ct);
@@ -232,13 +233,18 @@ public static partial class ChannelEndpoints
     private static async Task<ChannelPage?> LoadAsync(
         CatalogDbContext db, string mediaBaseUrl, string slug, bool onSale, int page, int pageSize, CancellationToken ct)
     {
-        var channel = await db.Channels.FirstOrDefaultAsync(c => c.Slug == slug, ct);
+        var channel = await (from c in db.Channels
+                             where c.Slug == slug
+                             join s in db.ChannelStats on c.Id equals s.ChannelId into stats
+                             from s in stats.DefaultIfEmpty()
+                             select new { c.Id, c.Name, c.Slug, c.Description, Subscribers = s == null ? 0 : s.Subscribers })
+            .FirstOrDefaultAsync(ct);
         if (channel is null)
         {
             return null;
         }
 
         var videos = await VideoQueries.OfChannelAsync(db, mediaBaseUrl, channel.Id, onSale, page, pageSize, ct);
-        return new ChannelPage(channel.Id, channel.Name, channel.Slug, channel.Description, videos);
+        return new ChannelPage(channel.Id, channel.Name, channel.Slug, channel.Description, channel.Subscribers, videos);
     }
 }

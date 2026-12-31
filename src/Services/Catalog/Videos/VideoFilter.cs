@@ -13,6 +13,12 @@ public enum VideoSort
 
     /// <summary><c>scarce</c>: only videos with an edition on sale, the fewest copies left first, then newest.</summary>
     Scarce,
+
+    /// <summary>
+    /// <c>popular</c>: only videos with Community's stats, the most views of the last seven days first, then the higher id. Both
+    /// come from <c>video_stats</c>, so its one index serves the order (ADR 0040).
+    /// </summary>
+    Popular,
 }
 
 /// <summary>
@@ -75,11 +81,12 @@ public sealed record VideoFilter
             null => VideoSort.Default,
             "new" => VideoSort.New,
             "scarce" => VideoSort.Scarce,
+            "popular" => VideoSort.Popular,
             _ => null,
         };
         if (order is null)
         {
-            errors["sort"] = ["sort must be new or scarce."];
+            errors["sort"] = ["sort must be new, scarce or popular."];
         }
 
         return new VideoFilter
