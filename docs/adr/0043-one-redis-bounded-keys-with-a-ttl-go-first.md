@@ -5,7 +5,7 @@
 Accepted.
 - **The policy:** the owner, 2026-12-27.
 - **Compose's bound:** the owner set its rule on 2026-12-30, "below 144 MiB, by measurement", and the number that rule gives, 128 MiB, is confirmed by merging.
-- **The cluster:** the owner decided three points on 2026-12-31 (#345). Its bound is 80 MiB. An OOM kill of Redis is answered by a lower bound rather than a higher limit. Redis's memory request is raised if the budget holds (Consequences, "The cluster's number" and "The cluster's Redis memory request").
+- **The cluster:** the owner decided three points on 2026-12-31 (#345). Its bound is 80 MiB. An OOM kill of Redis is answered by a lower bound rather than a higher limit. Redis's memory request is raised if the budget holds; its number, 128Mi, is this task's proposal from the measurements, and merging confirms it (Consequences, "The cluster's number" and "The cluster's Redis memory request").
 
 ## Date
 
@@ -112,13 +112,18 @@ Everything else stays as it was: Compose keeps the image's snapshot defaults (`C
   - **An OOM kill of Redis is answered by a lower bound first** (the owner, 2026-12-31; AGENTS.md's memory rule now says so).
     - **Both answers buy the same room.** Redis's memory follows its bound: at the bound it "evicts keys according to the chosen eviction policy until the total memory used is back below the limit" ([Key eviction](https://redis.io/docs/latest/develop/reference/eviction/)). So a higher limit adds headroom above what the same bound holds, and a lower bound makes Redis hold less under the same limit.
     - **They differ in cost.** The higher limit counts against the cluster's budget of limits (`check-budget.sh`) all the time, whether Redis is full or not.
-    - **The lower bound costs keys Redis may evict, and room for the keys it may not.** While Community's flush fails, its view buffer reaches the refusal with fewer video ids: about 1.41 million at 96 MiB and 1.17 million at 80 MiB. That is computed, not measured: the bound divided by the 71.5 bytes an id measured, before the other families take their share. A higher limit leaves that room as it is. Neither cost shows at the planned loads.
+    - **The lower bound costs keys Redis may evict, and room for the keys it may not:** the two costs given above under "What 80 MiB costs against 96". A higher limit leaves that room as it is. Neither cost shows at the planned loads.
 - **The cluster's Redis memory request.** It was 64Mi (`deploy/helm/platform/values.yaml`), while Redis uses 96 MiB of anonymous memory at its 80 MiB bound, and 107 and 116 MiB in all (112 to 118 MiB of anon at 96 MiB). On a node short of memory, a request below use puts Redis among the first to go:
   - The kubelet's first tier for eviction is "BestEffort or Burstable pods where the usage exceeds requests", ordered by priority and then by how far usage exceeds the request ([Node-pressure eviction, 1.34](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction)).
   - This cluster's memory eviction threshold is zero (ADR 0028), so the kernel's OOM killer acts first. It scores each container by its share of memory plus an `oom_score_adj` that a low request raises, and "Containers in low QoS pods that consume a large amount of memory relative to their scheduling requests are killed first" ([Node out of memory behavior](https://v1-34.docs.kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#node-out-of-memory-behavior)).
   - A .NET pod using more memory could still score higher than Redis; that is reasoned, not measured.
 
-  The owner decided on 2026-12-31 to raise the request if the budget holds. It is now **128Mi, equal to its limit**, as a .NET pod's request equals its limit (AGENTS.md, "The memory rule"). 128Mi covers both container peaks measured at 80 MiB (107 and 116 MiB); 112Mi, for example, would not. The budget, from `deploy/helm/tests/check-budget.sh`, in MiB:
+  The owner decided on 2026-12-31 to raise the request if the budget holds. The number is this task's proposal from the measurements, and merging confirms it: **128Mi, equal to its limit**.
+  - **Why 128Mi:** it follows the .NET pods' convention, a request equal to the limit (AGENTS.md, "The memory rule"), and it covers every measured total at 80 MiB: anon 96 MiB, and 107 and 116 MiB in all.
+  - **The alternative, 112Mi.** It covers the anonymous peak (96 MiB) and the 107 MiB total, but not the 116 MiB one. The totals include page cache, which the kernel reclaimed at the limit in the Compose runs, so what Redis cannot give back is the 96 MiB. 112Mi would leave 32 MiB of slack in `data`'s quota.
+  - **The price of 128Mi:** no slack in `data` (1,408 of 1,408 with the surge pod), and 16 MiB more of the cluster's requests than 112Mi.
+
+  The budget, from `deploy/helm/tests/check-budget.sh`, in MiB:
 
   | | Request 64Mi | Request 128Mi | Ceiling |
   |---|---|---|---|
