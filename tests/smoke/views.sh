@@ -4,9 +4,11 @@
 # seeded video, from two viewers, must raise its views by exactly 2.
 #   1, 2. one User-Agent made for this run, twice: one viewer, counted once in 30 minutes.
 #   3.    another User-Agent: another viewer.
-#   4.    the first User-Agent with a forged X-Viewer-Key: the gateway replaces the key, so the first viewer again.
+#   4.    the first User-Agent with a forged X-Viewer-Key: a forged key makes no new viewer. (Whether the gateway replaces it or
+#         Community drops a call with two keys, the count is the same; ViewerKeyTests proves the replacing.)
 #   5.    the first User-Agent with a forged X-Forwarded-For: the front door writes that header itself, so the first viewer again.
-# The count reaches Catalog through Community's flush (5 s), its stats publisher and Kafka, so it is polled.
+# The count reaches Catalog through Community's flush (5 s), its stats publisher and Kafka, so it is polled; a read that fails
+# while polling is tried again until the deadline.
 #
 # Usage: tests/smoke/views.sh <origin> [ca-file]
 #        <origin> is the front door, such as https://localhost:8443. ca-file is the certificate to trust for https. Needs curl
@@ -23,7 +25,8 @@ wait_seconds="${VIEWS_WAIT:-60}"
 settle_seconds="${VIEWS_SETTLE:-15}"
 video="00000000-0000-7000-8001-000000000011"
 step="start"
-trap 'echo "views.sh: FAILED at: $step" >&2' ERR
+# With -E the trap also runs inside $(...); only the main shell (BASH_SUBSHELL 0) reports, so a failure prints once.
+trap '[ "$BASH_SUBSHELL" -gt 0 ] || echo "views.sh: FAILED at: $step" >&2' ERR
 
 # New for every run, so a second run within a viewer's 30 minutes makes new viewers too.
 run="$(date +%s)-$$"
@@ -36,6 +39,16 @@ forged_address="198.51.100.$((RANDOM % 254 + 1))"
 views() {
   curl --fail --silent --show-error ${ca_args[@]+"${ca_args[@]}"} "$origin/api/videos?ids=$video" |
     jq -er --arg id "$video" '.items[] | select(.id == $id) | .views'
+}
+
+# In a poll loop: sets now to the views, or keeps the last value and says so when the read fails.
+poll_views() {
+  local read
+  if read="$(views)"; then
+    now="$read"
+  else
+    echo "  reading the views failed; trying again" >&2
+  fi
 }
 
 # One view call as a browser makes it, signed out, with User-Agent $1 and any further curl arguments. Community answers 202.
@@ -70,7 +83,7 @@ started=$SECONDS
 now="$before"
 while [ "$now" -lt "$expected" ] && [ $((SECONDS - started)) -lt "$wait_seconds" ]; do
   sleep 2
-  now="$(views)"
+  poll_views
 done
 echo "views after $((SECONDS - started)) s: $now (expected $expected)"
 test "$now" -eq "$expected"
@@ -79,7 +92,7 @@ step="the views stay at $expected for ${settle_seconds} s"
 settled=$SECONDS
 while [ $((SECONDS - settled)) -lt "$settle_seconds" ]; do
   sleep 2
-  now="$(views)"
+  poll_views
   if [ "$now" -ne "$expected" ]; then
     echo "views changed to $now, expected $expected: another viewer was counted (a forged header, or a view not from this script)" >&2
     false
