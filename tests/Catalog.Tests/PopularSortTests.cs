@@ -27,6 +27,19 @@ public sealed class PopularSortTests(PostgresServer postgres)
     public async Task Sorting_by_popular_does_not_sort_every_stats_row_at_100_000_videos()
     {
         var connectionString = await postgres.CreateDatabaseAsync("catalog_popular", Ct);
+        try
+        {
+            await ExplainThePopularPageAsync(connectionString);
+        }
+        finally
+        {
+            // About 70 MB, which would otherwise stay in the assembly's PostgreSQL for the rest of the run.
+            await DropDatabaseAsync(connectionString);
+        }
+    }
+
+    private static async Task ExplainThePopularPageAsync(string connectionString)
+    {
         var recorder = new CommandRecorder();
         await using var db = new CatalogDbContext(new DbContextOptionsBuilder<CatalogDbContext>()
             .UseNpgsql(connectionString)
@@ -87,6 +100,25 @@ public sealed class PopularSortTests(PostgresServer postgres)
         Assert.True(
             stats.GetProperty("Actual Rows").GetDouble() * stats.GetProperty("Actual Loops").GetDouble() < Videos,
             $"The page read every stats row: {stats}");
+    }
+
+    /// <summary>
+    /// "It cannot be executed while you are connected to the target database" (PostgreSQL, DROP DATABASE), so from the server's
+    /// own <c>postgres</c> database; <c>FORCE</c> ends the test's pooled connections, and clearing the pool forgets them.
+    /// </summary>
+    private static async Task DropDatabaseAsync(string connectionString)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(connectionString);
+        var database = builder.Database;
+        using (var pooled = new NpgsqlConnection(connectionString))
+        {
+            NpgsqlConnection.ClearPool(pooled);
+        }
+        builder.Database = "postgres";
+        await using var connection = new NpgsqlConnection(builder.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var drop = new NpgsqlCommand($"DROP DATABASE \"{database}\" WITH (FORCE)", connection);
+        await drop.ExecuteNonQueryAsync(Ct);
     }
 
     /// <summary>
