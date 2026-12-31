@@ -26,23 +26,26 @@
 set -euo pipefail
 
 # One bound per attempt, in seconds. The download (apt-get update and the packages) took 6 to 20 s in 17 green runs.
-read -r -a bounds <<< "${FFMPEG_ATTEMPT_SECONDS:-90 90 90}"
-for bound in "${bounds[@]}"; do
-  if ! [[ $bound =~ ^[1-9][0-9]*$ ]]; then
-    echo "::error title=FFMPEG_ATTEMPT_SECONDS is not a list of seconds (#220)::'${FFMPEG_ATTEMPT_SECONDS:-}'"
-    exit 2
-  fi
-done
-if [[ ${#bounds[@]} -eq 0 ]]; then
-  echo "::error title=FFMPEG_ATTEMPT_SECONDS is not a list of seconds (#220)::it is empty"
+# Unset, the bounds are 90 90 90. Set, the value must be one line of whole seconds: empty, several lines or anything
+# else stops the script with exit 2.
+fail_bounds() { # <what is wrong>
+  echo "::error title=FFMPEG_ATTEMPT_SECONDS is not a list of seconds (#220)::$1"
   exit 2
-fi
+}
+value="${FFMPEG_ATTEMPT_SECONDS-90 90 90}"
+[[ $value != *$'\n'* ]] || fail_bounds "it has more than one line"
+read -r -a bounds <<< "$value"
+[[ ${#bounds[@]} -gt 0 ]] || fail_bounds "it is empty"
+for bound in "${bounds[@]}"; do
+  [[ $bound =~ ^[1-9][0-9]*$ ]] || fail_bounds "'$value'"
+done
 attempts=${#bounds[@]}
 pause=10 # seconds between two attempts
 mirrors=/etc/apt/apt-mirrors.txt
 sources=/etc/apt/sources.list.d/ubuntu.sources
 
 apt_options=() # none: the runner's sources; after a cut attempt, a copy of them without the first mirror
+switched=false # whether the first cut attempt has decided that, once
 without=""     # the mirror the attempts left, for the log and the annotation
 copy=""        # the folder of that copy
 output="$(mktemp)"
@@ -55,18 +58,19 @@ trap cleanup EXIT
 
 # Points apt_options at a copy of the runner's sources whose mirror list lacks its first mirror, or says why it cannot.
 leave_the_first_mirror() {
-  local first
+  local first rest
   first="$(awk 'NF && $1 !~ /^#/ { print $1; exit }' "$mirrors" 2> /dev/null || true)"
   if [[ -z "$first" ]] || ! grep -qF "mirror+file:$mirrors" "$sources" 2> /dev/null; then
-    echo "The sources read no mirror list ($mirrors), so the next attempt uses the same mirror"
+    echo "The sources read no mirror list ($mirrors), so the next attempts use the same mirror"
+    return 0
+  fi
+  rest="$(grep -vF "$first" "$mirrors" || true)"
+  if ! grep -q '[^[:space:]]' <<< "$rest"; then
+    echo "$mirrors names no mirror after $first, so the next attempts use the same mirror"
     return 0
   fi
   copy="$(mktemp -d)"
-  grep -vF "$first" "$mirrors" > "$copy/apt-mirrors.txt" || true
-  if ! grep -q '[^[:space:]]' "$copy/apt-mirrors.txt"; then
-    echo "$mirrors names no mirror after $first, so the next attempt uses the same mirror"
-    return 0
-  fi
+  printf '%s\n' "$rest" > "$copy/apt-mirrors.txt"
   mkdir "$copy/sources.list.d"
   sed "s|mirror+file:$mirrors|mirror+file:$copy/apt-mirrors.txt|" "$sources" > "$copy/sources.list.d/ubuntu.sources"
   : > "$copy/sources.list"
@@ -113,7 +117,8 @@ for attempt in $(seq "$attempts"); do
     exit 1
   fi
   echo "Download attempt $attempt of $attempts: $reason; again in $pause s"
-  if [[ $status -eq 124 && -z "$without" ]]; then
+  if [[ $status -eq 124 && $switched == false ]]; then
+    switched=true
     leave_the_first_mirror
   fi
   sleep "$pause"
