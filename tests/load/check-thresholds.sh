@@ -517,34 +517,62 @@ done
 load_pid="" load_dropped_arrivals=gate
 unset -f docker front_door_ca
 # rollout-proof.sh needs a cluster to run, so its wiring is read, not run: the mode comes from dropped_arrivals_for and
-# its --drain flag alone, and step 6 judges with that mode. One line each, exactly.
+# its --drain flag alone, step 6 judges with that mode, and the proof fails on the judge's verdict. One line each,
+# exactly, so nothing can be added at either end of them.
 proof="$repo_root/deploy/kind/rollout-proof.sh"
 choice="$(grep -n 'load_dropped_arrivals=' "$proof" || true)"
 judge="$(grep -n '^judge_load ' "$proof" || true)"
+verdict="$(grep -A1 '^judge_load ' "$proof" | tail -n 1 || true)"
 # shellcheck disable=SC2016 # single quotes: the pattern is rollout-proof.sh's own text, $ and all
 if [ "$(wc -l <<< "$choice")" -eq 1 ] && [[ "$choice" == *':load_dropped_arrivals="$(dropped_arrivals_for "$with_drain")"' ]]; then
     echo "ok   rollout-proof.sh picks the mode once, by dropped_arrivals_for \"\$with_drain\""
 else
     fail "rollout-proof.sh picks the mode otherwise than once by dropped_arrivals_for \"\$with_drain\": $choice"
 fi
-# shellcheck disable=SC2016 # single quotes: the pattern is rollout-proof.sh's own text, $ and all
-if [ "$(wc -l <<< "$judge")" -eq 1 ] && [[ "$judge" == *'judge_load "$k6_code" "$work/out/summary.json" "$load_dropped_arrivals" '* ]]; then
+# shellcheck disable=SC2016,SC1003 # single quotes: rollout-proof.sh's own text, $ and the closing \ and all
+if [ "$(wc -l <<< "$judge")" -eq 1 ] && [[ "$judge" == *':judge_load "$k6_code" "$work/out/summary.json" "$load_dropped_arrivals" "$runner" \' ]]; then
     echo "ok   rollout-proof.sh judges with that mode"
 else
-    fail "rollout-proof.sh does not judge with load_dropped_arrivals: $judge"
+    fail "rollout-proof.sh does not judge with load_dropped_arrivals, or not on a line of its own: $judge"
 fi
-# ...and fails the proof on the judge's verdict: the line after the call.
-verdict="$(grep -A1 '^judge_load ' "$proof" | tail -n 1)"
-if [ "$verdict" = '    || fail "k6'"'"'s result fails the proof (why above)"' ]; then
+if [ -n "$judge" ] && [ "$verdict" = '    || fail "k6'"'"'s result fails the proof (why above)"' ]; then
     echo "ok   rollout-proof.sh fails the proof when judge_load fails"
 else
     fail "rollout-proof.sh does not fail on judge_load's verdict: '$verdict'"
 fi
-# No other script picks a mode: only lib.sh (the default) and rollout-proof.sh assign it, and only start_load hands k6
-# DROPPED_ARRIVALS, so check-consumer-stop.sh, check-rollback.sh or a workflow step cannot make a drop pass. A line with
-# a # before the name is a comment (ci.yml's charts step names DROPPED_ARRIVALS=report in one).
-setters="$(cd "$repo_root" && grep -rlE '^[^#]*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' deploy .github tests/load \
-    --include='*.sh' --include='*.yml' --include='*.js' | grep -vx 'tests/load/check-thresholds.sh' | sort | paste -sd ' ' -)"
+# lib.sh sets the mode in two lines and no more: the default gate, and start_load handing it to k6.
+lib_setters="$(grep -nE '^[^#]*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' "$repo_root/deploy/kind/lib.sh" || true)"
+# shellcheck disable=SC2016 # single quotes: the pattern is lib.sh's own text, $ and all
+if [ "$(wc -l <<< "$lib_setters")" -eq 2 ] && [[ "$(sed -n 1p <<< "$lib_setters")" == *:load_dropped_arrivals=gate ]] &&
+    [[ "$(sed -n 2p <<< "$lib_setters")" == *'-e "DROPPED_ARRIVALS=$load_dropped_arrivals" '* ]]; then
+    echo "ok   lib.sh sets the mode in its default and in start_load only"
+else
+    fail "lib.sh sets the mode elsewhere too: $(tr '\n' ' ' <<< "$lib_setters")"
+fi
+# The files that set the mode outside a comment: in a .sh or .yml file a line with no # before the name, in a .js file
+# a line that does not start with //. Not seen: a setter after a # (or after code and // in .js) on the same line, and
+# one that names the variable without "=", such as read -r … <<< or printf -v.
+mode_setters() { # <root>: the files, relative to it, on one line
+    (
+        cd "$1" || exit 0
+        {
+            grep -rlE '^[^#]*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' deploy .github tests/load \
+                --include='*.sh' --include='*.yml' 2> /dev/null || true
+            grep -rlE '^[[:space:]]*([^/[:space:]]|/[^/]).*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' deploy .github \
+                tests/load --include='*.js' 2> /dev/null || true
+        } | { grep -vx 'tests/load/check-thresholds.sh' || true; } | sort -u | paste -sd ' ' -
+    )
+}
+# A case for the rule: a // comment naming the variable is not a setter, a line of code is, and so is a .sh line.
+mkdir -p "$setup/tree/deploy" "$setup/tree/.github" "$setup/tree/tests/load"
+printf '// rollout-proof.sh --drain passes DROPPED_ARRIVALS=report\n' > "$setup/tree/tests/load/commented.js"
+printf "const flag = 'DROPPED_ARRIVALS=report';\n" > "$setup/tree/tests/load/code.js"
+printf '# load_dropped_arrivals=report is only said here\nload_dropped_arrivals=report\n' > "$setup/tree/deploy/set.sh"
+got="$(mode_setters "$setup/tree")"
+if [ "$got" = "deploy/set.sh tests/load/code.js" ]; then echo "ok   mode_setters skips comments: $got"
+else fail "mode_setters on the cases: '$got', wanted 'deploy/set.sh tests/load/code.js'"; fi
+# No other file sets the mode, so check-consumer-stop.sh, check-rollback.sh or a workflow step cannot make a drop pass.
+setters="$(mode_setters "$repo_root")"
 if [ "$setters" = "deploy/kind/lib.sh deploy/kind/rollout-proof.sh" ]; then
     echo "ok   only lib.sh and rollout-proof.sh set the mode: $setters"
 else
