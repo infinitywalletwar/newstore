@@ -191,6 +191,21 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
     }
 
     [Fact]
+    public async Task A_channels_stats_drop_its_video_pages_at_most_32_at_a_time()
+    {
+        var (studio, _) = await PublishedVideoAsync();
+        var channelId = await ChannelIdAsync(studio);
+        await AddPublishedVideosAsync(channelId, 39);
+        // Each call is held until 33 are in flight or 100 ms pass: one at a time peaks at 1, more than 32 at once at 33.
+        var cache = new RecordingHybridCache(holdUntilInFlight: 33);
+
+        await HandleWithAsync<ChannelStatsHandler, ChannelStats>(cache, ChannelStatsOf(channelId, version: 1, subscribers: 1));
+
+        Assert.Equal(41, cache.Dropped.Length);
+        Assert.InRange(cache.PeakInFlight, 2, 32);
+    }
+
+    [Fact]
     public async Task A_stale_snapshot_drops_nothing()
     {
         var (studio, videoId) = await PublishedVideoAsync();
@@ -301,6 +316,18 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
         return videoId;
     }
 
+    /// <summary>Published videos on a channel, inserted directly: enough of them to pass the handler's bound quickly.</summary>
+    private async Task AddPublishedVideosAsync(Guid channelId, int count)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO videos (id, channel_id, title, description, duration_seconds, status, created_at, published_at)
+            SELECT gen_random_uuid(), {channelId}, 'Bulk ' || i, '', 60, 'Published', now(), now() FROM generate_series(1, {count}) AS i
+            """,
+            Ct);
+    }
+
     private async Task<Guid> ChannelIdAsync(Studio studio)
     {
         using var client = factory.CreateClient();
@@ -368,17 +395,59 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
         Assert.Fail("The message was not handled within 15 seconds.");
     }
 
-    /// <summary>A HybridCache that only records the tags it is asked to drop, in the order the calls start.</summary>
-    private sealed class RecordingHybridCache : HybridCache
+    /// <summary>
+    /// A HybridCache that only records the tags it is asked to drop, in the order the calls start, and the most calls in flight at
+    /// once. With <paramref name="holdUntilInFlight"/>, each call waits until that many are in flight or 100 ms have passed, so calls
+    /// that are sent together overlap however fast the machine is.
+    /// </summary>
+    private sealed class RecordingHybridCache(int? holdUntilInFlight = null) : HybridCache
     {
         private readonly ConcurrentQueue<string> _dropped = new();
+        private readonly TaskCompletionSource _crowd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Lock _count = new();
+        private int _inFlight;
+        private int _peakInFlight;
 
         public string[] Dropped => [.. _dropped];
 
-        public override ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default)
+        public int PeakInFlight
+        {
+            get
+            {
+                lock (_count)
+                {
+                    return _peakInFlight;
+                }
+            }
+        }
+
+        public override async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default)
         {
             _dropped.Enqueue(tag);
-            return ValueTask.CompletedTask;
+            lock (_count)
+            {
+                _inFlight++;
+                _peakInFlight = Math.Max(_peakInFlight, _inFlight);
+                if (_inFlight >= holdUntilInFlight)
+                {
+                    _crowd.TrySetResult();
+                }
+            }
+
+            try
+            {
+                if (holdUntilInFlight is not null)
+                {
+                    await Task.WhenAny(_crowd.Task, Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken));
+                }
+            }
+            finally
+            {
+                lock (_count)
+                {
+                    _inFlight--;
+                }
+            }
         }
 
         public override ValueTask<T> GetOrCreateAsync<TState, T>(
