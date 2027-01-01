@@ -555,7 +555,7 @@ Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to 
 
 **Files:**
 - Create: `src/Gateway/Proxy/ViewerKeyTransform.cs`, `tests/Gateway.Tests/ViewerKeyTests.cs`, `tests/smoke/views.sh`
-- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:26-72`, `src/Gateway/RateLimiting/RateLimitingExtensions.cs`, `src/Gateway/Auth/GatewayOptions.cs:45-56`, `compose.yaml` (the gateway's `Services__Community: http://community:8080`), `src/Gateway/appsettings.Development.json` (`"Community": "http://localhost:5108"` under `Services`, Community's `dotnet run` port, so that the gateway still starts with `dotnet run`), `tests/Gateway.Tests/GatewayApp.cs:26-31`, `ProxyTests.cs`, `RateLimitingTests.cs`, `.github/workflows/ci.yml` (`compose-smoke` and `kind-smoke` call `views.sh`), `README.md` (the Gateway's row; the system diagram's arrow from the gateway to Community), `docs/architecture.md` (the Rate limits paragraph; the Community diagram's planned gateway arrow)
+- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:26-72`, `src/Gateway/RateLimiting/RateLimitingExtensions.cs`, `src/Gateway/Auth/GatewayOptions.cs:45-56`, `compose.yaml` (the gateway's `Services__Community: http://community:8080`), `src/Gateway/appsettings.Development.json` (`"Community": "http://localhost:5108"` under `Services`, Community's `dotnet run` port, so that the gateway still starts with `dotnet run`), `tests/Gateway.Tests/GatewayApp.cs:26-31`, `ProxyTests.cs`, `RateLimitingTests.cs`, `.github/workflows/ci.yml` (`compose-smoke` and `kind-smoke` call `views.sh`), `README.md` (the system diagram's arrow from the gateway to Community), `docs/architecture.md` (the Gateway's row; the Rate limits paragraph; the Community diagram's planned gateway arrow)
 
 **Interfaces:**
 - **The cluster entry:** `Cluster("community", services["Community"])`. The gateway does **not** get `depends_on: community` in Compose: it must start, and the shop must work, with Community stopped.
@@ -599,7 +599,7 @@ Expected: `dotnet test --project tests/Gateway.Tests` passes. Commit: `feat(gate
 
 - [ ] **Step 5: Docs, pull request**
 
-README: the Gateway's row names the new policies, and the system diagram gains the gateway's arrow to Community (the sentences under it lose "no route yet"); `docs/architecture.md`: the Rate limits paragraph names the new policies, and the Community diagram's planned gateway arrow becomes solid. Walkthrough: a sequence diagram of an anonymous view through the front door, the gateway and Community, marking who writes each header and who is believed; the limits and why each number. Interview questions: "How do you tell two anonymous users apart without a cookie, and how can that go wrong?"; "Which headers may a service trust, and what makes that safe?"
+README: the system diagram gains the gateway's arrow to Community (the sentences under it lose "no route yet"); `docs/architecture.md`: the Gateway's row and the Rate limits paragraph name the new policies, and the Community diagram's planned gateway arrow becomes solid. Walkthrough: a sequence diagram of an anonymous view through the front door, the gateway and Community, marking who writes each header and who is believed; the limits and why each number. Interview questions: "How do you tell two anonymous users apart without a cookie, and how can that go wrong?"; "Which headers may a service trust, and what makes that safe?"
 
 ---
 

@@ -19,7 +19,7 @@ Each service is an ASP.NET Core app with its own PostgreSQL database, accessed t
 | Delivery courier | nothing of its own: it leases shipments in Delivery's database | A third container of Delivery's image, beside the two API instances (`Delivery:Role` Courier), that drives the simulated couriers and produces their positions straight to Kafka (ADR 0022). |
 | Keycloak | users, service clients | Sign-in, and tokens for calls between services. It's off-the-shelf software, not our code. |
 | FakePay | payment sessions, in memory | A stand-in for a hosted payment page until Stripe test mode in Phase 7. A test double, not part of the store. |
-| Community (from Phase 8; partly built) | reactions, subscriptions, view counts and a read copy of videos and channels (from Catalog's events); planned: comments, reviews, watch history and lists, notifications, and a read copy of who owns which copy (from Inventory's) | The social side of the site. It calls no service and no service calls it. Watching and buying work without it. |
+| Community (from Phase 8; partly built) | reactions, subscriptions, view counts and a read copy of videos and channels (from Catalog's events); planned: comments, reviews, watch history and lists, notifications, and a read copy of who owns which copy (from Inventory's) | The social side of the site. It calls no service, and no service calls it: the gateway forwards the browser's requests to it. Watching and buying work without it. |
 
 ## Cross-cutting
 

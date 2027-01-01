@@ -95,7 +95,7 @@ flowchart LR
     FakePay -- "webhook, signed" --> Payments
 ```
 
-These are the only calls from one service to another. Orders reserves, holds, confirms and releases copies in Inventory and creates the payment in Payments; Inventory and Media ask Catalog who owns a video. Each caller sends a token of its own from Keycloak, and each callee names the callers it accepts (ADR 0012). Payments calls FakePay with an API key, and FakePay calls Payments back with a signed webhook. Everything else between services is an event.
+These are the only calls from one service to another, besides the gateway's forwarding of the browser's requests. Orders reserves, holds, confirms and releases copies in Inventory and creates the payment in Payments; Inventory and Media ask Catalog who owns a video. Each caller sends a token of its own from Keycloak, and each callee names the callers it accepts (ADR 0012). Payments calls FakePay with an API key, and FakePay calls Payments back with a signed webhook. Everything else between services is an event.
 
 ## Events between services
 
@@ -115,7 +115,7 @@ flowchart TB
 
 An arrow into a topic is an event the producer writes to its outbox in the same transaction as the change; a relay publishes it to Kafka, keyed by the aggregate's id. An arrow out of a topic is a handler that runs in the consumer's inbox transaction, once per message id, so a repeat changes nothing (ADR 0008). On a shared topic a consumer skips the types it names as not its own: Payments skips `ShipmentRequested`, Delivery skips `RefundRequested`.
 
-The courier's positions are the one stream: produced without the outbox, read in batches without the inbox, and stored once per shipment and sequence number, because the next position replaces a lost one (ADR 0022). Catalog keeps the newest counts from `community.stats` for its cards, pages and popular order (ADR 0040). How to publish and consume: [`AGENTS.md`](AGENTS.md).
+The courier's positions are the one stream: produced without the outbox, read in batches without the inbox, and stored once per shipment and sequence number, because the next position replaces a lost one (ADR 0022). Catalog keeps the newest counts from `community.stats` for its cards, pages and popular order (ADR 0040). How to publish and consume: [`.claude/rules/messaging.md`](.claude/rules/messaging.md).
 
 ## The checkout
 
@@ -236,13 +236,13 @@ The browser holds one WebSocket to Delivery's SignalR hub, through the gateway, 
 
 ## Run it
 
-You need Docker, the .NET 10 SDK and Node 26 on the Mac; the first table of [`docs/getting-started.md`](docs/getting-started.md) lists the checks, with FFmpeg for Media's tests and kind, Helm and kubectl for the cluster.
+You need Docker, the .NET 10 SDK and Node 26 on the Mac; the table under "1. Check the Mac" in [`docs/getting-started.md`](docs/getting-started.md#1-check-the-mac) lists the checks, with FFmpeg for Media's tests and kind, Helm and kubectl for the cluster.
 
 ```sh
 docker compose up -d --wait            # the whole stack, with sample data; then open https://localhost:8443
 dotnet test --solution NewStore.slnx   # every test; Docker must be running, for Testcontainers
 docker compose down                    # stop the stack
-deploy/kind/up.sh                      # the same system on a kind cluster, with Compose stopped first
+deploy/kind/up.sh                      # the same system on a kind cluster (without Community until Task A2), with Compose stopped first
 ```
 
 The browser warns once about the stack's self-signed certificate. Every other command is in [`docs/commands.md`](docs/commands.md), and the local stack's ports and credentials are in [`docs/local-stack.md`](docs/local-stack.md).
@@ -271,8 +271,8 @@ Phase 6's cloud is Azure (the owner, 2026-12-27; [Decisions so far](docs/decisio
 
 | Document | What it holds | The old README sections in it |
 |---|---|---|
-| [`docs/requirements.md`](docs/requirements.md) | What the system must do, and every user story with its id | Non-goals, Anti-goals, Users, Terms, Requirements (now "User stories"), Constraints |
-| [`docs/architecture.md`](docs/architecture.md) | The details: each service's job, what they share, Kubernetes, Community, the folders | Services (the full table), Cross-cutting, On Kubernetes, Community, Repository layout |
+| [`docs/requirements.md`](docs/requirements.md) | What the system must do, every user story with its id, and the constraints (cost, the Mac, the cluster's memory) | Non-goals, Anti-goals, Users, Terms, Requirements (now "User stories"), Constraints |
+| [`docs/architecture.md`](docs/architecture.md) | The details: each service's job, what they share (sign-in, caching, monitoring, rate limits, the front door), Kubernetes, Community, the folders | Services (the full table), Cross-cutting, On Kubernetes, Community, Repository layout |
 | [`docs/phases.md`](docs/phases.md) | Each phase with its "done when" test, where each stands, how we work | Status, Phases, How we work |
 | [`docs/decisions.md`](docs/decisions.md) | How decisions are recorded, and every decision so far | Decision records, Decisions so far |
 | This README | What newstore is, the system and its flows, how to run it, the stack | Goals, Architecture (its diagram redrawn as the three above), Services (a short form), The checkout flow, The video flow, Stack |
