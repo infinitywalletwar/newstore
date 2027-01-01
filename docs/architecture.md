@@ -83,7 +83,7 @@ Phase 8 adds one service, Community, for everything a viewer does besides watchi
 ```mermaid
 flowchart TB
     Web[React app] --> Gateway[YARP gateway]
-    Gateway -. "planned: Task A11" .-> Community
+    Gateway --> Community
     Gateway --> Catalog
     Inventory -- "copy assigned" --> T3[["inventory.copies"]]
     T3 -. "planned" .-> Community
@@ -94,7 +94,7 @@ flowchart TB
     T2 -- "the counts on cards and pages" --> Catalog
 ```
 
-Solid arrows are built; dashed ones are planned: the gateway's routes to Community (Phase 8a, Task A11), and Community's copy of who owns which copy, from `inventory.copies`.
+Solid arrows are built; the dashed one is planned: Community's copy of who owns which copy, from `inventory.copies`.
 
 The gateway sends a browser's social calls to Community and everything else where it goes today. Catalog and Community talk only through Kafka: Catalog tells Community what exists, and Community tells Catalog the counts.
 

@@ -35,7 +35,7 @@ flowchart LR
     Keycloak["Keycloak: users, the sign-in page"]
     FakePay["FakePay: the payment page"]
     Catalog["Catalog"]
-    Community["Community: no route yet"]
+    Community["Community"]
     Delivery["Delivery API, two instances"]
     Courier["Delivery courier: no port"]
     Inventory["Inventory"]
@@ -51,8 +51,8 @@ flowchart LR
     Browser -. "sign-in page" .-> Keycloak
     Browser -. "payment page" .-> FakePay
     Gateway -- "sessions" --> Redis
-    Gateway --> Catalog & Delivery & Inventory & Orders & Media
-    Gateway ~~~ Community & Courier & Payments & Worker
+    Gateway --> Catalog & Delivery & Inventory & Orders & Media & Community
+    Gateway ~~~ Courier & Payments & Worker
     Catalog -- "cache" --> Redis
     Community -- "views" --> Redis
     Delivery -- "backplane" --> Redis
@@ -62,7 +62,7 @@ flowchart LR
 
 The browser talks to Nginx at `https://localhost:8443`, which serves the app's files and passes `/api/`, `/auth/` and the two sign-in callbacks to the gateway. The gateway signs the user in with Keycloak, keeps the session in Redis, and forwards each API call with the user's access token to the service that owns the path. Three things bypass it: Keycloak's sign-in page, FakePay's payment page, and the video bytes, which go between the browser and S3 directly.
 
-Each service behind the gateway keeps its rows in a PostgreSQL database of its own (the worker and the courier use Media's and Delivery's) and publishes or consumes Kafka events; the diagram leaves both out. Redis holds the gateway's sessions, Catalog's cache, Delivery's SignalR backplane and Community's views, and S3 holds Media's files. Payments, the Media worker and the courier have no route of their own, and the gateway has no route to Community yet (Phase 8a), so only Community's own port reaches it. Every service, the gateway, Nginx and FakePay send their telemetry to an OpenTelemetry Collector (Monitoring, in [`docs/architecture.md`](docs/architecture.md#cross-cutting)).
+Each service behind the gateway keeps its rows in a PostgreSQL database of its own (the worker and the courier use Media's and Delivery's) and publishes or consumes Kafka events; the diagram leaves both out. Redis holds the gateway's sessions, Catalog's cache, Delivery's SignalR backplane and Community's views, and S3 holds Media's files. Payments, the Media worker and the courier have no route of their own. Every service, the gateway, Nginx and FakePay send their telemetry to an OpenTelemetry Collector (Monitoring, in [`docs/architecture.md`](docs/architecture.md#cross-cutting)).
 
 ### Services
 
