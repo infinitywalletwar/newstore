@@ -3,6 +3,8 @@ using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using NewStore.Community.Views;
+
 using Npgsql;
 
 namespace NewStore.Community.Tests;
@@ -33,7 +35,7 @@ public sealed class ReactionBurstTests(CommunityAppFactory factory) : IClassFixt
         using var client = factory.CreateClient();
         var firstDay = DateOnly.FromDateTime(DateTime.UtcNow);
         // The app's start logs errors of its own (the migration's first look for its history table, the topics check before the
-        // topics exist), so only the records written from here on are the burst's.
+        // topics exist), so only the records written from here on are judged, and of those all but the view flush's (BurstLogs).
         var logsBefore = factory.Logs.Snapshot().Count;
 
         var first = await BurstAsync(client, viewers, video, "first");
@@ -46,15 +48,25 @@ public sealed class ReactionBurstTests(CommunityAppFactory factory) : IClassFixt
         var daily = await factory.DailyStatsAsync(video);
         Assert.All(daily, d => Assert.InRange(d.Day, firstDay, lastDay));
         Assert.Equal(Users, daily.Sum(d => d.Likes));
-        Assert.DoesNotContain(factory.Logs.Snapshot().Skip(logsBefore), log => log.Level >= LogLevel.Error);
+        Assert.DoesNotContain(BurstLogs(logsBefore), log => log.Level >= LogLevel.Error);
 
         var again = await BurstAsync(client, viewers, video, "again");
 
         Assert.All(again, status => Assert.Equal(HttpStatusCode.NoContent, status));
         Assert.Equal(Users, (await factory.StatsAsync(video))?.Likes);
         Assert.Equal(Users, (await factory.DailyStatsAsync(video)).Sum(d => d.Likes));
-        Assert.DoesNotContain(factory.Logs.Snapshot().Skip(logsBefore), log => log.Level >= LogLevel.Error);
+        Assert.DoesNotContain(BurstLogs(logsBefore), log => log.Level >= LogLevel.Error);
     }
+
+    /// <summary>
+    /// The records written since <paramref name="from"/>, without the view flush's. The flush is a loop on a timer of its own
+    /// beside the burst. This test records no view, so a pass only asks Redis for a batch, and on a CPU the burst starves that call
+    /// can outlast the app's 1 s Redis timeout: the pass logs <c>PassFailed</c> at Error and runs again on the next tick (CI run
+    /// 53011881811). That line is the loop's, not the burst's. Every other category is judged: the endpoints, the exception handler
+    /// that logs a failed like, EF Core's and Npgsql's commands and connections whoever runs them, and the other loops.
+    /// </summary>
+    private IEnumerable<CapturedLog> BurstLogs(int from) =>
+        factory.Logs.Snapshot().Skip(from).Where(log => log.Category != typeof(ViewFlusher).FullName);
 
     /// <summary>
     /// Starts one like per viewer at once and waits for all of them. Prints the wall time, the slowest answer, and what a sampler
