@@ -1,20 +1,13 @@
 using System.Diagnostics;
 using System.Net;
 
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using NewStore.Messaging.Kafka;
-using NewStore.ServiceDefaults;
 
 namespace NewStore.Messaging.Tests;
 
@@ -37,24 +30,19 @@ public class UnreachableKafkaTests
     public async Task A_host_whose_kafka_is_unreachable_answers_live_at_once_and_is_not_ready()
     {
         var ct = TestContext.Current.CancellationToken;
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Logging.SetMinimumLevel(LogLevel.None);
-        builder.Configuration["Messaging:BootstrapServers"] = ClosedPort;
-        builder.AddServiceDefaults();
-        builder.Services.AddDbContext<ThingsDbContext>(o => o.UseNpgsql("Host=127.0.0.1;Port=1;Timeout=1"));
-        builder.AddMessaging<ThingsDbContext>(m => m.AddTopic("things", 3));
-        await using var app = builder.Build();
-        app.MapDefaultEndpoints();
+        await using var app = BareHost.Build(builder =>
+        {
+            builder.Configuration["Messaging:BootstrapServers"] = ClosedPort;
+            builder.Services.AddDbContext<ThingsDbContext>(o => o.UseNpgsql("Host=127.0.0.1;Port=1;Timeout=1"));
+            builder.AddMessaging<ThingsDbContext>(m => m.AddTopic("things", 3));
+        });
 
+        // Built first, so the clock measures the start alone.
         var started = Stopwatch.StartNew();
         await app.StartAsync(ct);
         try
         {
-            using var client = new HttpClient
-            {
-                BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()),
-            };
+            using var client = BareHost.ClientFor(app);
 
             var live = await client.GetAsync("/health/live", ct);
             var elapsed = started.Elapsed;

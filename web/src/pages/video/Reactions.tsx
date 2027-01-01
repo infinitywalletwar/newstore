@@ -17,15 +17,15 @@ const HALF =
   'disabled:opacity-45';
 
 /**
- * Like and dislike, one pill. The like count is public: Catalog's `likes`, with no number while Catalog does not send
- * it; the dislike count is the creator's alone (the design, section 4). Pressing the pressed one takes it back.
+ * Like and dislike, one pill. The like count is public: Catalog's `likes`; the dislike count is the creator's alone
+ * (the design, section 4). Pressing the pressed one takes it back.
  *
  * A click shows at once: the pill shows the click still on its way in place of the server's reaction, and the count
  * moves by the difference. A success goes into the video's own cache entries (`setQueryData`: invalidating the
  * video's key would read its editions and "Up next" again too); a failure shows the server's state again, with the
  * problem's title.
  */
-export function Reactions({ videoId, likes, social }: { videoId: string; likes: number | undefined; social: Social }) {
+export function Reactions({ videoId, likes, social }: { videoId: string; likes: number; social: Social }) {
   const queryClient = useQueryClient();
   const write = useOptimisticWrite<Reaction | null>({
     scope: writeScope.reaction(videoId),
@@ -34,14 +34,15 @@ export function Reactions({ videoId, likes, social }: { videoId: string; likes: 
       // Catalog's count includes the reaction the server held before, which is the one in `me`.
       const from = queryClient.getQueryData(queries.videoMe(videoId).queryKey)?.reaction ?? null;
       queryClient.setQueryData(queries.videoMe(videoId).queryKey, (me) => me && { ...me, reaction: to });
-      queryClient.setQueryData(queries.video(videoId).queryKey, (video) =>
-        video?.likes === undefined ? video : { ...video, likes: video.likes + likeOf(to) - likeOf(from) },
+      queryClient.setQueryData(
+        queries.video(videoId).queryKey,
+        (video) => video && { ...video, likes: video.likes + likeOf(to) - likeOf(from) },
       );
     },
   });
   const held = social.state === 'on' ? social.me.reaction : null;
   const current = write.pending ? write.pending.to : held;
-  const shownLikes = likes === undefined ? undefined : likes + likeOf(current) - likeOf(held);
+  const shownLikes = likes + likeOf(current) - likeOf(held);
   const disabled = social.state === 'waiting' || social.state === 'off';
   const press = (value: Reaction) => {
     if (social.state === 'signed-out') {
@@ -64,11 +65,9 @@ export function Reactions({ videoId, likes, social }: { videoId: string; likes: 
         >
           <ThumbUpIcon className="size-5 group-aria-pressed:fill-current" />
           <span className="sr-only">Like</span>
-          {shownLikes !== undefined && (
-            <span data-testid="like-count" className="tabular">
-              {formatCount(shownLikes)}
-            </span>
-          )}
+          <span data-testid="like-count" className="tabular">
+            {formatCount(shownLikes)}
+          </span>
         </button>
         <span aria-hidden="true" className="h-6 w-px bg-line" />
         <button

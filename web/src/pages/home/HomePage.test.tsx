@@ -300,9 +300,9 @@ describe('home page', () => {
     const shopLine = (card: HTMLElement) =>
       `${within(card).getByTestId('card-price').textContent} · ${within(card).getByTestId('card-copies-left').textContent}`;
     expect(shopLine(within(shelf('scarce')).getByTestId('shelf-card'))).toBe('DVD 29.00 · 2 left');
-    expect(shopLine(within(shelf('new-editions')).getByTestId('shelf-card'))).toBe('Digital from 4.99 · 962 left');
-    expect(shopLine(within(shelf('popular')).getByTestId('shelf-card'))).toBe('Digital from 4.99 · 962 left');
-    expect(shopLine(screen.getByTestId('video-card'))).toBe('Digital from 4.99 · 962 left');
+    expect(shopLine(within(shelf('new-editions')).getByTestId('shelf-card'))).toBe('Digital 4.99 · 962 left');
+    expect(shopLine(within(shelf('popular')).getByTestId('shelf-card'))).toBe('Digital 4.99 · 962 left');
+    expect(shopLine(screen.getByTestId('video-card'))).toBe('Digital 4.99 · 962 left');
   });
 
   it('A_video_on_a_shelf_and_in_the_grid_is_one_video_card', async () => {
