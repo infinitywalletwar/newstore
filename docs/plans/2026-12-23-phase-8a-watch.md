@@ -187,7 +187,7 @@ Write into the pull request the measurements and these options, each with its ar
 2. **One replica with a small pool on kind, two on AWS** (the design's fallback), as `replicas: 1` in `values.yaml` with a comment and the count as a value for Phase 6; what that costs (no second copy of Community in the rollout and two-host proofs on kind).
 3. Whether the fence is touched. This plan expects not: the fence caps nodes, and `AGENTS.md` says never to raise a node's share.
 
-**Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`AGENTS.md`, "The memory rule", and the Constraints in `docs/requirements.md`) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
+**Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`.claude/rules/cluster.md`, "The memory rule", and the Constraints in `docs/requirements.md`) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
 
 - [ ] **Step 5: CI**
 
