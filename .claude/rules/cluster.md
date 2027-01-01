@@ -33,7 +33,9 @@ scripts, its charts and the CI jobs that run them.
 - `deploy/helm/tests/check-budget.sh` adds them up and fails CI above either, so a new pod needs room made for it
   first.
 - A .NET pod's memory request equals its limit, and it has a CPU request and no CPU limit.
-- When a pod is OOM-killed, raise its limit and change the budget table in the same pull request.
+- When a pod is OOM-killed, raise its limit and change the budget table in the same pull request; for Redis, lower
+  its `maxmemory` first, because Redis's memory follows its bound and a higher limit counts against the budget (the
+  owner, 2026-12-31; ADR 0043).
 - A change that would remove the second copies of the request path stops and goes to the owner.
 
 ## Version pins

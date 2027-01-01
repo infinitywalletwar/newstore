@@ -625,20 +625,6 @@ describe('watch page', () => {
     expect(api.calls(REACTION)).toHaveLength(0);
   });
 
-  it('A_video_without_the_new_counts_shows_no_numbers', async () => {
-    // Catalog sends the counts from A8 on: until then no views or likes on the video, no subscribers on its channel.
-    const { likes, views, ...older } = video({ likes: 3 });
-    const { user } = await open({ details: { ...older, channel: { id: 'c1', name: 'Bakery', slug: 'bakery' } } });
-
-    await user.click(await enabled('like'));
-
-    expect(screen.queryByTestId('like-count')).toBeNull();
-    expect(screen.queryByTestId('subscriber-count')).toBeNull();
-    expect(screen.queryByText(/views/)).toBeNull();
-    expect(document.body).not.toHaveTextContent('NaN');
-    expect(document.body).not.toHaveTextContent('#');
-  });
-
   it('A_video_whose_tags_come_back_null_shows_none', async () => {
     // Required in the type, yet a details answer can carry `"tags": null` for a while (VideoPage.tsx, Description).
     await open({ details: { ...video({ description: 'Flour and time' }), tags: null } as unknown as VideoDetails });

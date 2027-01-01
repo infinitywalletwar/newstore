@@ -57,11 +57,11 @@ idempotent.
   pod that is already ready stays ready through an outage and keeps serving reads.
 - Everything that produces (the relay, `IStreamProducer`) and every consumer waits for the topics.
 - The relay's `outbox-relay` check fails only when the relay's loop stalls, never because Kafka is down
-  (`OutboxRelayHealthCheck`).
-- That check is tagged `live`, and `/health/ready` runs every check, so a stalled relay fails readiness as well as
-  liveness. `MapDefaultEndpoints` gives `/health/ready` no predicate, and the middleware
-  ["runs all registered health checks"](https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks#filter-health-checks)
-  by default.
+  (`OutboxRelayHealthCheck`). It is tagged `live`, and `/health/ready` runs only the checks without that tag
+  (`MapDefaultEndpoints` gives it a predicate, because without one the middleware
+  ["runs all registered health checks"](https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks#filter-health-checks)),
+  so a stalled relay fails liveness only: the pod keeps serving until the kubelet restarts it (ADR 0034, the note of
+  2026-12-31).
 - A service that is slow on its first request (OpenID keys, its own token, connections) calls `AddReadinessWarmUp`:
   `/health/ready` is unhealthy until the warm-up has worked once, and after that readiness no longer depends on it.
   Orders does this. `WarmUp:Enabled=false` turns it off in a test.

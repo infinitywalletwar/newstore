@@ -48,6 +48,10 @@ services:
 
   redis:
     image: redis:8.12.1
+    # At most 128 MiB of data under the 256m limit, which leaves room for a snapshot's copy-on-write under a heavy write load
+    # (measured). At the bound keys with a TTL go first, so Community's view buffer and the gateway's key ring, which have
+    # none, are never evicted (ADR 0043). Snapshots keep the image's defaults.
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-ttl"]
     ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -346,6 +350,8 @@ services:
       Services__Inventory: http://inventory:8080
       Services__Orders: http://orders:8080
       Services__Media: http://media:8080
+      # Not in depends_on: the gateway starts, and the shop works, while Community is stopped; only its routes fail.
+      Services__Community: http://community:8080
       # Delivery's two API instances, in round robin; the gateway probes each one's /health/ready (ADR 0023).
       Services__Delivery__0: http://delivery:8080
       Services__Delivery__1: http://delivery-b:8080
@@ -742,8 +748,8 @@ services:
       postgres: { condition: service_healthy }
     deploy: { resources: { limits: { memory: 512m } } }
 
-  # Community (ADR 0039): reactions, subscriptions and views from Phase 8a. So far a skeleton with no endpoint of its own; no
-  # service calls it, and the gateway has no route to it yet.
+  # Community (ADR 0039): reactions, subscriptions and views from Phase 8a. The browser reaches it through the gateway's routes;
+  # no service calls it.
   community:
     build:
       context: .

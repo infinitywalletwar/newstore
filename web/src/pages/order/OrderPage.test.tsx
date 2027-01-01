@@ -35,10 +35,16 @@ const summary = (over: Partial<ShipmentSummary> = {}): ShipmentSummary => ({
 });
 const completedDvd = () => order({ status: 'Completed', format: 'Dvd', copyNumber: 7 });
 
-// Orders' answers to a Pay that Payments refused (pull request #322): it has closed the order before it answers.
+// Orders' answers to a Pay that Payments refused (pull request #322), and to one whose hold had already run out: each time
+// it has closed the order before it answers.
 const PAYMENT_REFUSED = {
   type: 'urn:newstore:problem:payment-refused',
   title: 'The payment could not be started. The copy went back on sale.',
+};
+const TOO_LATE_TO_PAY = {
+  type: 'urn:newstore:problem:too-late-to-pay',
+  title:
+    'Too little time was left on the hold to start a payment. The copy went back on sale; you can order again if copies remain.',
 };
 const ORDER_EXPIRED = {
   type: 'urn:newstore:problem:order-expired',
@@ -218,10 +224,11 @@ describe('order page', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it.each<[OrderStatus, string, { type: string; title: string }]>([
-    ['Failed', 'The payment failed.', PAYMENT_REFUSED],
-    ['Expired', 'The hold ended before the payment arrived.', ORDER_EXPIRED],
-  ])('Order_page_pay_reads_the_order_again_after_a_409: %s', async (status, headline, refusal) => {
+  it.each<[string, OrderStatus, string, { type: string; title: string }]>([
+    ['payment-refused', 'Failed', 'The payment failed.', PAYMENT_REFUSED],
+    ['too-late-to-pay', 'Expired', 'The hold ended before the payment arrived.', TOO_LATE_TO_PAY],
+    ['order-expired', 'Expired', 'The hold ended before the payment arrived.', ORDER_EXPIRED],
+  ])('Order_page_pay_reads_the_order_again_after_a_409: %s', async (_problem, status, headline, refusal) => {
     const api = fakeApi();
     api.on(ORDER, json(order()));
     const { user } = renderOrder();

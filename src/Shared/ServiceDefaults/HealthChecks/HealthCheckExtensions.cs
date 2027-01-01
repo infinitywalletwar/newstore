@@ -7,7 +7,7 @@ namespace NewStore.ServiceDefaults.HealthChecks;
 
 public static class HealthCheckExtensions
 {
-    /// <summary>Checks with this tag run on the liveness endpoint.</summary>
+    /// <summary>Checks with this tag run on the liveness endpoint, and every other check on the readiness endpoint.</summary>
     public const string LiveTag = "live";
 
     /// <summary>Key of the readiness check's own <see cref="NpgsqlDataSource"/>.</summary>

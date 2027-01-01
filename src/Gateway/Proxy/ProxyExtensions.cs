@@ -13,11 +13,14 @@ public static class ProxyExtensions
 {
     private const string Anonymous = "anonymous";
 
+    /// <summary>The one route that sets the anonymous viewer's key.</summary>
+    private const string ViewsReport = "views-report";
+
     /// <summary>
     /// Every route is listed here, so a path that is not listed is not forwarded (an internal endpoint such as a service's
     /// <c>/health/ready</c> stays internal). The destinations come from <c>Services:Catalog</c>, <c>Services:Inventory</c>,
-    /// <c>Services:Orders</c>, <c>Services:Media</c> and the list <c>Services:Delivery</c>. The services hold every business rule; the
-    /// gateway only asks for a signed-in caller.
+    /// <c>Services:Orders</c>, <c>Services:Media</c>, <c>Services:Community</c> and the list <c>Services:Delivery</c>. The services
+    /// hold every business rule; the gateway only asks for a signed-in caller, and names an anonymous viewer.
     /// </summary>
     public static IHostApplicationBuilder AddGatewayProxy(this IHostApplicationBuilder builder)
     {
@@ -57,6 +60,19 @@ public static class ProxyExtensions
             Route("delivery-warehouse", "delivery", Anonymous, "GET", "/api/delivery/warehouse"),
             // The tracking hub's WebSocket upgrade. Only GET: the client skips negotiate, and POST .../negotiate stays unrouted.
             Route("hubs-tracking", "delivery", Policies.SignedIn, "GET", "/api/hubs/tracking"),
+            // "Up next" and the search box's suggestions: Catalog serves them from A10 on and answers 404 until then.
+            Route("videos-related", "catalog", Anonymous, "GET", "/api/videos/{id}/related"),
+            Route("search-suggest", "catalog", Anonymous, "GET", "/api/search/suggest"),
+            // Community (ADR 0039). The four writes share one budget; the view report is anonymous, with its own budget and the
+            // viewer key (ViewerKeyTransform).
+            Route("video-me", "community", Policies.SignedIn, "GET", "/api/videos/{id}/me"),
+            Route("reaction-set", "community", Policies.SignedIn, "PUT", "/api/videos/{id}/reaction", RateLimitPolicies.Social),
+            Route("reaction-clear", "community", Policies.SignedIn, "DELETE", "/api/videos/{id}/reaction", RateLimitPolicies.Social),
+            Route("subscription-set", "community", Policies.SignedIn, "PUT", "/api/channels/{id}/subscription", RateLimitPolicies.Social),
+            Route("subscription-clear", "community", Policies.SignedIn, "DELETE", "/api/channels/{id}/subscription", RateLimitPolicies.Social),
+            Route("my-subscriptions", "community", Policies.SignedIn, "GET", "/api/me/subscriptions"),
+            Route("my-feed", "community", Policies.SignedIn, "GET", "/api/me/feed"),
+            Route(ViewsReport, "community", Anonymous, "POST", "/api/videos/{id}/views", RateLimitPolicies.View),
         ];
         ClusterConfig[] clusters =
         [
@@ -65,11 +81,17 @@ public static class ProxyExtensions
             Cluster("orders", services["Orders"]),
             Cluster("media", services["Media"]),
             DeliveryCluster(services.GetSection("Delivery").Get<string[]>(), gateway.DestinationHealthChecks),
+            // No health check and no wait at start: while Community is down only its routes fail (the plan's decision 12).
+            Cluster("community", services["Community"]),
         ];
 
         builder.Services.AddReverseProxy()
             .LoadFromMemory(routes, clusters)
-            .AddTransforms(context => context.AddRequestTransform(AccessTokenTransform.ApplyAsync));
+            .AddTransforms(context =>
+            {
+                context.AddRequestTransform(AccessTokenTransform.ApplyAsync);
+                ViewerKeyTransform.AddTo(context, setKey: context.Route.RouteId == ViewsReport);
+            });
         return builder;
     }
 

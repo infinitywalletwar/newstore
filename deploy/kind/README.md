@@ -89,8 +89,8 @@ CI's `kind-smoke` runs the first four.
 - `deploy/kind/check-cluster.sh`: proves the nodes, the fence (with the API server's `GOMEMLIMIT`, ADR 0028), and
   `newstore`'s LimitRange, quota, pod security and default-deny policy by what each refuses.
 - `deploy/kind/check-data.sh`: proves the secret store and the data layer from pods.
-  - Every `ExternalSecret` synced, a role refused by another service's database, Redis's password, and that a pod
-    without the client label cannot open Floci's, Postgres's, Kafka's or Redis's port.
+  - Every `ExternalSecret` synced, a role refused by another service's database, Redis's password and its memory
+    bound, and that a pod without the client label cannot open Floci's, Postgres's, Kafka's or Redis's port.
   - A pod that `newstore`'s quota refuses is tried again for up to 6 minutes (`apply_within_quota` in `lib.sh`),
     because the autoscalers' extra copies share the quota.
 - `deploy/kind/check-policies.sh [--values load|e2e]`: for each line of `deploy/kind/paths.txt`, a throwaway pod with
