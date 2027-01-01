@@ -48,6 +48,10 @@ services:
 
   redis:
     image: redis:8.12.1
+    # At most 128 MiB of data under the 256m limit, which leaves room for a snapshot's copy-on-write under a heavy write load
+    # (measured). At the bound keys with a TTL go first, so Community's view buffer and the gateway's key ring, which have
+    # none, are never evicted (ADR 0043). Snapshots keep the image's defaults.
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-ttl"]
     ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
