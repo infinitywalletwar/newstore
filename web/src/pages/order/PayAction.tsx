@@ -13,12 +13,13 @@ import { Notice } from '../../ui/Notice';
  * navigation; the provider sends the buyer back to this page).
  *
  * A 409 says the order may no longer be what the page shows: Orders refused the Pay and closed the order (`Failed`
- * after `payment-refused`, `Expired` after `order-expired`), the order had already moved on (`order-closed`), or another
- * request is changing it (`order-busy`). So the order is read again, and the page shows it as Orders has it now. The
- * read is returned from `onError`, so TanStack Query awaits it before the mutation leaves `pending` (`Mutation.execute`
- * in `@tanstack/query-core`): Pay stays busy while the order is read, so no second click goes out meanwhile. If that
- * read fails, the page keeps the order it had, Pay included, and its notice offers to read it again (`RefreshFailed` in
- * OrderDetails.tsx); a second Pay is safe, because Orders answers it from the order it stored.
+ * after `payment-refused`, `Expired` after `too-late-to-pay` or `order-expired`), the order had already moved on
+ * (`order-closed`), or another request is changing it (`order-busy`). So the order is read again, and the page shows
+ * it as Orders has it now. The read is returned from `onError`, so TanStack Query awaits it before the mutation leaves
+ * `pending` (`Mutation.execute` in `@tanstack/query-core`): Pay stays busy while the order is read, so no second click
+ * goes out meanwhile. If that read fails, the page keeps the order it had, Pay included, and its notice offers to read
+ * it again (`RefreshFailed` in OrderDetails.tsx); a second Pay is safe, because Orders answers it from the order it
+ * stored.
  *
  * Any other failure (a 503, no answer) is not read again: the order stays payable, and Pay can be tried again for the
  * same reason.

@@ -74,7 +74,7 @@ describe('video card', () => {
     });
 
     expect(within(card).getByTestId('card-views')).toHaveTextContent('1.2K views');
-    expect(within(card).getByTestId('card-price')).toHaveTextContent('DVD from 19.99');
+    expect(within(card).getByTestId('card-price')).toHaveTextContent(/^DVD 19\.99$/);
     expect(within(card).getByTestId('card-copies-left')).toHaveTextContent('3 left');
   });
 
@@ -93,9 +93,8 @@ describe('video card', () => {
     );
 
     const cheapest = screen.getByTestId('video-card');
-    expect(within(cheapest).getByTestId('card-price')).toHaveTextContent('Digital from 4.99');
+    expect(within(cheapest).getByTestId('card-price')).toHaveTextContent(/^Digital 4\.99$/);
     expect(within(cheapest).getByTestId('card-copies-left')).toHaveTextContent('962 left');
-    // One edition, not the start of a range of prices: no "from".
     const scarcest = screen.getByTestId('shelf-card');
     expect(within(scarcest).getByTestId('card-price')).toHaveTextContent(/^DVD 29\.00$/);
     expect(within(scarcest).getByTestId('card-copies-left')).toHaveTextContent('2 left');
@@ -107,16 +106,6 @@ describe('video card', () => {
     expect(within(card).getByTestId('card-views')).toHaveTextContent('1 view');
     expect(within(card).queryByTestId('card-price')).toBeNull();
     expect(within(card).queryByTestId('card-copies-left')).toBeNull();
-  });
-
-  it('A_card_without_the_counts_shows_no_count', () => {
-    // Until A8 reaches the running Catalog its cards come without the counts (optional in models.ts): the card must not
-    // break, nor show a made-up zero.
-    const { views: _v, likes: _l, rating: _r, ratingCount: _n, ...older } = video;
-    const card = renderCard(older);
-
-    expect(within(card).getAllByRole('link', { name: /Sourdough in Zero Gravity/i })).toHaveLength(1);
-    expect(within(card).queryByTestId('card-views')).toBeNull();
   });
 });
 

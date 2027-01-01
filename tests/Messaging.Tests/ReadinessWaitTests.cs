@@ -1,21 +1,15 @@
 using System.Diagnostics;
 
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Logging;
-
-using NewStore.ServiceDefaults;
 
 using Xunit.Sdk;
 
 namespace NewStore.Messaging.Tests;
 
 /// <summary>
-/// The shared readiness waits (<see cref="Readiness"/>), against a bare host with the services' own <c>/health/ready</c>
+/// The shared readiness waits (<see cref="Readiness"/>), against a <see cref="BareHost"/> with the services' own <c>/health/ready</c>
 /// (<c>MapDefaultEndpoints</c>) and a check whose answers the test scripts: it answers each status in its list once, then the last
 /// one forever. A script that changes on the third question shows the wait asked again instead of trusting the first answer.
 /// </summary>
@@ -30,7 +24,7 @@ public sealed class ReadinessWaitTests
     {
         var script = new ScriptedCheck(before, before, after);
         await using var app = await StartAsync(script);
-        using var client = ClientFor(app);
+        using var client = BareHost.ClientFor(app);
 
         await client.WaitForReadinessAsync(after);
 
@@ -41,7 +35,7 @@ public sealed class ReadinessWaitTests
     public async Task Readiness_wait_fails_with_the_last_answer_after_its_limit()
     {
         await using var app = await StartAsync(new ScriptedCheck(HealthStatus.Unhealthy));
-        using var client = ClientFor(app);
+        using var client = BareHost.ClientFor(app);
 
         var failure = await Assert.ThrowsAnyAsync<XunitException>(
             () => client.WaitForReadinessAsync(HealthStatus.Healthy, TimeSpan.FromSeconds(3)));
@@ -57,7 +51,7 @@ public sealed class ReadinessWaitTests
     {
         var script = new ScriptedCheck(HealthStatus.Unhealthy, ScriptedCheck.Hangs);
         await using var app = await StartAsync(script);
-        using var client = ClientFor(app);
+        using var client = BareHost.ClientFor(app);
         var waited = Stopwatch.StartNew();
 
         var failure = await Assert.ThrowsAnyAsync<XunitException>(
@@ -75,7 +69,7 @@ public sealed class ReadinessWaitTests
     public async Task Readiness_wait_reports_a_cancellation_that_is_not_its_limit_as_what_it_is()
     {
         await using var app = await StartAsync(new ScriptedCheck(ScriptedCheck.Hangs));
-        using var client = ClientFor(app);
+        using var client = BareHost.ClientFor(app);
         client.Timeout = TimeSpan.FromSeconds(1);   // the client gives up long before the wait's limit
 
         var error = await Assert.ThrowsAsync<TaskCanceledException>(
@@ -88,7 +82,7 @@ public sealed class ReadinessWaitTests
     public async Task Readiness_wait_refuses_to_wait_for_unhealthy()
     {
         await using var app = await StartAsync(new ScriptedCheck(HealthStatus.Unhealthy));
-        using var client = ClientFor(app);
+        using var client = BareHost.ClientFor(app);
 
         // Unhealthy is what every check says before it has started, so a wait for it would pass for the wrong reason.
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.WaitForReadinessAsync(HealthStatus.Unhealthy));
@@ -130,28 +124,17 @@ public sealed class ReadinessWaitTests
         Assert.Contains("No health check is named no-such-check", failure.Message, StringComparison.Ordinal);
     }
 
-    private static async Task<WebApplication> StartAsync(ScriptedCheck check, ScriptedCheck? other = null)
-    {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Logging.SetMinimumLevel(LogLevel.None);
-        builder.AddServiceDefaults();
-        var health = builder.Services.AddHealthChecks().AddCheck(ScriptedCheck.Name, check);
-        if (other is not null)
-        {
-            health.AddCheck("other", other);
-        }
-
-        var app = builder.Build();
-        app.MapDefaultEndpoints();
-        await app.StartAsync(Ct);
-        return app;
-    }
-
-    private static HttpClient ClientFor(WebApplication app) => new()
-    {
-        BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()),
-    };
+    private static Task<WebApplication> StartAsync(ScriptedCheck check, ScriptedCheck? other = null) =>
+        BareHost.StartAsync(
+            builder =>
+            {
+                var health = builder.Services.AddHealthChecks().AddCheck(ScriptedCheck.Name, check);
+                if (other is not null)
+                {
+                    health.AddCheck("other", other);
+                }
+            },
+            Ct);
 
     /// <summary>
     /// Answers its statuses in order, one per call, then repeats the last; counts the calls. <see cref="Hangs"/> in the list is a call

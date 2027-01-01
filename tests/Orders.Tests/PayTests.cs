@@ -666,11 +666,19 @@ public class PayTests
 
         var response = await PayAsync(buyer, order.Id);
 
+        // A title of its own, not order-expired's "The reservation ran out of time": the buyer did come back in time to find the
+        // order open. RFC 9457 keeps a type's title the same for every occurrence, so a title of its own is a type of its own.
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("urn:newstore:problem:order-expired", await TypeOfAsync(response));
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("urn:newstore:problem:too-late-to-pay", problem.GetProperty("type").GetString());
+        Assert.Equal(
+            "Too little time was left on the hold to start a payment. The copy went back on sale; you can order again if copies remain.",
+            problem.GetProperty("title").GetString());
         var stored = await _fixture.GetOrderAsync(order.Id);
         Assert.Equal(OrderStatus.Expired, stored.Status);
         Assert.Equal(["hold", "release"], ReservationCalls(stored.ReservationId));
+        // The order keeps no reason for its end, so a second Pay answers as for any expired order.
+        Assert.Equal("urn:newstore:problem:order-expired", await TypeOfAsync(await PayAsync(buyer, order.Id)));
         // Not a bug: the buyer was too late. Information, not Error.
         Assert.Single(PayLogs(LogLevel.Information, order.Id));
         Assert.Empty(PayLogs(LogLevel.Error, order.Id));
