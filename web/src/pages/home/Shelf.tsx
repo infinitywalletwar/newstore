@@ -34,8 +34,7 @@ const SHELF_SIZE = 12;
  *
  * It shows when its answer has cards, and leaves nothing otherwise: not while it loads (a placeholder for a shelf that
  * may turn out absent would only collapse), not for an empty answer, and not for a failed call, which is no error of
- * the page. Catalog refuses a sort it does not have yet with a 400 (`popular`, until it sorts by views), so that shelf
- * stays away until Catalog answers it, with no rule of its own here.
+ * the page. Every shelf takes the same path; none has a rule of its own.
  *
  * Its cards are `shelf-card`, not `video-card`: a shelf can show a video the grid shows too, and tests/e2e finds a
  * video by `video-card` and its title, which must match one element.

@@ -40,6 +40,12 @@
 # warm-up and late (steady_late_signins), a warning when any is late, never a failure. Checked on lscpu outputs and
 # summary exports written here.
 #
+# And rollout.js, the steady load of the three proofs under a load (ADR 0034): a failed request and a 5xx fail it
+# everywhere, a dropped arrival too unless DROPPED_ARRIVALS=report (the drain's), and any other value stops it. And
+# judge_load (deploy/kind/lib.sh), with which rollout-proof.sh judges k6's result: its counts on every run, a warning
+# naming #258 for dropped arrivals in the drain, and a failure for a failed request or a 5xx in both, or for dropped
+# arrivals elsewhere. Checked with k6 inspect and on summary exports written here.
+#
 # And apply_within_quota (deploy/kind/lib.sh), with which kind-smoke's check pods wait out newstore's quota: a pod that
 # the quota refuses is tried again until a bound, any other error fails at once. Checked against a stand-in for kubectl.
 #
@@ -242,6 +248,29 @@ for bad in 0 -5 1.5 two; do
     fi
 done
 
+echo "== rollout.js: a failed request and a 5xx fail it everywhere; a dropped arrival fails it unless DROPPED_ARRIVALS=report"
+# The thresholds k6 reads from rollout.js with these -e options. report is the drain's (rollout-proof.sh --drain; the
+# owner, 2026-12-30, #258): its dropped_iterations threshold cannot fail, so k6 still counts the drops and judge_load
+# (deploy/kind/lib.sh) decides.
+rollout_thresholds() {
+    docker run --rm -v "$repo_root/tests/load:/scripts:ro" "$K6_IMAGE" inspect "$@" /scripts/rollout.js | jq -c '.thresholds'
+}
+rollout_gate="$(rollout_thresholds)"
+expect_names "rollout.js, the default" "$rollout_gate" '["dropped_iterations","http_req_failed","server_errors"]'
+expect_value "rollout.js, the default" "$rollout_gate" http_req_failed 'rate==0'
+expect_value "rollout.js, the default" "$rollout_gate" server_errors 'count==0'
+expect_value "rollout.js, the default" "$rollout_gate" dropped_iterations 'count==0'
+rollout_report="$(rollout_thresholds -e DROPPED_ARRIVALS=report)"
+expect_names "rollout.js, the drain's" "$rollout_report" '["dropped_iterations","http_req_failed","server_errors"]'
+expect_value "rollout.js, the drain's" "$rollout_report" http_req_failed 'rate==0'
+expect_value "rollout.js, the drain's" "$rollout_report" server_errors 'count==0'
+expect_value "rollout.js, the drain's" "$rollout_report" dropped_iterations 'count>=0'
+if rollout_thresholds -e DROPPED_ARRIVALS=warn > /dev/null 2>&1; then
+    fail "DROPPED_ARRIVALS=warn: k6 read rollout.js; it must refuse it"
+else
+    echo "ok   DROPPED_ARRIVALS=warn: rollout.js refuses it"
+fi
+
 echo "== whether the Job blocks kind-smoke, by the runner's cloud"
 setup="$(mktemp -d)"
 trap 'rm -rf "$setup"' EXIT
@@ -399,6 +428,156 @@ expect_signins "twelve late" "$setup/signins-late.json" \
     "a runner in Azure (AMD EPYC 7763 64-Core Processor): steady_late_signins 12"
 expect_signins "a summary without metrics" "$setup/signins-no-metrics.json" "could not be read" "could not be read"
 expect_signins "no summary at all" "$setup/missing.json" "could not be read" "could not be read"
+
+echo "== judge_load: rollout.js's result; a dropped arrival warns in the drain and fails elsewhere; a failed request fails both"
+# A summary as k6 --summary-export writes it for rollout.js (grafana/k6:2.4.0, measured against a stand-in server for
+# this pull request): counts under .metrics[<name>].count, http_req_failed's failed requests as .passes (its samples
+# that were true), times in milliseconds. One request an iteration, so http_reqs counts the iterations too.
+rollout_export() { # <file> <iterations> <dropped> <failed requests> <5xx> <the slowest request, ms>
+    jq -n --argjson it "$2" --argjson dropped "$3" --argjson failed "$4" --argjson errors "$5" --argjson max "$6" '
+        { root_group: {}, metrics: {
+            iterations: { count: $it, rate: 1 }, http_reqs: { count: $it, rate: 1 },
+            dropped_iterations: { count: $dropped, rate: 1, thresholds: { "count>=0": false } },
+            http_req_failed: { passes: $failed, fails: ($it - $failed), value: ($failed / $it),
+                thresholds: { "rate==0": ($failed > 0) } },
+            server_errors: { count: $errors, rate: 0, thresholds: { "count==0": ($errors > 0) } },
+            http_req_duration: { med: 20.5, "p(95)": 900.1, "p(99)": 2400.7, max: $max } } }' > "$1"
+}
+# The nightly's first drain (CI run 49923580836): 306 dropped, p99 6.76 s, max 8.84 s; none failed.
+rollout_export "$setup/drops.json" 5695 306 0 0 8840.27
+rollout_export "$setup/clean.json" 6000 0 0 0 1280.56
+# The drain without the sleep (CI run 49693624331, prestop0-3): 14 failed, all 5xx, and 177 dropped.
+rollout_export "$setup/failed.json" 5823 177 14 14 7350.1
+echo '{ "root_group": {}, "metrics": {} }' > "$setup/rollout-no-metrics.json"
+# <what> <k6's exit code> <summary file> <gate or report> <passes or fails> <a line it must print> <a warning, or none>
+# On the left of ||, as rollout-proof.sh calls it: errexit does not apply there (the set -e inside is ignored), so
+# judge_load must return its verdict itself, which is what this checks.
+expect_judge() {
+    local what="$1" code="$2" file="$3" mode="$4" want="$5" line="$6" warning="$7" got=0
+    ( set -e; judge_load "$code" "$file" "$mode" "$runner" ) > "$setup/out.txt" 2>&1 || got=$?
+    if [ "$want" = passes ] && [ "$got" -ne 0 ]; then
+        fail "$what: judge_load returned $got, wanted it to pass; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif [ "$want" = fails ] && [ "$got" -ne 1 ]; then
+        fail "$what: judge_load returned $got, wanted 1; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif ! grep -qF "$line" "$setup/out.txt"; then
+        fail "$what: no line with '$line'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    elif [ "$warning" = none ] && grep -q '^::warning' "$setup/out.txt"; then
+        fail "$what: it warned: $(grep '^::warning' "$setup/out.txt")"
+    elif [ "$warning" != none ] && ! grep '^::warning' "$setup/out.txt" | grep -F -- "$warning" > /dev/null; then
+        fail "$what: no warning with '$warning'; its output: $(tr '\n' ' ' < "$setup/out.txt")"
+    else
+        echo "ok   $what ($want): $(tr '\n' ' ' < "$setup/out.txt")"
+    fi
+}
+counts_drops="k6's result: 5695 requests, 0 failed, 0 with a 5xx; 306 of 6001 arrivals dropped; the slowest request 8840.2 ms"
+expect_judge "the drain, arrivals dropped and no request failed" 0 "$setup/drops.json" report passes "$counts_drops" \
+    "::warning title=The drain proof dropped arrivals (#258)::a runner in Azure (AMD EPYC 7763 64-Core Processor): 306 of 6001 arrivals dropped, the slowest request 8840.2 ms"
+# Without --drain k6's own threshold fails on the drops (exit 99), and the judge says so too.
+expect_judge "the rolling restart, the same drops" 99 "$setup/drops.json" gate fails "$counts_drops" none
+expect_judge "the rolling restart, the same drops, even were k6's code 0" 0 "$setup/drops.json" gate fails \
+    "306 arrival(s) dropped" none
+counts_failed="k6's result: 5823 requests, 14 failed, 14 with a 5xx; 177 of 6000 arrivals dropped"
+expect_judge "the drain, a failed request" 99 "$setup/failed.json" report fails "$counts_failed" none
+expect_judge "the rolling restart, a failed request" 99 "$setup/failed.json" gate fails "$counts_failed" none
+expect_judge "the drain, a failed request, even were k6's code 0" 0 "$setup/failed.json" report fails \
+    "14 request(s) failed, 14 with a 5xx" none
+counts_clean="k6's result: 6000 requests, 0 failed, 0 with a 5xx; 0 of 6000 arrivals dropped; the slowest request 1280.5 ms"
+expect_judge "the drain, nothing dropped" 0 "$setup/clean.json" report passes "$counts_clean" none
+expect_judge "the rolling restart, nothing dropped" 0 "$setup/clean.json" gate passes "$counts_clean" none
+expect_judge "the drain, k6 failed without a count to show" 99 "$setup/clean.json" report fails "k6 exited with 99" none
+expect_judge "the drain, a summary without metrics" 0 "$setup/rollout-no-metrics.json" report fails "cannot be read" none
+expect_judge "the drain, no summary at all" 0 "$setup/missing.json" report fails "cannot be read" none
+
+echo "== which proof gets the lenient mode: only rollout-proof.sh --drain (the owner, 2026-12-30, #258)"
+# The choice, dropped_arrivals_for (deploy/kind/lib.sh): report for the drain, gate for anything else.
+for case in "true report" "false gate" "_ gate" "yes gate"; do
+    with_drain="${case% *}" want="${case#* }"
+    [ "$with_drain" = _ ] && with_drain=""
+    got="$(dropped_arrivals_for "$with_drain")"
+    if [ "$got" = "$want" ]; then echo "ok   dropped_arrivals_for '$with_drain': $got"
+    else fail "dropped_arrivals_for '$with_drain': $got, wanted $want"; fi
+done
+# The default every other proof gets: check-consumer-stop.sh and check-rollback.sh never set it.
+if [ "$load_dropped_arrivals" = gate ]; then echo "ok   load_dropped_arrivals is gate by default"
+else fail "load_dropped_arrivals is '$load_dropped_arrivals' by default, wanted gate"; fi
+# What start_load hands k6: a stand-in docker records the run's arguments (and front_door_ca needs no cluster).
+docker() { [ "$1" = run ] && echo "$*" > "$setup/docker-run.txt"; return 0; }
+front_door_ca() { :; }
+for mode in gate report; do
+    rm -f "$setup/docker-run.txt"
+    load_dropped_arrivals="$mode"
+    start_load "$setup" > /dev/null
+    wait "$load_pid" 2> /dev/null || true
+    if grep -qF -- "-e DROPPED_ARRIVALS=$mode " "$setup/docker-run.txt" 2> /dev/null; then
+        echo "ok   start_load with load_dropped_arrivals=$mode hands k6 DROPPED_ARRIVALS=$mode"
+    else
+        fail "start_load with load_dropped_arrivals=$mode: k6 got '$(cat "$setup/docker-run.txt" 2> /dev/null)'"
+    fi
+done
+load_pid="" load_dropped_arrivals=gate
+unset -f docker front_door_ca
+# rollout-proof.sh needs a cluster to run, so its wiring is read, not run: the mode comes from dropped_arrivals_for and
+# its --drain flag alone, step 6 judges with that mode, and the proof fails on the judge's verdict. One line each,
+# exactly, so nothing can be added at either end of them.
+proof="$repo_root/deploy/kind/rollout-proof.sh"
+choice="$(grep -n 'load_dropped_arrivals=' "$proof" || true)"
+judge="$(grep -n '^judge_load ' "$proof" || true)"
+verdict="$(grep -A1 '^judge_load ' "$proof" | tail -n 1 || true)"
+# shellcheck disable=SC2016 # single quotes: the pattern is rollout-proof.sh's own text, $ and all
+if [ "$(wc -l <<< "$choice")" -eq 1 ] && [[ "$choice" == *':load_dropped_arrivals="$(dropped_arrivals_for "$with_drain")"' ]]; then
+    echo "ok   rollout-proof.sh picks the mode once, by dropped_arrivals_for \"\$with_drain\""
+else
+    fail "rollout-proof.sh picks the mode otherwise than once by dropped_arrivals_for \"\$with_drain\": $choice"
+fi
+# shellcheck disable=SC2016,SC1003 # single quotes: rollout-proof.sh's own text, $ and the closing \ and all
+if [ "$(wc -l <<< "$judge")" -eq 1 ] && [[ "$judge" == *':judge_load "$k6_code" "$work/out/summary.json" "$load_dropped_arrivals" "$runner" \' ]]; then
+    echo "ok   rollout-proof.sh judges with that mode"
+else
+    fail "rollout-proof.sh does not judge with load_dropped_arrivals, or not on a line of its own: $judge"
+fi
+if [ -n "$judge" ] && [ "$verdict" = '    || fail "k6'"'"'s result fails the proof (why above)"' ]; then
+    echo "ok   rollout-proof.sh fails the proof when judge_load fails"
+else
+    fail "rollout-proof.sh does not fail on judge_load's verdict: '$verdict'"
+fi
+# lib.sh sets the mode in two lines and no more: the default gate, and start_load handing it to k6.
+lib_setters="$(grep -nE '^[^#]*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' "$repo_root/deploy/kind/lib.sh" || true)"
+# shellcheck disable=SC2016 # single quotes: the pattern is lib.sh's own text, $ and all
+if [ "$(wc -l <<< "$lib_setters")" -eq 2 ] && [[ "$(sed -n 1p <<< "$lib_setters")" == *:load_dropped_arrivals=gate ]] &&
+    [[ "$(sed -n 2p <<< "$lib_setters")" == *'-e "DROPPED_ARRIVALS=$load_dropped_arrivals" '* ]]; then
+    echo "ok   lib.sh sets the mode in its default and in start_load only"
+else
+    fail "lib.sh sets the mode elsewhere too: $(tr '\n' ' ' <<< "$lib_setters")"
+fi
+# The files that set the mode outside a comment: in a .sh or .yml file a line with no # before the name, in a .js file
+# a line that does not start with //. Not seen: a setter after a # (or after code and // in .js) on the same line, and
+# one that names the variable without "=", such as read -r … <<< or printf -v.
+mode_setters() { # <root>: the files, relative to it, on one line
+    (
+        cd "$1" || exit 0
+        {
+            grep -rlE '^[^#]*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' deploy .github tests/load \
+                --include='*.sh' --include='*.yml' 2> /dev/null || true
+            grep -rlE '^[[:space:]]*([^/[:space:]]|/[^/]).*(load_dropped_arrivals=|DROPPED_ARRIVALS=)' deploy .github \
+                tests/load --include='*.js' 2> /dev/null || true
+        } | { grep -vx 'tests/load/check-thresholds.sh' || true; } | sort -u | paste -sd ' ' -
+    )
+}
+# A case for the rule: a // comment naming the variable is not a setter, a line of code is, and so is a .sh line.
+mkdir -p "$setup/tree/deploy" "$setup/tree/.github" "$setup/tree/tests/load"
+printf '// rollout-proof.sh --drain passes DROPPED_ARRIVALS=report\n' > "$setup/tree/tests/load/commented.js"
+printf "const flag = 'DROPPED_ARRIVALS=report';\n" > "$setup/tree/tests/load/code.js"
+printf '# load_dropped_arrivals=report is only said here\nload_dropped_arrivals=report\n' > "$setup/tree/deploy/set.sh"
+got="$(mode_setters "$setup/tree")"
+if [ "$got" = "deploy/set.sh tests/load/code.js" ]; then echo "ok   mode_setters skips comments: $got"
+else fail "mode_setters on the cases: '$got', wanted 'deploy/set.sh tests/load/code.js'"; fi
+# No other file sets the mode, so check-consumer-stop.sh, check-rollback.sh or a workflow step cannot make a drop pass.
+setters="$(mode_setters "$repo_root")"
+if [ "$setters" = "deploy/kind/lib.sh deploy/kind/rollout-proof.sh" ]; then
+    echo "ok   only lib.sh and rollout-proof.sh set the mode: $setters"
+else
+    fail "the mode is set in: $setters (wanted deploy/kind/lib.sh deploy/kind/rollout-proof.sh)"
+fi
 
 echo "== unexpected.js: an unexpected response is printed once a VU, and its check still fails the run (#300)"
 # A k6 run of the pinned image with made-up responses: one the step expects, then two it does not. Only the first

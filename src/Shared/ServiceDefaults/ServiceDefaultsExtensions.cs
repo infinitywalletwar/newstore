@@ -60,18 +60,23 @@ public static class ServiceDefaultsExtensions
     /// <summary>
     /// Services call this before any other middleware. It turns unhandled exceptions and empty 4xx/5xx
     /// responses into application/problem+json, maps /health/live (only checks tagged "live"),
-    /// /health/ready (every check) and the OpenAPI document at /openapi/v1.json in every environment.
+    /// /health/ready (every check without that tag) and the OpenAPI document at /openapi/v1.json in every environment.
     /// </summary>
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
         app.UseExceptionHandler();
         app.UseStatusCodePages();
 
+        // The two sets do not overlap. A live check watches the process and its loops, and a restart is its cure; readiness
+        // watches what a request needs. A stopped loop does not stop the copy from serving, so it is not readiness's business.
         app.MapHealthChecks("/health/live", new HealthCheckOptions
         {
             Predicate = registration => registration.Tags.Contains(HealthCheckExtensions.LiveTag),
         });
-        app.MapHealthChecks("/health/ready");
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions
+        {
+            Predicate = registration => !registration.Tags.Contains(HealthCheckExtensions.LiveTag),
+        });
         app.MapOpenApi();
 
         return app;

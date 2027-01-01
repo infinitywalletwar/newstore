@@ -199,6 +199,38 @@ describe('subscriptions feed', () => {
     expect(screen.queryByTestId('feed-error')).toBeNull();
   });
 
+  it('After_a_failed_page_a_refetch_on_its_way_is_no_failed_refresh', async () => {
+    const api = fakeApi();
+    api.on(FEED, (request) =>
+      json(
+        request.search.get('cursor') === 'k2'
+          ? { items: ['c'], nextCursor: null }
+          : { items: ['a', 'b'], nextCursor: 'k2' },
+      ),
+    );
+    api.on(VIDEOS, catalog);
+    const { user, queryClient } = open();
+    await screen.findByTestId('feed');
+    const second = api.hold(VIDEOS);
+    await user.click(screen.getByTestId('load-more'));
+    await second.request;
+    second.respond(problem(503, { title: 'The service is not available. Try again in a moment.' }));
+    expect(await screen.findByTestId('feed-error')).toHaveTextContent('Could not load more videos.');
+
+    // The query stays in error while the refetch is on its way, but that is no failed refresh yet.
+    const again = api.hold(FEED);
+    void queryClient.refetchQueries({ queryKey: queries.feed().queryKey });
+    await again.request;
+    await waitFor(() => expect(screen.queryByText('Could not load more videos.')).toBeNull());
+    expect(screen.queryByText(/Could not refresh your subscriptions/)).toBeNull();
+    expect(screen.getByTestId('load-more')).toBeDisabled();
+
+    // Once it fails, it is.
+    again.respond(problem(503, { title: 'The service is not available. Try again in a moment.' }));
+    expect(await screen.findByTestId('feed-error')).toHaveTextContent('Could not refresh your subscriptions.');
+    expect(titles()).toEqual(['Video a', 'Video b']);
+  });
+
   it('A_second_page_never_overtakes_the_first_or_repeats_a_card', async () => {
     const api = fakeApi();
     let shifted = false;

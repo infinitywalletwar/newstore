@@ -502,3 +502,12 @@ tests/e2e/fixtures/
 # Helm copies a chart's file:// dependency (the library chart) here on `helm dependency update`
 deploy/helm/services/*/charts/
 deploy/helm/services/*/Chart.lock
+
+# The Angular CLI's build cache, left in old checkouts by the app that ADR 0037 rewrote in React
+web/.angular/
+
+# The agents' working notes (briefs, reports, reviews); a fresh clone has no .gitignore inside it
+/.superpowers/
+
+# Git worktrees, one per task branch; a fresh clone has no .gitignore inside it
+/.worktrees/

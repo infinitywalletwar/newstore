@@ -36,8 +36,10 @@ spec:
       containers:
         - name: redis
           image: {{ include "platform.pin" (list .Values.redis.image "redis.image") }}
-          # Kubernetes expands $(REDIS_PASSWORD) from the env below; no snapshot and no append-only file.
-          args: [redis-server, --requirepass, $(REDIS_PASSWORD), --save, "", --appendonly, "no"]
+          # Kubernetes expands $(REDIS_PASSWORD) from the env below; no snapshot and no append-only file. At the bound, keys with
+          # a TTL go first, so Community's view buffer and the gateway's key ring, which have none, are never evicted (ADR 0043).
+          args: [redis-server, --requirepass, $(REDIS_PASSWORD), --save, "", --appendonly, "no",
+                 --maxmemory, {{ .Values.redis.maxmemory | quote }}, --maxmemory-policy, volatile-ttl]
           env:
             - name: REDIS_PASSWORD
               valueFrom: { secretKeyRef: { name: redis-auth, key: password } }

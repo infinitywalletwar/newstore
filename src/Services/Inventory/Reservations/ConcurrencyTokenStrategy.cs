@@ -53,7 +53,8 @@ public sealed class ConcurrencyTokenStrategy(
 
             if (edition.CopiesLeft == 0)
             {
-                return (await ExistingOrAsync(new ReserveOutcome.SoldOut()), attempt);
+                // The buyer may hold one of the copies that are gone: then the answer is already-holding, as while a copy is left.
+                return (await ReserveSupport.SoldOutOrHoldingAsync(db, reservationId, editionId, buyerId, ct), attempt);
             }
 
             edition.CopiesLeft--;

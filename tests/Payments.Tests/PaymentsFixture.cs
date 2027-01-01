@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
 
@@ -21,6 +22,9 @@ namespace NewStore.Payments.Tests;
 public sealed class PaymentsFixture(PostgresServer postgres, KafkaServer kafka) : NewStoreAppFactory<Program>, IAsyncLifetime
 {
     internal FakePayStub Provider { get; } = new();
+
+    /// <summary>The app's clock: real time, which a test can move forward for a moment (<see cref="ShiftableClock"/>).</summary>
+    internal ShiftableClock Clock { get; } = new();
 
     /// <summary>Every log record the app writes.</summary>
     public LogCapture Logs { get; } = new();
@@ -51,6 +55,8 @@ public sealed class PaymentsFixture(PostgresServer postgres, KafkaServer kafka) 
         base.ConfigureWebHost(builder);
         builder.ConfigureTestServices(services =>
         {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Clock);
             services.AddLogging(logging => logging.AddProvider(Logs));
 
             // The stub goes below both of the provider's clients (the refund client is named after the interface).
@@ -113,3 +119,28 @@ public sealed class PaymentsFixture(PostgresServer postgres, KafkaServer kafka) 
 
 [CollectionDefinition("payments")]
 public sealed class PaymentsCollectionDefinition : ICollectionFixture<PaymentsFixture>;
+
+/// <summary>
+/// Real time plus an offset. The offset is zero, so every test sees the system's clock, until a test moves it forward with
+/// <see cref="Advance"/> and puts it back with <see cref="Reset"/>. Timers and timestamps are the system's, so the relay and the
+/// consumers keep their pace while "now" is moved.
+/// </summary>
+internal sealed class ShiftableClock : TimeProvider
+{
+    private long _offsetTicks;
+
+    public override DateTimeOffset GetUtcNow() => TimeProvider.System.GetUtcNow() + TimeSpan.FromTicks(Interlocked.Read(ref _offsetTicks));
+
+    public void Advance(TimeSpan by) => Interlocked.Add(ref _offsetTicks, by.Ticks);
+
+    public void Reset() => Interlocked.Exchange(ref _offsetTicks, 0);
+
+    public override long GetTimestamp() => TimeProvider.System.GetTimestamp();
+
+    public override long TimestampFrequency => TimeProvider.System.TimestampFrequency;
+
+    public override TimeZoneInfo LocalTimeZone => TimeProvider.System.LocalTimeZone;
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+        TimeProvider.System.CreateTimer(callback, state, dueTime, period);
+}

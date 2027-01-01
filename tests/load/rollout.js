@@ -14,6 +14,15 @@ const RATE = Number(__ENV.RATE || '50');
 const DURATION = __ENV.DURATION || '120s';
 // Two VUs for each request a second carry the rate up to a mean latency of 2 s.
 const VUS = 2 * RATE;
+// Whether a dropped arrival fails the run; a failed request and a 5xx fail it either way (ADR 0034):
+//  - gate, the default: it does. The rolling restart on every pull request, the consumers' stop and the rollback.
+//  - report: it cannot fail; k6 still counts the drops, and the script that ran k6 prints them and warns
+//    (judge_load in deploy/kind/lib.sh). The drain, deploy/kind/rollout-proof.sh --drain: on GitHub's runners a drain
+//    starves the runner's CPU and k6 drops arrivals while no request fails (#258; the owner, 2026-12-30).
+const DROPPED_ARRIVALS = __ENV.DROPPED_ARRIVALS || 'gate';
+if (!['gate', 'report'].includes(DROPPED_ARRIVALS)) {
+  throw new Error(`DROPPED_ARRIVALS is gate or report, not '${DROPPED_ARRIVALS}'`);
+}
 
 const serverErrors = new Counter('server_errors');
 
@@ -38,8 +47,9 @@ export const options = {
     http_req_failed: ['rate==0'],
     // A 5xx is counted on its own as well, so the summary says which kind of failure it was.
     server_errors: ['count==0'],
-    // k6 started every arrival the scenario asked for: 50 × 120 = 6,000 requests by default.
-    dropped_iterations: ['count==0'],
+    // k6 started every arrival the scenario asked for: 50 × 120 = 6,000 requests by default. With report the threshold
+    // cannot fail; it keeps the metric in the summary export, at 0 too, which judge_load reads.
+    dropped_iterations: [DROPPED_ARRIVALS === 'gate' ? 'count==0' : 'count>=0'],
   },
 };
 

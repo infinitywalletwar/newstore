@@ -130,6 +130,78 @@ namespace NewStore.Catalog.Migrations
                     b.ToTable("editions", (string)null);
                 });
 
+            modelBuilder.Entity("NewStore.Catalog.Stats.ChannelStatsCopy", b =>
+                {
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("channel_id");
+
+                    b.Property<long>("Subscribers")
+                        .HasColumnType("bigint")
+                        .HasColumnName("subscribers");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("ChannelId")
+                        .HasName("pk_channel_stats");
+
+                    b.ToTable("channel_stats", (string)null);
+                });
+
+            modelBuilder.Entity("NewStore.Catalog.Stats.VideoStatsCopy", b =>
+                {
+                    b.Property<Guid>("VideoId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("video_id");
+
+                    b.Property<long>("Comments")
+                        .HasColumnType("bigint")
+                        .HasColumnName("comments");
+
+                    b.Property<long>("Likes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("likes");
+
+                    b.Property<int>("RatingCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("rating_count");
+
+                    b.Property<long>("RatingSum")
+                        .HasColumnType("bigint")
+                        .HasColumnName("rating_sum");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<long>("Views")
+                        .HasColumnType("bigint")
+                        .HasColumnName("views");
+
+                    b.Property<long>("ViewsLast7Days")
+                        .HasColumnType("bigint")
+                        .HasColumnName("views_last_7_days");
+
+                    b.HasKey("VideoId")
+                        .HasName("pk_video_stats");
+
+                    b.HasIndex("ViewsLast7Days", "VideoId")
+                        .IsDescending()
+                        .HasDatabaseName("ix_video_stats_popular");
+
+                    b.ToTable("video_stats", (string)null);
+                });
+
             modelBuilder.Entity("NewStore.Catalog.Videos.Video", b =>
                 {
                     b.Property<Guid>("Id")

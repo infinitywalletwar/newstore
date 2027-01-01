@@ -53,8 +53,8 @@ export const CHANNEL_DESCRIPTION_MAX = 1000;
 /** `GET /api/channels/{slug}` (Catalog's `ChannelPage`): the channel and one page of its published videos, newest first. */
 export interface ChannelPage extends Channel {
   description: string;
-  /** Community's count, as Catalog last heard it. A Phase 8a count: see `VideoBase`. */
-  subscribers?: number;
+  /** Community's count, as Catalog last heard it; 0 without stats. A Phase 8a count: see `VideoBase`. */
+  subscribers: number;
   videos: PagedResult<VideoSummary>;
 }
 
@@ -69,9 +69,9 @@ export interface EditionOnSale {
  * What a video's card and its page both carry.
  *
  * `views`, `likes`, `rating`, `ratingCount` and the channel's `subscribers` (on `VideoDetails` and `ChannelPage`) are
- * Phase 8a's counts, which Catalog fills from what Community publishes; a video with no counts yet has zeros. They are
- * optional because the running Catalog does not send them until A8 part 2 has merged: a page must show "not known" for
- * an absent one, never a zero that was not sent. Make them required then; the compiler finds every fallback left over.
+ * Phase 8a's counts, which Catalog fills from what Community publishes (ADR 0040). Catalog sends every one of them on
+ * every card and page (`VideoSummary`, `VideoDetails`, `VideoPageChannel`, `ChannelPage`): zeros and a null `rating`
+ * for a video without stats.
  */
 interface VideoBase {
   id: string;
@@ -83,11 +83,11 @@ interface VideoBase {
   thumbnailUrl: string | null;
   /** One of Catalog's fixed list (`VIDEO_CATEGORIES`). */
   category: string;
-  views?: number;
-  likes?: number;
+  views: number;
+  likes: number;
   /** The average of the reviews, or null while there are none. */
-  rating?: number | null;
-  ratingCount?: number;
+  rating: number | null;
+  ratingCount: number;
 }
 
 /** A video's card (Catalog's `VideoSummary`): in a list, on a shelf, on a channel's page, in "Up next". */
@@ -104,7 +104,7 @@ export interface VideoDetails extends VideoBase {
   /** The HLS master playlist's public URL, or null until the video has been processed. */
   playbackUrl: string | null;
   tags: string[];
-  channel: Channel & { subscribers?: number };
+  channel: Channel & { subscribers: number };
 }
 
 /**
@@ -126,8 +126,8 @@ export const VIDEO_CATEGORIES = [
 export type VideoCategory = (typeof VIDEO_CATEGORIES)[number];
 
 /**
- * How `GET /api/videos` can be asked to order: newest, most viewed in the last 7 days, fewest copies left. Catalog
- * refuses `popular` with a 400 at `sort` until it has the views (A8).
+ * How `GET /api/videos` can be asked to order: newest; most viewed in the last 7 days, then the higher id, of the
+ * videos Community has counts for; fewest copies left (Catalog's `VideoSort`).
  */
 export type VideoSort = 'new' | 'popular' | 'scarce';
 

@@ -27,6 +27,7 @@ internal sealed class GatewayApp : NewStoreAppFactory<Program>
         Settings["Services:Inventory"] = "http://inventory.test";
         Settings["Services:Orders"] = "http://orders.test";
         Settings["Services:Media"] = "http://media.test";
+        Settings["Services:Community"] = "http://community.test";
         Settings["Services:Delivery:0"] = "http://delivery-a.test";
         Settings["Services:Delivery:1"] = "http://delivery-b.test";
         Origin = GatewayKeycloak.GatewayOrigin;

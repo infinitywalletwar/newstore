@@ -24,8 +24,14 @@ jobs:
       - run: dotnet format NewStore.slnx --verify-no-changes --no-restore
       - run: dotnet build NewStore.slnx -c Release --no-restore
       - name: Install FFmpeg for Media's tests
-        # The runner is Ubuntu 24.04, so this is the same package as the worker image's (ADR 0020).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -n 1
+        # The runner is Ubuntu 24.04, so this is the same package as the worker image's (ADR 0020). The script tries the
+        # download up to 3 times, 90 s each, 10 s apart, and after one that runs out of time the rest go without the
+        # runner's first mirror (#220). 3 × 90 + 2 × 10 = 290 s and the install fit 6 minutes, which leave the tests their
+        # time: from 2026-12-24 to 12-30 the steps before took up to 139 s and the tests up to 314 s, of the job's 900.
+        timeout-minutes: 6
+        env:
+          FFMPEG_ATTEMPT_SECONDS: "90 90 90"
+        run: .github/scripts/install-ffmpeg.sh
       - run: dotnet test --solution NewStore.slnx -c Release --no-build
 
   web:
@@ -68,7 +74,26 @@ jobs:
           tar -xzf "$archive" linux-amd64/helm
           sudo mv linux-amd64/helm /usr/local/bin/helm
           helm version --short && ruby --version && jq --version
+      - name: The folder of kubeconform's schemas, and its cache key
+        # The key is what decides the schemas: the Kubernetes version (the node image's tag) and the CRD catalog's commit.
+        # No restore-keys: a folder made for other pins is never restored.
+        id: schemas
+        run: |
+          source deploy/kind/versions.env
+          kubernetes="${KIND_NODE_IMAGE#*:}"
+          kubernetes="${kubernetes%%@*}"
+          catalog="${KUBECONFORM_CRD_SCHEMAS#*/CRDs-catalog/}"
+          catalog="${catalog%%/*}"
+          [[ "$catalog" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit in KUBECONFORM_CRD_SCHEMAS"; exit 1; }
+          echo "folder=$HOME/.cache/kubeconform-schemas" >> "$GITHUB_OUTPUT"
+          echo "key=kubeconform-schemas-$kubernetes-$catalog" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.schemas.outputs.folder }}
+          key: ${{ steps.schemas.outputs.key }}
       - run: deploy/helm/tests/check-charts.sh
+        env:
+          KUBECONFORM_CACHE: ${{ steps.schemas.outputs.folder }}
       - run: deploy/helm/tests/check-budget.sh
       - run: deploy/helm/tests/check-secrets.sh
       - name: last-copy.js gates on correctness alone in kind's Job, on the steady bound too on kind's front door, and on every bound elsewhere
@@ -77,7 +102,9 @@ jobs:
         # runner whose cloud is not AWS, an unknown one included (set-up files written there); compose-smoke and kind's
         # front door report their latency on a CPU model of slow_cpu_models and gate it everywhere else, an unknown model
         # included; report_latency and report_signins warn and never fail (lscpu outputs and summaries written there);
-        # and unexpected.js only prints: a failed check still fails k6, also when the printing throws.
+        # unexpected.js only prints: a failed check still fails k6, also when the printing throws; and rollout.js fails
+        # on a dropped arrival unless DROPPED_ARRIVALS=report, the drain's, where judge_load warns instead and still
+        # fails on a failed request or a 5xx (#258).
         run: tests/load/check-thresholds.sh
 
   compose-smoke:
@@ -184,6 +211,10 @@ jobs:
         run: tests/smoke/routing.sh https://localhost:8443 localhost.crt
       - name: The seed left the sample video, its edition and its files
         run: tests/smoke/seed.sh http://localhost:8101 http://localhost:4566
+      - name: An anonymous viewer is the gateway's key, and a forged header makes no new viewer
+        # Five view calls of the seeded video through Nginx and the gateway, from two viewers: its views rise by exactly 2
+        # (tests/smoke/views.sh). kind-smoke gets the same call once Community is on the cluster (Phase 8a, A2).
+        run: tests/smoke/views.sh https://localhost:8443 localhost.crt
       - name: The worker's FFmpeg is the one ADR 0018 measured, with libx264
         run: |
           version="$(docker compose -f compose.yaml -f compose.load.yaml exec -T media-worker ffmpeg -version)"
@@ -596,8 +627,8 @@ jobs:
       - name: A rolling restart drops no request
         # The last check that replaces pods (ADR 0034): under 50 searches a second, gateway and catalog restart; no
         # request fails, no arrival is dropped, every consumer catches up, nothing restarts. The node drain is not a gate:
-        # nightly.yml's kind-drain runs it (rollout-proof.sh --drain), because on two 5 GiB workers whether it has room
-        # depends on where the scheduler put the pods.
+        # nightly.yml's kind-drain runs it (rollout-proof.sh --drain) when started by hand, because on two 5 GiB workers
+        # whether it has room depends on where the scheduler put the pods (#333).
         run: deploy/kind/rollout-proof.sh
       - name: Every Deployment is Available and no pod of ours has restarted
         # Last, after every step above (the gateway's scale to zero and back, Keycloak's deleted pod, the deleted pods of

@@ -274,7 +274,7 @@ Issue #277. Branch `phase-8/community-videos`. Lane M. Size S.
 - **Registration:** `AddTopic(CatalogEvents.Topic, CatalogEvents.Partitions)`, `AddHandler<VideoSnapshot, VideoSnapshotHandler>(CatalogEvents.Topic)`, `AddHandler<ChannelSnapshot, ChannelSnapshotHandler>(CatalogEvents.Topic)`. Both types of the topic are handled, so no `AddIgnoredType`.
 - Each handler is one upsert guarded by the version, as `src/Services/Catalog/Editions/EditionSnapshotHandler.cs:24-40` is.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `SnapshotHandlerTests` (events produced to real Kafka):
 - `A_video_snapshot_creates_the_row` and `A_newer_snapshot_replaces_it`.
@@ -286,7 +286,7 @@ Issue #277. Branch `phase-8/community-videos`. Lane M. Size S.
 
 Run `dotnet test --project tests/Community.Tests --filter-class "*SnapshotHandlerTests"`. Expected: fail.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): a copy of Catalog's videos and channels from their snapshots`. Walkthrough: a sequence diagram from Catalog's outbox to Community's upsert, with the version check marked; why there is no foreign key. Interview questions: "What makes this consumer idempotent twice over, and why is the inbox alone not enough?"; "A read model is behind its source. Where in this design does that show?"
 
@@ -315,13 +315,13 @@ Issue #278. Branch `phase-8/reactions`. Lane M. Size M. Deeper walkthrough: this
 - **Metric:** counter `community.reactions`, tags `value` (like, dislike, none) and `outcome` (changed, unchanged, refused).
 - The dislike count is in `video_stats` only; it never leaves Community in 8a.
 
-- [ ] **Step 1: The first test is the burst (design, "not proven" row 1)**
+- [x] **Step 1: The first test is the burst (design, "not proven" row 1)**
 
 `ReactionBurstTests.A_thousand_users_like_one_video_at_once`: one public video; 1,000 users, each with its own token, send `PUT /videos/{id}/reaction` with `like` through the test server, all started together (`Task.WhenAll`). Assert: every answer is 204; `video_stats.likes` is exactly 1,000; `reactions` has 1,000 rows; today's `video_daily_stats.likes` is 1,000; no log line at Error (`LogCapture`). Then the same 1,000 send it again: `likes` is still 1,000. Record the wall time and the slowest answer in the pull request.
 
 Run it against an empty implementation: expected FAIL. If, once implemented, it fails with timeouts on the Mac, **stop**: the design's fallback is to count likes as views are counted (a buffer and a pass, with the row in `reactions` still written in a transaction), and that changes ADR 0041, so it goes to the owner.
 
-- [ ] **Step 2: Failing tests for the rules**
+- [x] **Step 2: Failing tests for the rules**
 
 `ReactionTests`:
 - `A_like_counts_once`, `The_same_like_twice_changes_nothing`, `Taking_a_like_back_lowers_the_count`, `Taking_back_nothing_changes_nothing`.
@@ -335,11 +335,11 @@ Run it against an empty implementation: expected FAIL. If, once implemented, it 
 
 `VideoMeTests`: `My_reaction_is_null_then_like_then_null`; `Another_users_reaction_is_not_mine`.
 
-- [ ] **Step 3: Implement, run**
+- [x] **Step 3: Implement, run**
 
 Expected: `dotnet test --project tests/Community.Tests` passes; the burst test passes 5 times in a row. Commit: `feat(community): like and dislike, counted once in the transaction that writes them`.
 
-- [ ] **Step 4: Pull request**
+- [x] **Step 4: Pull request**
 
 Walkthrough, step by step: the transaction of one like, with its SQL; what PostgreSQL does when 1,000 transactions want one row (link the documentation you rely on); the burst's numbers. A sequence diagram of two users liking at the same moment. Hands-on change for the owner: replace the difference with `count(*)` and run the burst. Interview questions: "How do you keep a counter right under concurrent writes, and what does it cost?"; "Why is this `PUT` and not `POST`, and what makes it safe to repeat?"; "When would you stop counting in the database?"
 
@@ -369,7 +369,7 @@ Issue #279. Branch `phase-8/subscriptions`. Lane M. Size M.
 - The feed returns ids only: Catalog turns ids into cards and leaves out what is not public (A9's `ids`). The order is `published_at` descending, then `video_id` descending; the cursor holds both and is opaque to the client. Its encoding and the SQL are the implementer's.
 - The subscriber counter follows A5's counter rule and sets `channel_stats.changed_at`.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `SubscriptionTests`: `Subscribing_counts_once`; `Subscribing_twice_changes_nothing`; `Unsubscribing_lowers_the_count_and_the_days_lost`; `Unsubscribing_without_a_subscription_changes_nothing`; `A_creator_cannot_subscribe_to_their_own_channel` (409 `own-channel`); `An_unknown_channel_is_404`; `Two_hundred_users_subscribe_at_once` (`subscribers` is 200); `The_thousand_and_first_subscription_is_refused` (409 `subscription-limit`); `My_subscriptions_are_sorted_by_name`; `The_video_page_says_whether_I_follow_its_channel`.
 
@@ -382,7 +382,7 @@ Issue #279. Branch `phase-8/subscriptions`. Lane M. Size M.
 - `A_cursor_that_is_not_ours_is_a_validation_problem`; `An_empty_feed_has_no_cursor`.
 - `The_feed_query_uses_the_index`: with 100 channels and 50,000 videos, `EXPLAIN` of one page has no sequential scan of `videos`.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): subscriptions, their counter and the feed by keyset`. Walkthrough: a flowchart of the feed query (my channels, their public videos, the cursor's cut), with the `EXPLAIN` output; why keyset and not `OFFSET`, with the test that shows the difference. Interview questions: "Why does `OFFSET` pagination repeat and skip rows, and what does a keyset cursor need to avoid it?"; "The feed returns ids, not cards. Who decides what a viewer may see, and why there?"
 
@@ -404,7 +404,7 @@ Issue #280. Branch `phase-8/views`. Lane M. Size M.
 - **Redis down:** the call answers 202 and the view is dropped; the flush logs and tries again on its next tick. Losing at most the buffer, 5 seconds of views, is accepted (ADR 0041).
 - **Metrics:** counter `community.views` with tag `outcome` (counted, repeated, dropped); histogram `community.views.flush.duration` in seconds with declared buckets. A live check for the loop, as `EditionSnapshotHealthCheck` is (`src/Services/Inventory/Editions/Snapshots/EditionSnapshotHeartbeat.cs:21-32`).
 
-- [ ] **Step 1: Failing tests for the call**
+- [x] **Step 1: Failing tests for the call**
 
 `ViewTests` (real Redis):
 - `A_view_is_remembered_for_30_minutes`: after one call the key `view:{video}:{viewer}` exists with a time to live above 1,790 and at most 1,800 seconds, and `views:pending` holds 1 for the video.
@@ -413,7 +413,7 @@ Issue #280. Branch `phase-8/views`. Lane M. Size M.
 - `An_anonymous_viewer_is_the_gateways_key`; `A_key_that_is_not_32_hex_characters_is_dropped`; `No_viewer_is_dropped`. Each answers 202.
 - `Redis_down_answers_202_and_drops_the_view`, and `/health/ready` stays 200.
 
-- [ ] **Step 2: Failing tests for the flush**
+- [x] **Step 2: Failing tests for the flush**
 
 `ViewFlushTests` (the loop driven by the fake clock, as Inventory's publisher tests drive theirs):
 - `The_flush_moves_pending_counts_into_the_total_and_the_day`, and `changed_at` is set.
@@ -423,11 +423,11 @@ Issue #280. Branch `phase-8/views`. Lane M. Size M.
 - `Two_hosts_flush_one_buffer_once`: 500 pending views, two hosts, three ticks; `views` is 500. 10 runs in a row.
 - `An_empty_buffer_writes_nothing`.
 
-- [ ] **Step 3: Implement, run**
+- [x] **Step 3: Implement, run**
 
 Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): views counted once per viewer per 30 minutes, through a 5-second buffer`.
 
-- [ ] **Step 4: ADR 0041, pull request**
+- [x] **Step 4: ADR 0041, pull request**
 
 **ADR 0041, "Views are counted through Redis with a 5-second buffer; likes are rows":** the three options of the design's "Counting views" (a row per view, the buffer, a Kafka stream) with what each costs per play; why losing 5 seconds of views is harmless and losing a like is not; what a Redis restart and a crash of the flush each lose; why this is not a stream under ADR 0022. Walkthrough: a sequence diagram of a play (player, gateway, Community, Redis) and of a flush (Redis, PostgreSQL, the flush id). Hands-on change for the owner: set the interval to 60 s and watch the count. Interview questions: "What is a write-behind buffer, and what do you lose when it dies?"; "How do you count a view once per viewer without a row per view?"; "Your flush wrote to the database and then crashed. What happens on restart?"
 
@@ -462,7 +462,7 @@ Issue #281. Lanes M, then C. **Two pull requests**, each within M: part 1 (`phas
 - **Catalog, JSON (camelCase, as its other answers):** a card (`VideoSummary`) and `VideoDetails` gain `views`, `likes`, `rating` (`ratingSum / ratingCount`, null while `ratingCount` is 0) and `ratingCount`; `GET /channels/{slug}` gains `subscribers`, and so does the `channel` object of `GET /videos/{id}` (not a card's channel), from `channel_stats`; for that, the channel's stats handler also drops the `video:{id}` tags of the channel's videos, as a rename does (`Channels/ChannelEndpoints.cs:135`). A video or a channel without a stats row shows zeros.
 - **`sort` on `GET /videos`** (A9 made `new` and `scarce`) gains `popular`: `views_last_7_days` descending, then `video_id` descending, both read from `video_stats`, so that one index on that table can serve the order. It lists the published videos that have a stats row; a video nobody has viewed or liked yet has none and is not "popular". `rating` arrives in 8b.
 
-- [ ] **Step 1 (part 1): Failing tests for the publisher**
+- [x] **Step 1 (part 1): Failing tests for the publisher**
 
 `StatsPublisherTests`:
 - `A_changed_video_is_published_once_with_the_next_version`; `An_unchanged_video_is_not_published`.
@@ -476,17 +476,17 @@ Issue #281. Lanes M, then C. **Two pull requests**, each within M: part 1 (`phas
 
 Implement. Expected: `dotnet test --project tests/Community.Tests` passes. Commit: `feat(community): stats snapshots of videos and channels, at most once a second`. **ADR 0040, "Counts reach Catalog as a snapshot; the viewer's own state is asked for separately":** the design's three options with their request counts, and why `GET /videos/{id}/me` is a call of its own.
 
-- [ ] **Step 2 (part 2): The first test is the sort at 100,000 videos (design, "not proven" row 5)**
+- [x] **Step 2 (part 2): The first test is the sort at 100,000 videos (design, "not proven" row 5)**
 
 `PopularSortTests.Sorting_by_popular_does_not_sort_every_stats_row_at_100_000_videos`: insert 100,000 published videos and their stats rows with `generate_series`, then `EXPLAIN (ANALYZE, FORMAT JSON)` the query behind `GET /videos?sort=popular&page=1&pageSize=20`. The design asks for this sort "without a slow query" at the existing page size. First run it with no new index and copy the plan and its time into the pull request. The assertion: the plan does not sort every row of `video_stats` to answer one page. If it does, apply the design's first fallback, an index on `video_stats (views_last_7_days DESC, video_id DESC)`, and run again. If it still sorts every row, **stop** and reply NEEDS_CONTEXT with both plans: the second fallback (a materialised "popular" list refreshed by the pass) is the owner's call. The count behind `total` (`VideoQueries.cs:118`) is today's cost and is not part of this assertion; write its time next to the other.
 
-- [ ] **Step 3 (part 2): Failing tests for the handlers and the card**
+- [x] **Step 3 (part 2): Failing tests for the handlers and the card**
 
 `StatsTests`: `Stats_reach_the_card_and_the_video_page`; `An_older_stats_snapshot_changes_nothing`; `Stats_for_an_unknown_video_are_stored` (Review Focus 5); `A_video_without_stats_shows_zeros` (Review Focus 5); `Rating_is_null_until_someone_rates`; `The_video_page_shows_new_stats_without_waiting_for_the_cache`; `Subscribers_reach_the_channel_page_and_the_video_pages_channel`; `Popular_orders_by_the_last_seven_days_then_id`; `Popular_lists_only_videos_with_stats`; `No_sort_keeps_todays_order`; `An_unknown_sort_is_a_validation_problem`.
 
 Implement, registering `AddTopic(CommunityEvents.Topic, CommunityEvents.Partitions)` and the two handlers. Expected: `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): counts on cards and channels, and the popular order`.
 
-- [ ] **Step 4: Pull requests**
+- [x] **Step 4: Pull requests**
 
 Walkthrough (in each part, its half): a sequence diagram from a like to the number on a card: the transaction, `changed_at`, the pass, the outbox, the topic, Catalog's upsert, the cache tag. How stale a count can be, added up from the intervals. Interview questions: "Two services need each other's data and may not call each other. What are the options?"; "Why publish at most once a second instead of on every like?"; "How do you sort by a number another service owns?"
 
@@ -576,7 +576,7 @@ Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to 
 - **Limiter policies:** `RateLimitPolicies.View = "view"`, a sliding window of **30 a minute**; `RateLimitPolicies.Social = "social"`, **60 a minute**; settings `Gateway:RateLimiting:View` and `:Social` (`SlidingWindowSettings`), validated like `Checkout`'s. The key is `ClientKey` (`RateLimitingExtensions.cs:71-74`). With the limiter disabled both names stay registered and refuse nothing, as `Checkout` does (`:36-41`).
 - **The viewer key:** on `views-report` only, the gateway removes any `X-Viewer-Key` the client sent; for a request without a signed-in user it sets `X-Viewer-Key` to the first 32 lower-case hex characters of SHA-256 over `<address>|<User-Agent>`, where the address is `Connection.RemoteIpAddress` after the forwarded-headers middleware (the one the trusted proxy reported, `src/Gateway/Proxy/ForwardedHeadersExtensions.cs:29-50`). A signed-in request carries none: Community uses the token's `sub`. On every other route to Community the header is removed.
 
-- [ ] **Step 1: The first test is the key (design, "not proven" row 3)**
+- [x] **Step 1: The first test is the key (design, "not proven" row 3)**
 
 `ViewerKeyTests` (the harness of `ForwardedHeadersTests`, with a trusted proxy and `RemoteAddressFilter`):
 - `Anonymous_view_carries_a_key_made_from_the_proxys_address_and_the_user_agent`: the stub sees 32 hex characters, equal for two calls with the same forwarded address and `User-Agent`.
@@ -585,11 +585,11 @@ Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to 
 - `A_signed_in_view_carries_the_token_and_no_key`.
 - `Other_routes_never_carry_the_key`.
 
-- [ ] **Step 2: Failing tests for the routes and limits**
+- [x] **Step 2: Failing tests for the routes and limits**
 
 In `ProxyTests`: a row per new route in `New_routes_reach_their_service_with_the_users_token` and, for the signed-in ones, in `New_routes_need_a_signed_in_user`; `An_anonymous_view_is_forwarded_without_a_token`; `Community_down_fails_only_its_own_routes` (the stub for `community.test` throws; a Community route answers a 5xx, and `GET /api/videos` still answers 200; write the status the gateway gives into the pull request). In `RateLimitingTests`: `The_thirty_first_view_in_a_minute_is_a_429`; `The_sixty_first_reaction_in_a_minute_is_a_429`; `Views_of_two_anonymous_addresses_have_separate_limits`; `Disabled_limiter_lets_the_social_routes_through`; rows for the new settings in `Bad_limits_fail_startup`.
 
-- [ ] **Step 3: Implement, run**
+- [x] **Step 3: Implement, run**
 
 Expected: `dotnet test --project tests/Gateway.Tests` passes. Commit: `feat(gateway): the social routes, their limits and the anonymous viewer key`.
 
@@ -629,7 +629,7 @@ Issue #285. Branch `phase-8/web-shell`. Lane W. Size M. After S1. If the diff pa
 - **The shell (the design, section 8):** a top bar with the logo, the search box, an upload button (`upload-link`, to `/studio`) and the account menu; a left menu with Home (`nav-home`), Subscriptions (`nav-subscriptions`, to `/feed/subscriptions`), My copies (`nav-my-copies`), Studio (`nav-studio`) and the channels the viewer follows (`nav-channel` each), which folds to icons (`menu-toggle`) and becomes a bottom bar on a phone. History, Watch later, Liked, Orders and the bell arrive with their stages.
 - **Ids that must stay as they are** (`web/ARCHITECTURE.md:239-248`, the browser specs click them): `sign-in`, `user-name`, `studio-link` and `my-copies-link` as links in the top bar on a desktop (1280 px wide, Playwright's Desktop Chrome), `sign-out`, `session-notice`; `search` on the one search `<input>`; `video-card` with exactly one link named by the title (`:250-257`).
 - **The search box:** on `/` typing filters the grid as today: the address becomes `/?q=` by replacement after `SEARCH_DELAY_MS` (`HomePage.tsx:14`, `:45-55`). On another page it goes to `/?q=`. From 2 characters it shows the suggestions (`search-suggestions`, each `search-suggestion`) under the box; choosing one searches for it. **The list closes when the grid shows the results for the typed text**, on Escape and on blur, so it is never on top of a card a viewer is about to click.
-- **The card:** the cover, the title link, the channel's name (`channel-link`, as today), `card-views`, and when `cheapestEdition` is not null `card-price` ("from" the price) and `card-copies-left`.
+- **The card:** the cover, the title link, the channel's name (`channel-link`, as today), `card-views`, and when `cheapestEdition` is not null `card-price` (the format and the price, without "from": the owner, 2026-12-27) and `card-copies-left`.
 - **The route:** `feed/subscriptions`, lazy, with `requireSignedIn`.
 
 - [x] **Step 1: Failing tests**

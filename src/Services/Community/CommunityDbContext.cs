@@ -1,15 +1,116 @@
 using Microsoft.EntityFrameworkCore;
 
+using NewStore.Community.Reactions;
+using NewStore.Community.Stats;
+using NewStore.Community.Subscriptions;
+using NewStore.Community.Videos;
+using NewStore.Community.Views;
 using NewStore.Messaging;
 
 namespace NewStore.Community;
 
-/// <summary>Community's own database. So far it holds the outbox and the inbox; each feature adds its tables.</summary>
+/// <summary>
+/// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions, the subscriptions,
+/// their counters, the applied view flushes and the stats pass's day so far; each feature adds its tables.
+/// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
+    public DbSet<Video> Videos => Set<Video>();
+
+    public DbSet<Channel> Channels => Set<Channel>();
+
+    public DbSet<Reaction> Reactions => Set<Reaction>();
+
+    public DbSet<VideoStatsRow> VideoStats => Set<VideoStatsRow>();
+
+    public DbSet<VideoDailyStats> VideoDailyStats => Set<VideoDailyStats>();
+
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+
+    public DbSet<ChannelStatsRow> ChannelStats => Set<ChannelStatsRow>();
+
+    public DbSet<ChannelDailyStats> ChannelDailyStats => Set<ChannelDailyStats>();
+
+    public DbSet<ViewFlushRow> ViewFlushes => Set<ViewFlushRow>();
+
+    public DbSet<StatsWindow> StatsWindows => Set<StatsWindow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.AddOutbox();
         modelBuilder.AddInbox();
+
+        modelBuilder.Entity<Video>(video =>
+        {
+            video.Property(v => v.VideoId).ValueGeneratedNever();
+            // The subscriptions feed: a channel's videos, newest first, by keyset on (published_at, video_id).
+            video.HasIndex(v => new { v.ChannelId, v.PublishedAt, v.VideoId });
+        });
+
+        modelBuilder.Entity<Channel>(channel => channel.Property(c => c.ChannelId).ValueGeneratedNever());
+
+        modelBuilder.Entity<Reaction>(reaction =>
+        {
+            reaction.HasKey(r => new { r.UserId, r.VideoId });
+            reaction.ToTable(t => t.HasCheckConstraint("ck_reactions_value", $"value IN ({Reaction.Like}, {Reaction.Dislike})"));
+        });
+
+        // Every counter defaults to 0, so a statement that inserts a row names only the counters it moves.
+        modelBuilder.Entity<VideoStatsRow>(stats =>
+        {
+            stats.HasKey(s => s.VideoId);
+            stats.Property(s => s.VideoId).ValueGeneratedNever();
+            stats.Property(s => s.Views).HasDefaultValue(0L);
+            stats.Property(s => s.Likes).HasDefaultValue(0L);
+            stats.Property(s => s.Dislikes).HasDefaultValue(0L);
+            stats.Property(s => s.Comments).HasDefaultValue(0L);
+            stats.Property(s => s.RatingCount).HasDefaultValue(0L);
+            stats.Property(s => s.RatingSum).HasDefaultValue(0L);
+            stats.Property(s => s.PublishedVersion).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<VideoDailyStats>(daily =>
+        {
+            daily.HasKey(d => new { d.VideoId, d.Day });
+            daily.Property(d => d.Views).HasDefaultValue(0L);
+            daily.Property(d => d.Likes).HasDefaultValue(0L);
+            daily.Property(d => d.Dislikes).HasDefaultValue(0L);
+            daily.Property(d => d.Comments).HasDefaultValue(0L);
+            daily.Property(d => d.CopiesSold).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<Subscription>(subscription =>
+        {
+            // The key starts with user_id, so it serves a user's subscriptions; the index serves a channel's subscribers.
+            subscription.HasKey(s => new { s.UserId, s.ChannelId });
+            subscription.HasIndex(s => s.ChannelId);
+        });
+
+        modelBuilder.Entity<ChannelStatsRow>(stats =>
+        {
+            stats.HasKey(s => s.ChannelId);
+            stats.Property(s => s.ChannelId).ValueGeneratedNever();
+            stats.Property(s => s.Subscribers).HasDefaultValue(0L);
+            stats.Property(s => s.PublishedVersion).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<ChannelDailyStats>(daily =>
+        {
+            daily.HasKey(d => new { d.ChannelId, d.Day });
+            daily.Property(d => d.SubscribersGained).HasDefaultValue(0L);
+            daily.Property(d => d.SubscribersLost).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<ViewFlushRow>(flush =>
+        {
+            // The id comes from the buffer the batch was made from, so the database makes none.
+            flush.Property(f => f.Id).ValueGeneratedNever();
+            // The flush's cleanup deletes by age (ViewFlush.FlushIdRetention): a range of this index, the rows that passed the
+            // limit since the last applied batch.
+            flush.HasIndex(f => f.FlushedAt);
+        });
+
+        // One row, written by the stats pass under its advisory lock.
+        modelBuilder.Entity<StatsWindow>(window => window.Property(w => w.Id).ValueGeneratedNever());
     }
 }

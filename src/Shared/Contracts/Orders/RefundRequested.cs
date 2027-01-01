@@ -14,8 +14,9 @@ public static class OrderEvents
 }
 
 /// <summary>
-/// Orders asks Payments to give the money back: the payment succeeded after the reservation's hold ran out, so the buyer
-/// gets no copy.
+/// Orders asks Payments to give the money back: the payment succeeded, but the buyer gets no copy, because Inventory refused the
+/// confirm or the order had already ended. A confirm that arrives after the hold ran out is refused, since 2026-12-25, only when
+/// no copy can be taken back or the buyer already has one of the edition (ADR 0013, "Amendment, 2026-12").
 /// </summary>
 public sealed record RefundRequested : IIntegrationEvent
 {

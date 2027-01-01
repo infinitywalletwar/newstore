@@ -291,6 +291,124 @@ public abstract class ReservationTests(InventoryFixture fixture)
         Assert.Equal("urn:newstore:problem:already-holding", (await response.ReadProblemAsync()).Type);
     }
 
+    // A reserve that finds no copy left answers as one that finds a copy: a buyer who holds a reservation the one-per-buyer
+    // index covers (Pending, Held, Confirmed) is already holding; anyone else is sold out (issue #326).
+    [Fact]
+    public async Task A_holder_of_a_sold_out_edition_who_reserves_again_is_already_holding()
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync(copies: 1);
+        var buyerId = Guid.NewGuid();
+        await client.ReserveOkAsync(edition.Id, buyerId);
+
+        // A new reservation id, as Orders sends after the first answer was lost.
+        var response = await client.ReserveAsync(edition.Id, buyerId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:already-holding", (await response.ReadProblemAsync()).Type);
+        Assert.Equal(0, (await client.GetEditionAsync(edition.Id)).CopiesLeft);
+    }
+
+    [Fact]
+    public async Task With_two_copies_gone_each_holder_is_already_holding()
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync(copies: 2);
+        var first = await client.ReserveOkAsync(edition.Id);
+        var second = await client.ReserveOkAsync(edition.Id);
+
+        // The first holder's copy is not the last one: what counts is that none is left when the retry arrives.
+        foreach (var buyerId in new[] { first.BuyerId, second.BuyerId })
+        {
+            var again = await client.ReserveAsync(edition.Id, buyerId);
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+            Assert.Equal("urn:newstore:problem:already-holding", (await again.ReadProblemAsync()).Type);
+        }
+
+        var third = await client.ReserveAsync(edition.Id, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Conflict, third.StatusCode);
+        Assert.Equal("urn:newstore:problem:sold-out", (await third.ReadProblemAsync()).Type);
+    }
+
+    [Theory]
+    [InlineData("Held")]
+    [InlineData("Confirmed")]
+    public async Task A_holder_of_a_sold_out_edition_who_is_paying_or_has_paid_is_already_holding(string status)
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync(copies: 1);
+        var reservation = await client.ReserveOkAsync(edition.Id);
+        await client.HoldOkAsync(reservation.Id);
+        if (status == "Confirmed")
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.ConfirmAsync(reservation.Id)).StatusCode);
+        }
+
+        Assert.Equal(status, (await client.GetReservationAsync(reservation.Id)).Status);
+
+        var response = await client.ReserveAsync(edition.Id, reservation.BuyerId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:already-holding", (await response.ReadProblemAsync()).Type);
+    }
+
+    [Fact]
+    public async Task A_buyer_whose_reservation_expired_or_was_released_gets_sold_out()
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync(copies: 2);
+        var released = await client.ReserveOkAsync(edition.Id);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.ReleaseAsync(released.Id)).StatusCode);
+        var expired = await client.ReserveOkAsync(edition.Id);
+
+        // Past the TTL: confirm expires it if the sweeper has not yet. Either way its copy is back on the shelf.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1));
+        await client.ConfirmAsync(expired.Id);
+        Assert.Equal("Expired", (await client.GetReservationAsync(expired.Id)).Status);
+
+        // Both copies go to other buyers.
+        await client.ReserveOkAsync(edition.Id);
+        await client.ReserveOkAsync(edition.Id);
+
+        foreach (var buyerId in new[] { released.BuyerId, expired.BuyerId })
+        {
+            var response = await client.ReserveAsync(edition.Id, buyerId);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("urn:newstore:problem:sold-out", (await response.ReadProblemAsync()).Type);
+        }
+    }
+
+    [Fact]
+    public async Task A_retry_with_the_same_id_still_gets_its_reservation()
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync(copies: 1);
+        var (reservationId, buyerId) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Created, (await client.ReserveAsync(edition.Id, buyerId, reservationId)).StatusCode);
+
+        // Sold out, and the buyer holds a copy: the reservation under the request's own id still answers first.
+        var retry = await client.ReserveAsync(edition.Id, buyerId, reservationId);
+
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var body = (await retry.Content.ReadFromJsonAsync<ReservationDto>(Ct))!;
+        Assert.Equal((reservationId, "Pending"), (body.Id, body.Status));
+        Assert.Equal(0, (await client.GetEditionAsync(edition.Id)).CopiesLeft);
+    }
+
+    [Fact]
+    public async Task A_sale_that_ended_still_answers_sale_ended_to_a_holder()
+    {
+        using var client = fixture.CreateClient();
+        var edition = await client.CreateEditionAsync(copies: 1);
+        var reservation = await client.ReserveOkAsync(edition.Id);
+        Assert.Equal(HttpStatusCode.OK, (await client.EndSaleAsync(edition.Id)).StatusCode);
+
+        var response = await client.ReserveAsync(edition.Id, reservation.BuyerId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("urn:newstore:problem:sale-ended", (await response.ReadProblemAsync()).Type);
+    }
+
     [Fact]
     public async Task Reservation_endpoints_accept_only_the_orders_client()
     {

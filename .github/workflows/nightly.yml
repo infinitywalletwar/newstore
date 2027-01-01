@@ -22,8 +22,15 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install FFmpeg
-        # The test makes its 1 GB sample with it. Ubuntu 24.04's package is the worker image's (ADR 0020).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && ffmpeg -version | head -n 1
+        # The test makes its 1 GB sample with it. Ubuntu 24.04's package is the worker image's (ADR 0020). Two short
+        # attempts, the second without the runner's first mirror once the first runs out of time (#220), then a long one,
+        # because this job has 60 minutes: at 80 kB/s, the slowest mirror seen, the download (14.9 MB of lists and 62.8 MB
+        # of packages) takes about 971 s, inside 1,200. 90 + 10 + 90 + 10 + 1,200 = 1,400 s and the install fit 25
+        # minutes; in 18 runs the steps before took up to 17 s and the test up to 343 s, so the job stays under 32 of 60.
+        timeout-minutes: 25
+        env:
+          FFMPEG_ATTEMPT_SECONDS: "90 90 1200"
+        run: .github/scripts/install-ffmpeg.sh
       - name: A 1 GB upload becomes playable
         run: dotnet test --project tests/Media.Tests -c Release --explicit only --filter-method "*A_1_GB_upload_becomes_playable" --output Detailed
       - name: Upload the test results
@@ -34,12 +41,18 @@ jobs:
           path: TestResults/
           if-no-files-found: ignore
 
-  # The node drain under load (ADR 0034): rollout-proof.sh --drain on a fresh kind cluster, every night and on demand.
+  # The node drain under load (ADR 0034): rollout-proof.sh --drain on a fresh kind cluster, only when the workflow is
+  # started by hand (gh workflow run nightly), not on the schedule: of 12 runs 3 measured a drain, because the pods of
+  # the drained worker rarely fit on the kept one (#333; the owner, 2026-12-30).
   # Not a pull request gate: on two workers of 5,120 MiB, whether the kept worker has room for what the drain moves
   # depends on where the scheduler put the pods, so a run can fail without any request being lost. The script's exit
   # code says which: 3 is "no room: placement" (the drain was not tried), 4 a drain that timed out with pods Pending,
   # 1 a failed check such as a lost request. The job fails on all three, and its summary names which it was.
   kind-drain:
+    # github.event_name is "the name of the event that triggered the workflow run"
+    # (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context); a job whose if is
+    # false "will be marked as skipped" (https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idif).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     concurrency:
@@ -59,10 +72,10 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           case "$status" in
-            0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed" ;;
+            0) verdict="PASS: a rolling restart and a drain of newstore-worker2; no request failed (dropped arrivals only warn here: #258)" ;;
             3) verdict="no room: placement. The kept worker had no room for the drain's largest budgeted pod; the drain was not tried and no request was judged" ;;
             4) verdict="the drain did not finish (its timeout with pods Pending, or a kubectl drain error; see the log); the proof says nothing about requests" ;;
-            *) verdict="FAIL: a check failed (a lost or dropped request, a lagging consumer or a restart); see the log" ;;
+            *) verdict="FAIL: a check failed (a failed request or a 5xx, a lagging consumer or a restart); see the log" ;;
           esac
           {
             echo "## Rolling restart and node drain"
@@ -70,7 +83,7 @@ jobs:
             echo "$verdict"
             echo
             echo '```'
-            grep -E "^FAIL|^PASS|MiB of requests free|evictions a budget refused|drain finished|http_req_failed\.\.|dropped_iterations\.\.|server_errors\.\." proof.txt || true
+            grep -E "^FAIL|^PASS|MiB of requests free|evictions a budget refused|drain finished|^k6's result|^::warning" proof.txt || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$verdict"

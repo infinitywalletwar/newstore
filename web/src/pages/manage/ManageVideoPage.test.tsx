@@ -282,7 +282,9 @@ describe('a video, managed', () => {
     expect(screen.getByTestId('sales-total-revenue')).toHaveTextContent('Test revenue1,300.00');
     expect(within(await rowOf(LOCKED.id)).getByTestId('edition-revenue')).toHaveTextContent('Test revenue700.00');
     expect(screen.getByTestId('sales-revenue-note')).toHaveTextContent(
-      // ADR 0038's meaning of sold: a held copy whose payment came too late is refunded, not sold.
+      // ADR 0038's meaning of sold: since F3 (ADR 0013, "Amendment, 2026-12") a held copy whose payment came too late is
+      // sold when one was still on the shelf, and refunded when another buyer has it, when the sale ended, or when the
+      // buyer already holds or owns a copy of that edition.
       'Test revenue is copies sold × price, as Inventory counts it: a copy is sold once its reservation is confirmed after the buyer’s payment succeeded.',
     );
   });
