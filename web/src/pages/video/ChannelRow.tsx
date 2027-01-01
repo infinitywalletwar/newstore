@@ -10,7 +10,7 @@ import type { Social } from './social';
 
 export interface ChannelRowProps {
   videoId: string;
-  channel: Channel & { subscribers?: number };
+  channel: Channel & { subscribers: number };
   /**
    * The viewer's own channel: no Subscribe, which Community would refuse (409 `own-channel`). Undefined while the page
    * does not know yet: Subscribe is there, disabled.
@@ -20,8 +20,8 @@ export interface ChannelRowProps {
 }
 
 /**
- * The video's channel: its name (a link to its page), its subscribers when Catalog sends the count, and Subscribe
- * (`useSubscribe`, shared with the channel's page). A success goes into the video's `me` entry.
+ * The video's channel: its name (a link to its page), its subscribers, and Subscribe (`useSubscribe`, shared with the
+ * channel's page). A success goes into the video's `me` entry.
  */
 export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
   const queryClient = useQueryClient();
@@ -48,11 +48,9 @@ export function ChannelRow({ videoId, channel, own, social }: ChannelRowProps) {
               {channel.name}
             </Link>
           </p>
-          {subscribers !== undefined && (
-            <p data-testid="subscriber-count" className="tabular text-sm text-ink-muted">
-              {formatCount(subscribers)} {subscribers === 1 ? 'subscriber' : 'subscribers'}
-            </p>
-          )}
+          <p data-testid="subscriber-count" className="tabular text-sm text-ink-muted">
+            {formatCount(subscribers)} {subscribers === 1 ? 'subscriber' : 'subscribers'}
+          </p>
         </div>
         {own !== true && (
           <SubscribeButton

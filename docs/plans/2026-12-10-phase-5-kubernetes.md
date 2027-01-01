@@ -101,7 +101,7 @@ Found while writing this plan, and checked:
   | Group | Pods × request / limit |
   |---|---|
   | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
-  | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 64 / 128; Keycloak 640 / 1,024; Floci 256 / 512 |
+  | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 128 / 128 (64 / 128 until 2026-12-31, ADR 0043); Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 2 × 128 / 256 (two copies from Task 10); Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
   | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 512 (384 until Task 11's OOM kills); collector 128 / 256; collector agent 3 × 48 / 96 |
   | Comes and goes | k6 Job 512 / 1,024; one surge pod per rollout; autoscalers' extra copies; migration Jobs |

@@ -183,15 +183,14 @@ export interface MockEdition extends CreatorEdition {
   createdAt: string;
 }
 
-/** Phase 8a's counts, optional in src/api/models.ts until the running Catalog sends them (A8 part 2). */
+/** Phase 8a's counts: a video does not keep them, they are worked out when it is read (`catalogVideo`). */
 type CountFields = 'views' | 'likes' | 'rating' | 'ratingCount';
 
-/** A card as the mock sends it. The mock plays Catalog after Phase 8a's A8 too, so the counts are there. */
-export type MockCard = VideoSummary & Required<Pick<VideoSummary, CountFields>>;
+/** A card as the mock sends it: Catalog's, counts included. */
+export type MockCard = VideoSummary;
 
-/** A video's page as the mock sends it: the counts and the channel's subscribers too, and no edition. */
-export type MockVideoDetails = VideoDetails &
-  Required<Pick<VideoDetails, CountFields>> & { channel: { subscribers: number } };
+/** A video's page as the mock sends it: Catalog's, with the counts and the channel's subscribers, and no edition. */
+export type MockVideoDetails = VideoDetails;
 
 /** A published video as Catalog reads it to answer: its page, and the two editions its card names. */
 export type CatalogVideo = MockVideoDetails & Pick<VideoSummary, 'cheapestEdition' | 'scarcestEdition'>;
@@ -204,11 +203,16 @@ export interface MockVideo extends Omit<MockVideoDetails, 'channel' | CountField
   channel: Channel;
 }
 
-/** Community's counts of one video, as Catalog shows them on its card. A video with none has zeros. */
+/** Community's counts of one video, as Catalog keeps them. A video with none has zeros and is not in `sort=popular`. */
 export interface VideoStats {
   views: number;
   likes: number;
+  /** What `sort=popular` orders by (Catalog's `video_stats`); not on the card, whose `views` counts every day. */
+  viewsLast7Days: number;
 }
+
+/** The counts of a video Community has never reported. */
+export const NO_STATS: VideoStats = { views: 0, likes: 0, viewsLast7Days: 0 };
 
 export interface World {
   now: () => number;
@@ -264,13 +268,19 @@ function videoFixtures(now: number): MockVideo[] {
   });
 }
 
-/** Views and likes that differ from video to video, and none at all for `s-unsold`: a card without counts shows zeros. */
+/**
+ * Views and likes that differ from video to video, and none at all for `s-unsold`: a card without counts shows zeros.
+ * The last seven days' views follow another order than all the views, so "Popular this week" is not "most viewed".
+ */
 function statsFixtures(videos: MockVideo[]): Map<string, VideoStats> {
   const stats = videos.map((video, index): [string, VideoStats] => {
     const views = (((index + 1) * 7_919) % 120_000) + 40;
-    return [video.id, { views, likes: Math.floor(views / 31) }];
+    return [
+      video.id,
+      { views, likes: Math.floor(views / 31), viewsLast7Days: ((index + 1) * 4_271) % Math.min(views, 9_000) },
+    ];
   });
-  return new Map([...stats, ['s-published', { views: 1_204, likes: 87 }]]);
+  return new Map([...stats, ['s-published', { views: 1_204, likes: 87, viewsLast7Days: 96 }]]);
 }
 
 /** Which editions a video has follows its number, so every case is one click away. */
@@ -521,7 +531,7 @@ export function catalogVideos(world: World): CatalogVideo[] {
 /** A video as Catalog answers it now: its channel as it is (Edit channel can rename Ada's), its editions, its counts. */
 function catalogVideo(world: World, video: MockVideo): CatalogVideo {
   const channel = world.channels.find((c) => c.id === video.channel.id) ?? video.channel;
-  const { views, likes } = world.stats.get(video.id) ?? { views: 0, likes: 0 };
+  const { views, likes } = world.stats.get(video.id) ?? NO_STATS;
   const onSale = editionsOnSale(world, video.id);
   return {
     ...video,

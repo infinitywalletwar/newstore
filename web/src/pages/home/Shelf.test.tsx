@@ -35,18 +35,13 @@ describe('shelf', () => {
     expect(await screen.findByTestId('shelf')).toHaveAttribute('data-shelf', 'scarce');
   });
 
-  it('A_shelf_is_absent_when_its_answer_is_empty_or_refused', async () => {
-    // Catalog refuses a sort it does not have with a validation problem at `sort` (VideoFilter.cs): `popular`, until it
-    // sorts by views. The refused shelf leaves no trace, and needs no change to appear once Catalog answers it.
-    const refused = problem(400, {
-      type: 'urn:newstore:problem:validation',
-      title: 'One or more validation errors occurred.',
-      errors: { sort: ['sort must be new or scarce.'] },
-    });
+  it('A_shelf_is_absent_when_its_answer_is_empty_or_failed', async () => {
+    // A failed call leaves no trace, as an empty answer does, whichever shelf it is; `popular` shows like the others
+    // now that Catalog sorts by views.
     const api = fakeApi();
     api.on('GET /api/videos', (request) => {
       const sort = request.search.get('sort');
-      return sort === 'scarce' ? json(page([])) : sort === 'popular' ? refused.clone() : json(page([card()]));
+      return sort === 'scarce' ? json(page([])) : sort === 'new' ? problem(503) : json(page([card()]));
     });
     const { queryClient } = renderPage(
       <>
@@ -58,7 +53,7 @@ describe('shelf', () => {
 
     await waitFor(() => expect(api.calls('GET /api/videos')).toHaveLength(3));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    expect(shelvesOnScreen()).toEqual(['new-editions']);
+    expect(shelvesOnScreen()).toEqual(['popular']);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });

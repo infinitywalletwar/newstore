@@ -2,6 +2,7 @@ import { VIDEO_CATEGORIES, type DeliveryDetails, type Reaction, type SessionUser
 import { coverSvg } from './cover.ts';
 import {
   MOCK_USER_ID,
+  NO_STATS,
   WAREHOUSE,
   catalogEditions,
   catalogVideos,
@@ -156,7 +157,7 @@ function paging(query: URLSearchParams): { page: number; pageSize: number } | { 
 const MAX_COPIES = 10_000;
 const FORMATS = ['Digital', 'Dvd'];
 
-// Catalog's `VideoFilter`: `sort` takes `new` and `scarce`, and `popular` here, where the mock is ahead of Catalog (A8).
+// Catalog's `VideoFilter`: `sort` takes `new`, `scarce` and `popular`.
 const SORTS = ['new', 'popular', 'scarce'];
 const MAX_IDS = 50;
 const MAX_COPIES_LEFT_UNDER = 10_000;
@@ -210,9 +211,14 @@ function listVideos(world: World, query: URLSearchParams): CatalogVideo[] | { er
   if (ids) {
     return [...new Set(ids)].flatMap((id) => found.filter((v) => v.id === id));
   }
-  // Catalog's list is newest first already (`sort=new` and no sort alike); the other two reorder it, newest first on a tie.
+  // Catalog's list is newest first already (`sort=new` and no sort alike). `popular` keeps only the videos Community
+  // has counts for, the most views of the last seven days first, then the higher id (Catalog's `VideoQueries`);
+  // `scarce` reorders the list, newest first on a tie.
   if (sort === 'popular') {
-    return found.sort((a, b) => b.views - a.views);
+    const lastWeek = (id: string) => world.stats.get(id)?.viewsLast7Days ?? 0;
+    return found
+      .filter((v) => world.stats.has(v.id))
+      .sort((a, b) => lastWeek(b.id) - lastWeek(a.id) || b.id.localeCompare(a.id));
   }
   if (sort === 'scarce') {
     return found.sort((a, b) => fewestCopiesLeft(world, a.id) - fewestCopiesLeft(world, b.id));
@@ -283,7 +289,7 @@ function react(world: World, videoId: string, value: Reaction | null): MockRespo
     return videoNotPublic();
   }
   const before = world.reactions.get(videoId) ?? null;
-  const stats = world.stats.get(videoId) ?? { views: 0, likes: 0 };
+  const stats = world.stats.get(videoId) ?? NO_STATS;
   const likes = stats.likes + (value === 'like' ? 1 : 0) - (before === 'like' ? 1 : 0);
   world.stats.set(videoId, { ...stats, likes });
   if (value) {
@@ -679,15 +685,19 @@ const ROUTES: [string, Handler][] = [
         return problem(409, 'not-payable', 'This order can no longer be paid.');
       }
       // `?mock=payment-refused` and `?mock=hold-too-short`: Payments refuses to open the checkout, and Orders closes the
-      // order before it answers 409 (#322): Failed after a refusal, Expired when the hold is too short for a payment
-      // session. Orders also gives the copy back; the mock leaves the edition's count as it is.
+      // order before it answers 409 (#322): Failed after a refusal, Expired with `too-late-to-pay` when the hold is too
+      // short for a payment session. Orders also gives the copy back; the mock leaves the edition's count as it is.
       if (request.flags.has('payment-refused')) {
         order.status = 'Failed';
         return problem(409, 'payment-refused', 'The payment could not be started. The copy went back on sale.');
       }
       if (request.flags.has('hold-too-short')) {
         order.status = 'Expired';
-        return problem(409, 'order-expired', 'The reservation ran out of time. The copy went back on sale.');
+        return problem(
+          409,
+          'too-late-to-pay',
+          'Too little time was left on the hold to start a payment. The copy went back on sale; you can order again if copies remain.',
+        );
       }
       // FakePay's part: a page of the mock with one button (below).
       return json({ checkoutUrl: `/mock-checkout?order=${order.id}` });
@@ -862,8 +872,8 @@ const ROUTES: [string, Handler][] = [
     'POST /api/videos/:id/views',
     community((_request, [id], world) => {
       if (catalogVideos(world).some((v) => v.id === id)) {
-        const stats = world.stats.get(id ?? '') ?? { views: 0, likes: 0 };
-        world.stats.set(id ?? '', { ...stats, views: stats.views + 1 });
+        const stats = world.stats.get(id ?? '') ?? NO_STATS;
+        world.stats.set(id ?? '', { ...stats, views: stats.views + 1, viewsLast7Days: stats.viewsLast7Days + 1 });
       }
       return { status: 202 };
     }),

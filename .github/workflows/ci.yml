@@ -211,6 +211,10 @@ jobs:
         run: tests/smoke/routing.sh https://localhost:8443 localhost.crt
       - name: The seed left the sample video, its edition and its files
         run: tests/smoke/seed.sh http://localhost:8101 http://localhost:4566
+      - name: An anonymous viewer is the gateway's key, and a forged header makes no new viewer
+        # Five view calls of the seeded video through Nginx and the gateway, from two viewers: its views rise by exactly 2
+        # (tests/smoke/views.sh). kind-smoke gets the same call once Community is on the cluster (Phase 8a, A2).
+        run: tests/smoke/views.sh https://localhost:8443 localhost.crt
       - name: The worker's FFmpeg is the one ADR 0018 measured, with libx264
         run: |
           version="$(docker compose -f compose.yaml -f compose.load.yaml exec -T media-worker ffmpeg -version)"

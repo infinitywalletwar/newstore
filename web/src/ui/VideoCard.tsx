@@ -23,7 +23,7 @@ export interface VideoCardProps {
   video: VideoSummary;
   /** `grid` unless given. The side layout only adds classes from `lg` up: below it, and in a grid, nothing changes. */
   layout?: VideoCardLayout;
-  /** `cheapest` unless given: "DVD from 19.99". The shelf "Almost sold out" names the scarcest: "DVD 29.00". */
+  /** `cheapest` unless given: "DVD 19.99". The shelf "Almost sold out" names the scarcest: "DVD 29.00". */
   edition?: VideoCardEdition;
   /** The channel's name is a link to `/channels/{slug}`. False on the channel's own page, where it would lead nowhere new. */
   channelLink?: boolean;
@@ -50,10 +50,8 @@ export function VideoCard({
   channelLink = true,
   'data-testid': testId = 'video-card',
 }: VideoCardProps) {
-  // `views` is absent until Catalog sends the counts (models.ts): no count then, never a zero that was not sent.
   const { views } = video;
-  const cheapest = which === 'cheapest';
-  const edition = cheapest ? video.cheapestEdition : video.scarcestEdition;
+  const edition = which === 'cheapest' ? video.cheapestEdition : video.scarcestEdition;
   // One structure for both layouts (ARCHITECTURE.md, "Responsive"): the side layout restyles it from `lg` up.
   const side = layout === 'side';
   return (
@@ -94,24 +92,19 @@ export function VideoCard({
             )}
           </p>
           <p className={cx('tabular truncate text-sm text-ink-muted', side && 'lg:text-xs')}>
-            {views !== undefined && (
-              <>
-                <span data-testid="card-views">
-                  {formatCount(views)} {views === 1 ? 'view' : 'views'}
-                </span>
-                <span aria-hidden="true"> · </span>
-              </>
-            )}
+            <span data-testid="card-views">
+              {formatCount(views)} {views === 1 ? 'view' : 'views'}
+            </span>
+            <span aria-hidden="true"> · </span>
             <time dateTime={video.publishedAt} title={formatDate(video.publishedAt)}>
               {formatRelative(video.publishedAt)}
             </time>
           </p>
           {edition && (
             <p className={cx('mt-1.5 truncate text-sm', side && 'lg:mt-1 lg:text-xs')}>
-              {/* The cheapest starts a range of prices; the scarcest is one edition, so its price stands alone. */}
+              {/* The named edition's own price, without "from": a video with one edition has no range to start. */}
               <span data-testid="card-price" className="text-ink">
-                {formatLabel(edition.format)} {cheapest && 'from '}
-                <Price value={edition.price} />
+                {formatLabel(edition.format)} <Price value={edition.price} />
               </span>
               <span aria-hidden="true" className="text-ink-faint">
                 {' '}

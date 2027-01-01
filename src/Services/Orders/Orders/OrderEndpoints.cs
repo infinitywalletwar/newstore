@@ -341,9 +341,13 @@ public static class OrderEndpoints
 
         if (tooLate)
         {
-            // An expired order answers order-expired, as when the hold itself ran out, and a second click gets the same from Answer.
+            // Its own type and title, not order-expired's "ran out of time": the buyer found the order open, but too little of the
+            // hold was left for a session. RFC 9457 keeps a type's title the same for every occurrence, hence a type of its own. The
+            // order stores no reason for its end, so a second click gets order-expired from Answer.
             OrdersLog.HoldTooShort(logger, order.Id, holdEnds);
-            return Answer(order);
+            return Problems.Conflict(
+                "too-late-to-pay",
+                "Too little time was left on the hold to start a payment. The copy went back on sale; you can order again if copies remain.");
         }
 
         OrdersLog.PaymentRefused(logger, order.Id, refused.Type, refused.Title);

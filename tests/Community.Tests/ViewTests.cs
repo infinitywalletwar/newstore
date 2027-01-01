@@ -225,6 +225,44 @@ public sealed class ViewTests(ViewsAppFactory factory, PostgresServer postgres, 
         await client.WaitForReadinessAsync(HealthStatus.Degraded);
     }
 
+    /// <summary>
+    /// Redis at its bound with nothing left it may evict (ADR 0043): it answers, and refuses every write that adds data with "OOM
+    /// command not allowed when used memory &gt; 'maxmemory'". The record script's first write is refused, so the view is dropped
+    /// and the call answers 202, as when Redis is down. A bound of one byte is below anything Redis holds, and the policy is
+    /// Compose's: the first viewer's memory has a TTL and is evicted, the buffer has none and keeps its count.
+    /// </summary>
+    [Fact]
+    public async Task A_full_redis_answers_202_and_drops_the_view()
+    {
+        // An app of its own, so the test bounds only the Redis container it started.
+        await using var app = new ViewsAppFactory(postgres, kafka);
+        await app.InitializeAsync();
+        using var client = app.CreateClient();
+        var video = Guid.NewGuid();
+        var first = ViewApi.NewKey();
+        (await client.PostViewAsync(video, key: first)).Dispose();
+        Assert.Equal(1, await app.PendingAsync(video));
+        await RedisCliAsync(app, "CONFIG", "SET", "maxmemory-policy", "volatile-ttl");
+        await RedisCliAsync(app, "CONFIG", "SET", "maxmemory", "1");
+        using var recorder = new MetricRecorder("NewStore.Community");
+
+        var second = ViewApi.NewKey();
+        using var response = await client.PostViewAsync(video, key: second);
+
+        await response.AssertAcceptedAsync();
+        Assert.Equal(["dropped"], Outcomes(recorder));
+        Assert.False(await app.Redis().KeyExistsAsync(ViewApi.MemoryKey(video, second)));
+        Assert.Equal(1, await app.PendingAsync(video));
+        Assert.False(await app.Redis().KeyExistsAsync(ViewApi.MemoryKey(video, first)));
+    }
+
+    /// <summary>Runs <c>redis-cli</c> inside the app's own Redis container and expects OK.</summary>
+    private static async Task RedisCliAsync(CommunityAppFactory app, params string[] arguments)
+    {
+        var result = await app.Redis.ExecAsync(["redis-cli", .. arguments], Ct);
+        Assert.Equal("OK", result.Stdout.Trim());
+    }
+
     /// <summary>The token's header and claims with another token's signature: well formed, signed by the test key, and not valid.</summary>
     private static string Forged(string token)
     {
