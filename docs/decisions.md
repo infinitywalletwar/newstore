@@ -69,7 +69,7 @@ Any choice with a real trade-off gets a short decision record in `docs/adr/`, st
   - Delivery uses a pin on a map instead of address lookup, one warehouse and sped-up couriers.
 - Tools:
   - newstore gets its own GitHub repository.
-  - Docker Compose for daily work. After you pull a change that adds a service, a database role or a realm client, run `docker compose down -v` once; [`local-stack.md`](local-stack.md) says why, with its sources.
+  - Docker Compose for daily work. After you pull a change that adds a service, a database role or a realm client, the stack needs `docker compose down -v` once, on the owner's word (`AGENTS.md`, "The owner's standing rules"); [`local-stack.md`](local-stack.md) says why, with its sources.
   - The gateway serves the web app until Nginx arrives in Phase 4.
   - Playwright runs on the host, against the Compose stack, in its own CI job.
   - k6 gets user tokens through the password grant, which RFC 9700 forbids for real clients, so the load test creates that client itself and no other client allows the grant.
