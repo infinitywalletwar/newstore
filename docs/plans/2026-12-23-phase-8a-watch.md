@@ -576,7 +576,7 @@ Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to 
 - **Limiter policies:** `RateLimitPolicies.View = "view"`, a sliding window of **30 a minute**; `RateLimitPolicies.Social = "social"`, **60 a minute**; settings `Gateway:RateLimiting:View` and `:Social` (`SlidingWindowSettings`), validated like `Checkout`'s. The key is `ClientKey` (`RateLimitingExtensions.cs:71-74`). With the limiter disabled both names stay registered and refuse nothing, as `Checkout` does (`:36-41`).
 - **The viewer key:** on `views-report` only, the gateway removes any `X-Viewer-Key` the client sent; for a request without a signed-in user it sets `X-Viewer-Key` to the first 32 lower-case hex characters of SHA-256 over `<address>|<User-Agent>`, where the address is `Connection.RemoteIpAddress` after the forwarded-headers middleware (the one the trusted proxy reported, `src/Gateway/Proxy/ForwardedHeadersExtensions.cs:29-50`). A signed-in request carries none: Community uses the token's `sub`. On every other route to Community the header is removed.
 
-- [ ] **Step 1: The first test is the key (design, "not proven" row 3)**
+- [x] **Step 1: The first test is the key (design, "not proven" row 3)**
 
 `ViewerKeyTests` (the harness of `ForwardedHeadersTests`, with a trusted proxy and `RemoteAddressFilter`):
 - `Anonymous_view_carries_a_key_made_from_the_proxys_address_and_the_user_agent`: the stub sees 32 hex characters, equal for two calls with the same forwarded address and `User-Agent`.
@@ -585,11 +585,11 @@ Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to 
 - `A_signed_in_view_carries_the_token_and_no_key`.
 - `Other_routes_never_carry_the_key`.
 
-- [ ] **Step 2: Failing tests for the routes and limits**
+- [x] **Step 2: Failing tests for the routes and limits**
 
 In `ProxyTests`: a row per new route in `New_routes_reach_their_service_with_the_users_token` and, for the signed-in ones, in `New_routes_need_a_signed_in_user`; `An_anonymous_view_is_forwarded_without_a_token`; `Community_down_fails_only_its_own_routes` (the stub for `community.test` throws; a Community route answers a 5xx, and `GET /api/videos` still answers 200; write the status the gateway gives into the pull request). In `RateLimitingTests`: `The_thirty_first_view_in_a_minute_is_a_429`; `The_sixty_first_reaction_in_a_minute_is_a_429`; `Views_of_two_anonymous_addresses_have_separate_limits`; `Disabled_limiter_lets_the_social_routes_through`; rows for the new settings in `Bad_limits_fail_startup`.
 
-- [ ] **Step 3: Implement, run**
+- [x] **Step 3: Implement, run**
 
 Expected: `dotnet test --project tests/Gateway.Tests` passes. Commit: `feat(gateway): the social routes, their limits and the anonymous viewer key`.
 

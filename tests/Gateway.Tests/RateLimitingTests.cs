@@ -19,6 +19,8 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     private const string OneHour = "01:00:00";
 
     private static readonly Guid OrderId = Guid.Parse("00000000-0000-7000-8000-0000000000b1");
+    private static readonly Guid VideoId = Guid.Parse("00000000-0000-7000-8001-000000000011");
+    private static readonly Guid ChannelId = Guid.Parse("00000000-0000-7000-8001-000000000001");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -188,6 +190,97 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     }
 
     [Fact]
+    public async Task The_thirty_first_view_in_a_minute_is_a_429()
+    {
+        // The shipped limit and window, not a test's: 31 calls take a few seconds, and a sliding window of one minute in 6
+        // segments gives a segment's permits back only when it is a whole window old.
+        await using var gateway = await StartAsync();
+
+        for (var i = 0; i < 30; i++)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1")).StatusCode);
+        }
+
+        var refused = await AnonymousViewAsync(gateway, "203.0.113.1");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("urn:newstore:problem:too-many-requests", await ProblemTypeAsync(refused));
+        Assert.Equal(30, gateway.Stub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task The_sixty_first_reaction_in_a_minute_is_a_429()
+    {
+        // The shipped limit and window, as above. The four social writes share one budget, so the first 60 take turns.
+        await using var gateway = await StartAsync();
+        (HttpMethod Method, string Path)[] writes =
+        [
+            (HttpMethod.Put, $"/api/videos/{VideoId}/reaction"),
+            (HttpMethod.Delete, $"/api/videos/{VideoId}/reaction"),
+            (HttpMethod.Put, $"/api/channels/{ChannelId}/subscription"),
+            (HttpMethod.Delete, $"/api/channels/{ChannelId}/subscription"),
+        ];
+
+        for (var i = 0; i < 60; i++)
+        {
+            var (method, path) = writes[i % writes.Length];
+            Assert.Equal(HttpStatusCode.NoContent, (await BearerSendAsync(gateway, method, Users.OrbitalKitchenId, path, client: null)).StatusCode);
+        }
+
+        var refused = await BearerSendAsync(gateway, HttpMethod.Put, Users.OrbitalKitchenId, $"/api/videos/{VideoId}/reaction", client: null);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("urn:newstore:problem:too-many-requests", await ProblemTypeAsync(refused));
+        Assert.Equal(60, gateway.Stub.Requests.Count);
+        // The budget is for writes: the user's own reads still pass.
+        Assert.Equal(HttpStatusCode.OK, (await BearerGetAsync(gateway, Users.OrbitalKitchenId, "/api/me/subscriptions")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Views_of_two_anonymous_addresses_have_separate_limits()
+    {
+        await using var gateway = await StartAsync(view: 2);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await AnonymousViewAsync(gateway, "203.0.113.1")).StatusCode);
+
+        // Another address the proxy reports is another viewer, with views of its own.
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.2")).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.2")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await AnonymousViewAsync(gateway, "203.0.113.2")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_view_limit_counts_an_address_whatever_its_user_agent()
+    {
+        // The viewer key includes the User-Agent, which the client writes. A limit keyed like the viewer would give every new
+        // User-Agent a new budget, so the limit counts the client: here the address the proxy reported.
+        await using var gateway = await StartAsync(view: 2);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1", userAgent: "agent-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1", userAgent: "agent-2")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await AnonymousViewAsync(gateway, "203.0.113.1", userAgent: "agent-3")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Disabled_limiter_lets_the_social_routes_through()
+    {
+        await using var gateway = await StartAsync(view: 1, social: 1, enabled: false);
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await AnonymousViewAsync(gateway, "203.0.113.1")).StatusCode);
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.NoContent,
+                (await BearerSendAsync(gateway, HttpMethod.Put, Users.OrbitalKitchenId, $"/api/videos/{VideoId}/reaction", client: null)).StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task Health_is_never_limited()
     {
         await using var gateway = await StartAsync(general: 1);
@@ -239,6 +332,12 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
     [InlineData("Checkout:PermitLimit", "0", "Gateway:RateLimiting:Checkout:PermitLimit must be at least 1.")]
     [InlineData("Checkout:Window", "00:00:00", "Gateway:RateLimiting:Checkout:Window must be positive.")]
     [InlineData("Checkout:SegmentsPerWindow", "0", "Gateway:RateLimiting:Checkout:SegmentsPerWindow must be at least 1.")]
+    [InlineData("View:PermitLimit", "0", "Gateway:RateLimiting:View:PermitLimit must be at least 1.")]
+    [InlineData("View:Window", "00:00:00", "Gateway:RateLimiting:View:Window must be positive.")]
+    [InlineData("View:SegmentsPerWindow", "0", "Gateway:RateLimiting:View:SegmentsPerWindow must be at least 1.")]
+    [InlineData("Social:PermitLimit", "0", "Gateway:RateLimiting:Social:PermitLimit must be at least 1.")]
+    [InlineData("Social:Window", "00:00:00", "Gateway:RateLimiting:Social:Window must be positive.")]
+    [InlineData("Social:SegmentsPerWindow", "0", "Gateway:RateLimiting:Social:SegmentsPerWindow must be at least 1.")]
     public async Task Bad_limits_fail_startup(string setting, string value, string message)
     {
         // No harness: the start fails before anything connects to Redis, so a closed port will do.
@@ -253,9 +352,11 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
 
     /// <summary>
     /// A gateway on the plain origin behind a trusted proxy at <see cref="Proxy"/>, answering every route the tests use. The limits
-    /// not named keep the defaults, except that the period and the window are an hour.
+    /// not named keep the defaults, except that the period and the window are an hour. A view or social limit left null keeps its
+    /// shipped limit and window.
     /// </summary>
-    private Task<GatewayHarness> StartAsync(int general = 1000, int checkout = 1000, bool enabled = true) =>
+    private Task<GatewayHarness> StartAsync(
+        int general = 1000, int checkout = 1000, int? view = null, int? social = null, bool enabled = true) =>
         GatewayHarness.StartAsync(keycloak, app =>
         {
             app.Origin = GatewayKeycloak.PlainGatewayOrigin;
@@ -266,12 +367,27 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
             app.Settings["Gateway:RateLimiting:General:ReplenishmentPeriod"] = OneHour;
             app.Settings["Gateway:RateLimiting:Checkout:PermitLimit"] = $"{checkout}";
             app.Settings["Gateway:RateLimiting:Checkout:Window"] = OneHour;
+            foreach (var (name, limit) in new[] { ("View", view), ("Social", social) })
+            {
+                if (limit is not null)
+                {
+                    app.Settings[$"Gateway:RateLimiting:{name}:PermitLimit"] = $"{limit}";
+                    app.Settings[$"Gateway:RateLimiting:{name}:Window"] = OneHour;
+                }
+            }
+
             app.TestServices.Add(RemoteAddressFilter.AddTo);
             app.Stub
                 .On(HttpMethod.Get, "/videos", _ => new HttpResponseMessage(HttpStatusCode.OK))
                 .On(HttpMethod.Get, "/me/copies", _ => new HttpResponseMessage(HttpStatusCode.OK))
                 .On(HttpMethod.Post, "/orders", _ => new HttpResponseMessage(HttpStatusCode.OK))
-                .On(HttpMethod.Post, "/orders/{id}/pay", _ => new HttpResponseMessage(HttpStatusCode.OK));
+                .On(HttpMethod.Post, "/orders/{id}/pay", _ => new HttpResponseMessage(HttpStatusCode.OK))
+                .On(HttpMethod.Post, "/videos/{id}/views", _ => new HttpResponseMessage(HttpStatusCode.Accepted))
+                .On(HttpMethod.Put, "/videos/{id}/reaction", _ => new HttpResponseMessage(HttpStatusCode.NoContent))
+                .On(HttpMethod.Delete, "/videos/{id}/reaction", _ => new HttpResponseMessage(HttpStatusCode.NoContent))
+                .On(HttpMethod.Put, "/channels/{id}/subscription", _ => new HttpResponseMessage(HttpStatusCode.NoContent))
+                .On(HttpMethod.Delete, "/channels/{id}/subscription", _ => new HttpResponseMessage(HttpStatusCode.NoContent))
+                .On(HttpMethod.Get, "/me/subscriptions", _ => new HttpResponseMessage(HttpStatusCode.OK));
         });
 
     /// <summary>The headers of a request that reaches the gateway through the trusted proxy, which saw <paramref name="client"/>.</summary>
@@ -288,6 +404,23 @@ public sealed class RateLimitingTests(GatewayKeycloak keycloak)
         foreach (var (name, value) in From(client))
         {
             request.Headers.Add(name, value);
+        }
+
+        return gateway.Browser.Gateway.SendAsync(request, Ct);
+    }
+
+    /// <summary>An anonymous view of <see cref="VideoId"/>, with no cookie, from <paramref name="client"/>.</summary>
+    private static Task<HttpResponseMessage> AnonymousViewAsync(GatewayHarness gateway, string client, string? userAgent = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/videos/{VideoId}/views");
+        foreach (var (name, value) in From(client))
+        {
+            request.Headers.Add(name, value);
+        }
+
+        if (userAgent is not null)
+        {
+            request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         }
 
         return gateway.Browser.Gateway.SendAsync(request, Ct);
