@@ -8,6 +8,9 @@ paths:
   - "/web/src/pages/tracking/**"
   - "/deploy/helm/services/gateway/**"
   - "/deploy/helm/newstore-service/templates/_route.tpl"
+  - "/deploy/helm/platform/templates/gateway.yaml"
+  - "/deploy/helm/tests/gateway.assert.jq"
+  - "/compose*.yaml"
 ---
 
 # The front door, the gateway and live updates

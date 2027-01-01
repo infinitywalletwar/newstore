@@ -27,9 +27,9 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | gh account and scopes | `gh auth status` | account `infinitywalletwar`, with `project`, `repo` and `workflow` among the scopes |
 | Tools | `command -v jq curl nc` | three paths |
 | Node, for the web app (from Phase 1b) | `node --version` | `v26.12.1` or later: `web/package.json` asks for `>=26.12.1`, the version CI uses |
-| FFmpeg, for Media's tests (from Phase 2) | `ffmpeg -version` | a first line starting with `ffmpeg version`; install it with `brew install ffmpeg` |
+| FFmpeg, for Media's tests (from Phase 2) | `ffmpeg -version` | a first line starting with `ffmpeg version`; the owner installs it with `brew install ffmpeg` |
 | kind, Helm and kubectl (from Phase 5) | `kind version`, `helm version --short`, `kubectl version --client` | `kind v0.33.0`, `v4.3.2`, and a client `v1.33.9`. Nothing else is installed for Phase 5: any other tool runs in a container. |
-| Room for the cluster (from Phase 5) | `docker compose ls` and `docker ps` | The Compose project `newstore` is not running: the cluster uses the same ports and the same memory. Other projects' containers (`sql-labs`, `azure-local`) stay as they are. |
+| Room for the cluster (from Phase 5) | `docker compose ls` and `docker ps` | The Compose project `newstore` is not running: the cluster uses the same ports and the same memory. Other projects' containers stay as they are (`AGENTS.md`, "The owner's standing rules", names them). |
 
 If gh is missing a scope, Claude runs `gh auth refresh -h github.com -s <scope>` in the background and passes on the one-time code it prints. Approve the code at https://github.com/login/device while the browser is signed in as `infinitywalletwar`. Typing `! gh auth refresh` in the prompt fails, because the command needs an interactive terminal.
 

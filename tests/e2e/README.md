@@ -25,7 +25,7 @@ Mac ([`AGENTS.md`](../../AGENTS.md), "On the Mac").
   cd tests/e2e && npm ci && npx playwright install --with-deps chromium chrome && npx playwright test
   ```
 
-- **Compose's run is `nightly.yml`'s `e2e` job**, every night and on `gh workflow run nightly`, against
+- **Compose's run is `nightly.yml`'s `e2e` job**, every night and on `gh workflow run nightly` (the owner's go-ahead first), against
   `docker compose up -d --wait`.
 - `delivery.spec.ts` needs the courier's trip short: the e2e values
   (`deploy/helm/services/delivery/values-e2e.yaml`) and `compose.e2e.yaml` shorten it to 30 s, so use them for that

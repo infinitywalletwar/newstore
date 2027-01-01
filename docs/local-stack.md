@@ -45,8 +45,9 @@ from before the change misses the new database or client
   new realm file is not.
 
 What `-v` removes is every named volume of `compose.yaml`: `postgres-data`, `floci-data`, `tempo-data`, `loki-data`,
-`prometheus-data`, `grafana-data` and `nginx-certs`. So every database goes, every trace, log line and metric with
-Grafana's own database and sessions (ADR 0027), and the front door's certificate (ADR 0024).
+`prometheus-data`, `grafana-data` and `nginx-certs`. So every database goes, every object in Floci's S3 (the
+uploaded videos and what the worker made of them), every trace, log line and metric with Grafana's own database and
+sessions (ADR 0027), and the front door's certificate (ADR 0024).
 
 ## The front door's certificate
 

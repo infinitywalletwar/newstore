@@ -153,6 +153,7 @@ where they are (a bare name is a file in `.claude/rules/`).
 | an event, a topic or a consumer | the outbox and the inbox; the smallest topic's partition count caps the consumer's autoscaler | `messaging.md`, `cluster.md` |
 | a background loop | a test that runs two hosts on one database | `dotnet.md` |
 | a public path or a gateway route | an `HTTPRoute` in the service's chart; a rate limiter policy for a scarce or costly action | `front-door.md` |
+| a proxy, a trusted network or a read of the client's address | forwarded headers believed only from the listed ones; never `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `front-door.md` |
 | a database, a role or a realm client | a database is a row in `postgres.roles`; a Compose stack from before the change needs fresh volumes | `cluster.md`, `docs/local-stack.md` |
 | a pod, a container or more memory | room in the budget, made first | `local-stack.md`, `cluster.md` |
 | a metric, a span or a dashboard | fixed tags, `NewStore.<Something>` names, `check-dashboards.sh` | `telemetry.md` |
@@ -170,9 +171,9 @@ does. Then open the rules file yourself, before you change or run anything in it
 |---|---|---|
 | `.claude/rules/dotnet.md` | `src/`; C# and project files in `tests/`; `Directory.*.props`, `global.json`, `NewStore.slnx`, `.config/` | write C#, a test or a project file, or change the SDK |
 | `.claude/rules/messaging.md` | C# in `src/Services/`; `src/Shared/Messaging/` and `Contracts/`, the health checks, `tests/Messaging.Tests/` | publish or consume a Kafka message, or touch readiness |
-| `.claude/rules/front-door.md` | `src/Gateway/`, its tests, `web/nginx/`, hubs, Delivery's tracking, the web tracking page, the gateway's chart | change a route, a public path, Nginx or a hub |
-| `.claude/rules/telemetry.md` | C# in `src/`; `web/nginx/`, `deploy/compose/`, `deploy/helm/addons/`, `tests/smoke/telemetry.sh` | add a metric, a span or a dashboard |
-| `.claude/rules/local-stack.md` | `compose*.yaml`, `deploy/compose/`, every Dockerfile, `appsettings*.json`, the realm file | change a container, a port, a credential or a mounted file |
+| `.claude/rules/front-door.md` | `src/Gateway/`, its tests and chart, `web/nginx/`, hubs, tracking, `compose*.yaml`, two chart templates | change a route, a public path, Nginx, a hub or a proxy |
+| `.claude/rules/telemetry.md` | C# in `src/`; `web/nginx/`, `deploy/compose/`, `deploy/helm/addons/`, the Gateway template, `tests/smoke/telemetry.sh` | add a metric, a span or a dashboard |
+| `.claude/rules/local-stack.md` | `compose*.yaml`, `deploy/compose/`, Dockerfiles, `web/nginx/`, `appsettings*.json`, the realm file | change a container, a port, a credential or a mounted file |
 | `.claude/rules/cluster.md` | `deploy/kind/`, `deploy/helm/`, `.github/`, `tests/smoke/`, `tests/load/` | change a chart, a kind script, a workflow, a pin, a smoke test or a load test |
 | `.claude/rules/web.md` | `web/`, `tests/e2e/` | change the web app or a browser test |
 

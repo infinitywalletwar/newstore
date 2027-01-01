@@ -4,6 +4,7 @@ paths:
   - "/web/nginx/**"
   - "/deploy/compose/**"
   - "/deploy/helm/addons/**"
+  - "/deploy/helm/platform/templates/gateway.yaml"
   - "/tests/smoke/telemetry.sh"
 ---
 

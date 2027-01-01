@@ -138,8 +138,8 @@ has the measurements and the reasons behind every bound here.
 2. A backlog on `delivery.positions` that Delivery cannot read yet (Kafka's producer tool, in transactions of 30 s,
    #292) takes Delivery from 2 to 3. It fails unless the lag, judged from the HPA's own status, asks for the third
    copy, whether or not CPU asked first.
-3. 200 searches a second through the front door take an HTTP service from 2 to 3 copies. The order is deliberate: so
-   the HTTP services' third copies do not hold the quota Delivery's needs.
+3. 200 searches a second through the front door take an HTTP service from 2 to 3 copies. The order is deliberate,
+   so that the HTTP services' third copies do not hold the quota Delivery's needs.
 4. Every autoscaled Deployment returns to 2.
 
 - CI's `kind-autoscale` runs it on a cluster of its own, right after `up.sh`, so no Job ran there. In `kind-smoke`,
@@ -170,8 +170,8 @@ up with `--values load`. CI's `kind-smoke` runs all three on every pull request,
     k6 drops arrivals while no request fails (ADR 0034, the note of 2026-12-30).
   - The drain is not a gate: `nightly.yml`'s job `kind-drain` runs it on a fresh cluster, because a drain leaves
     `newstore-worker` too full for another, and only when the workflow is started by hand (`workflow_dispatch`:
-    `gh workflow run nightly`), not on its schedule: of 12 runs 3 measured a drain, because the pods of the drained
-    worker rarely fit on the kept one (#333; the owner, 2026-12-30).
+    `gh workflow run nightly`, on the owner's go-ahead), not on its schedule: of 12 runs 3 measured a drain, because
+    the pods of the drained worker rarely fit on the kept one (#333; the owner, 2026-12-30).
 - `deploy/kind/check-consumer-stop.sh`: deletes a pod of `orders` and of `delivery`; each leaves its consumer groups
   within 5 s of being gone, and Delivery's other copy keeps consuming positions.
 - `deploy/kind/check-rollback.sh`: upgrades `catalog` with a readiness path that answers 404, with

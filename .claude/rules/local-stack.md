@@ -4,6 +4,7 @@ paths:
   - "/deploy/compose/**"
   - "/src/**/Dockerfile"
   - "/web/Dockerfile"
+  - "/web/nginx/**"
   - "/src/**/appsettings*.json"
   - "/deploy/helm/platform/files/**"
 ---
