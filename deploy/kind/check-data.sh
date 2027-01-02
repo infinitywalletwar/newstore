@@ -6,7 +6,7 @@
 #               outside the store's conditions gets nothing;
 #   Floci:      a pod labelled as the seed reaches it, another pod in stubs cannot, the Mac reaches its node port, and
 #               a pod cannot reach it through the node port at any node's address;
-#   Postgres:   seven databases, each owned by its role, and max_connections 250; with orders-db's connection
+#   Postgres:   eight databases, each owned by its role, and max_connections 250; with orders-db's connection
 #               string a client connects to orders and is refused by catalog (ADR 0002); a pod without the client
 #               label cannot open the port;
 #   Kafka:      Ready; a pod with the client label lists topics on the bootstrap address, and one without it cannot
@@ -143,9 +143,9 @@ k -n data exec "$primary" -c postgres -- psql -At -c 'SHOW max_connections' \
         WHERE datname NOT IN ('postgres', 'app') AND NOT datistemplate ORDER BY 1" > "$work/databases.txt"
 cat "$work/databases.txt"
 [ "$(head -n 1 "$work/databases.txt")" = 250 ] || fail "max_connections is not 250"
-[ "$(tail -n +2 "$work/databases.txt" | awk '$1 == $2' | wc -l | tr -d ' ')" = 7 ] \
-    || fail "not seven databases each owned by the role of its name"
-echo "seven databases, each owned by its role; max_connections 250"
+[ "$(tail -n +2 "$work/databases.txt" | awk '$1 == $2' | wc -l | tr -d ' ')" = 8 ] \
+    || fail "not eight databases each owned by the role of its name"
+echo "eight databases, each owned by its role; max_connections 250"
 
 echo "== Postgres: orders-db's connection string opens orders and is refused by catalog"
 # The pod turns the connection string into psql's variables itself, so the password never leaves the cluster.

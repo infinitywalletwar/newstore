@@ -262,7 +262,7 @@ jobs:
         # default-deny policy, each proved by what it refuses.
         run: deploy/kind/check-cluster.sh
       - name: The secret store and the data layer let through and refuse what they should
-        # The store is valid and every ExternalSecret synced; Postgres, Kafka and Redis are Ready; seven databases,
+        # The store is valid and every ExternalSecret synced; Postgres, Kafka and Redis are Ready; eight databases,
         # each owned by its role, and max_connections 250; orders' role opens orders and is refused by catalog
         # (ADR 0002); Redis answers PONG only with its password; and a pod without the client label cannot open
         # Floci's, Postgres's, Kafka's or Redis's port. Each check runs from a pod, through the policies.
