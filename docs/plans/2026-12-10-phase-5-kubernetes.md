@@ -94,13 +94,13 @@ Found while writing this plan, and checked:
 - **One task at a time owns the Mac's cluster** ("Running tasks at once"). **Compose and kind never run together:** they use the same ports and the same memory.
 - **The memory rule** (the owner's answer 1), in MiB:
   1. Requests fit: the sum of memory requests plus Kubernetes itself (1,650, an estimate Task 1 replaces with a measurement) stays under 12,288 (12 GiB). The design's table comes to 10,294 with Kubernetes included.
-  2. Limits may overcommit: the table's limits come to 15,002, and the ceiling is 15,053 (≈14.70 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032), by 128 on 2026-12-17, for catalog's 256 MiB after its OOM kills on kind, and by 128 on 2026-12-21, for Tempo's 512 MiB (Task 11, ADR 0035).
+  2. Limits may overcommit: the table's limits come to 15,258, and the ceiling is 15,308 (≈14.95 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032), by 128 on 2026-12-17, for catalog's 256 MiB after its OOM kills on kind, by 128 on 2026-12-21, for Tempo's 512 MiB (Task 11, ADR 0035), and by 255 on 2027-01-02, for Community's one copy (Phase 8a Task A2, ADR 0039).
   3. The fence: pods on the control plane node get at most 1,536, pods on each worker at most 5,120. With 450 for the three kubelets that is 12,226 (11.94 GiB) at most.
 - **Requests and limits per pod** (memory in MiB as request / limit; these are the charts' values):
 
   | Group | Pods × request / limit |
   |---|---|
-  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; fakepay 1 × 96 / 96 |
+  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; community 1 × 256 / 256 (Phase 8a Task A2); fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 128 / 128 (64 / 128 until 2026-12-31, ADR 0043); Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 2 × 128 / 256 (two copies from Task 10); Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
   | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 512 (384 until Task 11's OOM kills); collector 128 / 256; collector agent 3 × 48 / 96 |
@@ -120,23 +120,26 @@ Found while writing this plan, and checked:
 
   | Workload | Copies | Scales by |
   |---|---|---|
-  | gateway, catalog, inventory, orders | 2 to 3 | HPA, CPU at 70 % of the request |
+  | gateway, catalog, orders | 2 to 3 | HPA, CPU at 70 % of the request |
+  | inventory | 2 (2 to 3 until Phase 8a Task A2, 2027-01-02) | HPA, CPU at 70 % of the request, maximum 2 |
   | delivery | 2 to 3 | KEDA: lag of `NewStore.Delivery.delivery.positions` on `delivery.positions`, and CPU |
   | web | 2 | fixed |
-  | payments, media, media-worker, delivery-courier, fakepay | 1 | fixed |
+  | payments, media, media-worker, delivery-courier, fakepay, community (Phase 8a) | 1 | fixed |
 
   A workload has an HPA or a `ScaledObject`, never both ([KEDA FAQ](https://keda.sh/docs/2.21/reference/faq/)). An autoscaler's maximum never exceeds the partition count of the smallest topic the workload consumes.
 - **Postgres connections.** `max_connections` is 250. The pool size is part of each workload's connection string (`Maximum Pool Size`), and each pod adds 2 for readiness (ADR 0001). The budget counts the autoscaler's maximum plus one surge pod:
 
   | Workload | Pool | Pods at most | Connections |
   |---|---|---|---|
-  | orders, inventory | 10 | 4 | 48 each |
+  | orders | 10 | 4 | 48 |
+  | inventory | 10 | 3 (4 until Phase 8a Task A2) | 36 |
   | catalog, delivery | 5 | 4 | 28 each |
   | payments, media | 8 | 2 | 20 each |
   | media-worker, delivery-courier | 4 | 2 | 12 each |
+  | community (Phase 8a Task A2) | 5 | 2 | 14 |
   | Keycloak | 15 | 1 | 15 |
   | Migration Jobs, the operator and superuser slots | | | 15 |
-  | **Total** | | | **246** |
+  | **Total** | | | **248** (246 until Phase 8a Task A2, ADR 0002) |
 
   Task 8 owns these numbers and may trade between rows inside 250, with the reason in ADR 0002.
 - **Kafka on kind:** one dual-role node; `default.replication.factor`, `min.insync.replicas` and the internal topics' factors are 1; topics are not created on first use; one plain listener on 9092. The values are 3 and 2 on EKS.
@@ -177,7 +180,7 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 
 | Namespace | Holds | Pod security (enforce) | Quota: requests / limits, MiB |
 |---|---|---|---|
-| `newstore` | our services | `restricted` | 5,120 / 7,616 (6,912 until wave C's Media worker, 7,488 until catalog's 256 MiB, Task 11) |
+| `newstore` | our services | `restricted` | 5,280 / 7,840 (6,912 until wave C's Media worker, 7,488 until catalog's 256 MiB, Task 11; 5,120 / 7,616 until Community's one copy, Phase 8a Task A2) |
 | `data` | Postgres, Kafka, Redis | `restricted`; Task 4's fallback is `baseline` | 1,408 / 1,920 |
 | `identity` | Keycloak | `baseline` | 704 / 1,088 |
 | `stubs` | Floci, FakePay, the seed Job | `baseline` | 448 / 768 |
@@ -185,7 +188,7 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 | `observability` | the collectors, Prometheus, Loki, Tempo, Grafana | `privileged` (the agent's host path) | 1,408 / 2,688 (2,560 until Tempo's 512 MiB, Task 11) |
 | one per operator | `envoy-gateway-system`, `cert-manager`, `external-secrets`, `cnpg-system`, `strimzi`, `keda` | the chart's own | none |
 
-Each quota is the namespace's pods at rest plus its headroom; `newstore` has 1,120 of requests for the k6 Job, a surge pod and autoscalers (1,248 until catalog went to 256 MiB on 2026-12-17, Task 11). Each namespace with a quota has a `LimitRange` whose defaults are 64 / 128 MiB and a 50m CPU request. `newstore` and `identity` carry the label `newstore/routes=allowed`, which lets their routes attach to the Gateway. `newstore`, `data`, `identity` and `stubs` have a default-deny policy for ingress from Task 1 on; every task adds the allow rules its pods need.
+Each quota is the namespace's pods at rest plus its headroom; `newstore` has 1,024 of requests for the k6 Job, a surge pod and autoscalers (1,248 until catalog went to 256 MiB on 2026-12-17, Task 11; 1,120 until Community's one copy on 2027-01-02, Phase 8a Task A2). Each namespace with a quota has a `LimitRange` whose defaults are 64 / 128 MiB and a 50m CPU request. `newstore` and `identity` carry the label `newstore/routes=allowed`, which lets their routes attach to the Gateway. `newstore`, `data`, `identity` and `stubs` have a default-deny policy for ingress from Task 1 on; every task adds the allow rules its pods need.
 
 **Addresses inside the cluster:**
 

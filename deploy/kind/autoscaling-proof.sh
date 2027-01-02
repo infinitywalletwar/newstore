@@ -23,9 +23,10 @@
 # for a 300 s window.
 #
 # The Kafka half comes first because the halves' third copies share newstore's quota of requests, and an HTTP
-# service's stays for its 300 s window. Run first, from the minimum (4,000 MiB), Delivery's third copy and the tools pod
-# need 384 of the 1,120 MiB free, and still fit if Inventory and Orders rise meanwhile (5,024); the HTTP half then needs
-# one third copy, 320 MiB at most. Run second, it met gateway's, inventory's and orders' third copies in run
+# service's stays for its 300 s window. Run first, from the minimum (4,256 MiB since Community's copy; 4,000 before),
+# Delivery's third copy and the tools pod need 384 of the 1,024 MiB free, and still fit if Orders rises meanwhile
+# (4,960; Inventory's maximum is 2 since 2027-01-02, ADR 0035); the HTTP half then needs one third copy, 320 MiB at
+# most. Run second, it met gateway's, inventory's and orders' third copies in run
 # 51381932588 (with the tools pod, 5,024 of 5,120 in use), and Delivery's HPA wanted 3 with 2 ready for at least 271 s.
 # The cost: the Kafka half no longer runs inside the HTTP services' scale-down window. Measured, both halves and the
 # return to 2 took 5:34 to 7:07 in this change's ten green runs against 5:47 to 7:47 before (medians 6:46 and 6:24):
