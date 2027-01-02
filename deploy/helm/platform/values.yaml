@@ -22,9 +22,11 @@ namespaces:
     keda: {}
 
 # A ResourceQuota on memory per namespace: its pods at rest plus headroom (the Phase 5 plan's Global Constraints).
-# newstore's 1,024 MiB of headroom (5,280 less 4,256 at rest) is for the k6 Job, a surge pod and the autoscalers' extra
-# copies; it was 1,120 (5,120 less 4,000) until Community's one copy came on 2027-01-02, and 1,248 until catalog went to
-# 256 MiB on 2026-12-17. Its limits were
+# newstore's 1,120 MiB of headroom (5,120 less 4,000 at rest) is for the k6 Job, a surge pod and the autoscalers' extra
+# copies, and no more than the two workers have free at rest (1,208; ADR 0034, the note of 2027-01-02). It was 1,248
+# until catalog went to 256 MiB on 2026-12-17; on 2027-01-02 Community's one copy made it 1,024 of 5,280 (4,256 at
+# rest), and the same day media-worker's request went from 512 to 256 MiB and the quota back to 5,120 (ADR 0035).
+# Its limits were
 # 6,912 until wave C put Media's worker (a 1,536 MiB limit, for FFmpeg) beside the k6 Job: at rest 4,896 + that surge
 # pod + the Job's 1,024 = 7,456, rounded up to 7,488; 7,616 once catalog went from 192 to 256 MiB on 2026-12-17
 # (two copies, +128; ADR 0035): 5,024 + 1,536 + 1,024 = 7,584; and 7,840 since Community's one copy of 256 MiB
@@ -34,7 +36,7 @@ namespaces:
 quotas:
   enabled: false
   list:
-    newstore: { requests: 5280Mi, limits: 7840Mi }
+    newstore: { requests: 5120Mi, limits: 7840Mi }
     data: { requests: 1408Mi, limits: 1920Mi }
     identity: { requests: 704Mi, limits: 1088Mi }
     stubs: { requests: 448Mi, limits: 768Mi }

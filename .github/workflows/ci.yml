@@ -507,8 +507,9 @@ jobs:
         # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
         # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
         # The probes start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
-        # They start in batches of 32, 512 MiB of requests: all 67 of newstore's at once, the quota would refuse the 65th
-        # (ADR 0039).
+        # They start in batches of 32, 512 MiB of requests: all 67 of newstore's at once ask 1,072 MiB, more than the
+        # quota's 1,024 of headroom with Community's copy (ADR 0039), and 48 less than its 1,120 since media-worker's
+        # request went to 256 MiB (ADR 0035).
         run: deploy/kind/check-policies.sh --values load
       - name: A release whose pod never becomes ready rolls itself back
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes

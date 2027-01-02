@@ -100,7 +100,7 @@ Found while writing this plan, and checked:
 
   | Group | Pods × request / limit |
   |---|---|
-  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 512 / 1,536; delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; community 1 × 256 / 256 (Phase 8a Task A2); fakepay 1 × 96 / 96 |
+  | newstore | gateway 2 × 256 / 256; web 2 × 32 / 32; catalog 2 × 256 / 256 (192 until Task 11's OOM kills); inventory 2 × 320 / 320; orders 2 × 320 / 320; payments 1 × 192 / 192; media 1 × 256 / 256; media-worker 1 × 256 / 1,536 (512 / 1,536 until 2027-01-02, ADR 0035); delivery 2 × 256 / 256; delivery-courier 1 × 160 / 160; community 1 × 256 / 256 (Phase 8a Task A2); fakepay 1 × 96 / 96 |
   | Data and identity | Postgres 384 / 512; Kafka 768 / 1,024 (heap 512); Redis 128 / 128 (64 / 128 until 2026-12-31, ADR 0043); Keycloak 640 / 1,024; Floci 256 / 512 |
   | Operators and add-ons | CloudNativePG 100 / 200; Strimzi 256 / 384; Envoy Gateway controller 2 × 128 / 256 (two copies from Task 10); Envoy proxy 2 × 96 / 192; cert-manager (3 pods) 128 / 256 in all; External Secrets (3) 160 / 288 in all; KEDA (3) 224 / 384 in all; metrics-server 48 / 96 |
   | Observability | Prometheus 320 / 512, and in its pod the config reloader 16 / 32 (Task 7); Prometheus operator 64 / 128; kube-state-metrics 32 / 64; Grafana 256 / 384; Loki 192 / 384; Tempo 192 / 512 (384 until Task 11's OOM kills); collector 128 / 256; collector agent 3 × 48 / 96 |
@@ -180,7 +180,7 @@ Fixed here so that the tasks of one wave can run at once. A task that finds one 
 
 | Namespace | Holds | Pod security (enforce) | Quota: requests / limits, MiB |
 |---|---|---|---|
-| `newstore` | our services | `restricted` | 5,280 / 7,840 (6,912 until wave C's Media worker, 7,488 until catalog's 256 MiB, Task 11; 5,120 / 7,616 until Community's one copy, Phase 8a Task A2) |
+| `newstore` | our services | `restricted` | 5,120 / 7,840 (6,912 until wave C's Media worker, 7,488 until catalog's 256 MiB, Task 11; 5,120 / 7,616 until Community's one copy, Phase 8a Task A2; 5,280 / 7,840 from then until `media-worker`'s request went to 256 MiB the same day, ADR 0035) |
 | `data` | Postgres, Kafka, Redis | `restricted`; Task 4's fallback is `baseline` | 1,408 / 1,920 |
 | `identity` | Keycloak | `baseline` | 704 / 1,088 |
 | `stubs` | Floci, FakePay, the seed Job | `baseline` | 448 / 768 |
@@ -889,7 +889,7 @@ Branch `phase-5/video-tracking`. Uses CI; no turn on the Mac's cluster. Merges l
 - Modify: `deploy/helm/newstore-service/templates/` (a workload's extra `emptyDir`; the migration's own image and resources), `deploy/kind/services.txt`, `deploy/kind/paths.txt`, `.github/workflows/ci.yml` (`kind-smoke`; the new job `kind-e2e`), `AGENTS.md`
 
 **Interfaces:**
-- **`media`** has two workloads. `media`: 1 copy, 256 / 256 MiB, `Media__Role: Api`, `callers.workloads: [gateway]`, secrets from `media-db`, `media-client` and `media-s3`, the storage addresses from `env.s3Url` and `env.s3PublicUrl`. `media-worker`: `service: false`, 1 copy, 512 / 1,536 MiB with a CPU limit, `Media__Role: Worker`, secrets from `media-worker-db` and `media-s3`, and a writable `emptyDir` with a size limit at `ProcessingOptions.WorkDirectory`. The migration runs the worker's image with `[migrate, seed]`, a 256 MiB request and a 1,024 MiB limit, for the seed's encode.
+- **`media`** has two workloads. `media`: 1 copy, 256 / 256 MiB, `Media__Role: Api`, `callers.workloads: [gateway]`, secrets from `media-db`, `media-client` and `media-s3`, the storage addresses from `env.s3Url` and `env.s3PublicUrl`. `media-worker`: `service: false`, 1 copy, 512 / 1,536 MiB (256 / 1,536 since 2027-01-02, ADR 0035) with a CPU limit, `Media__Role: Worker`, secrets from `media-worker-db` and `media-s3`, and a writable `emptyDir` with a size limit at `ProcessingOptions.WorkDirectory`. The migration runs the worker's image with `[migrate, seed]`, a 256 MiB request and a 1,024 MiB limit, for the seed's encode.
 - **`delivery`** has two workloads. `delivery`: 2 copies, 256 / 256 MiB, `Delivery__Role: Api`, `clients` postgres, kafka and redis, `callers.workloads: [gateway]`, `autoscaling.mode: none` until Task 11. `delivery-courier`: `service: false`, 1 copy, 160 / 160 MiB, `Delivery__Role: Courier`, the secret `delivery-courier-db`. `values-e2e.yaml`: the trip's two times of `compose.e2e.yaml`.
 - **`kind-e2e`:** the composite action with `values: e2e`; the fixtures made with the worker image's FFmpeg; `npx playwright test` against `https://localhost:8443`; on failure, the report and every pod's log as artifacts. Compose's `e2e` job stays as it is until Task 12.
 

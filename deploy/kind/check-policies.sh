@@ -108,13 +108,15 @@ while read -r caller callee verdict; do
     echo "check-path-$n ${caller%%/*} $labels $callee $verdict $caller" >> "$work/lines.txt"
 done < "$kind_dir/paths.txt"
 
-# Each probe asks 16 MiB of requests. All 67 of newstore's at once asked 1,072 MiB: at rest newstore's quota keeps 1,024
-# free (5,280 less 4,256, check-budget.sh), so it refuses the 65th; by arithmetic the workers, with Community's copy,
-# are also 119 short (953 MiB left, ADR 0039's note of 2027-01-02). So they start in batches of at most 32 (512 MiB):
-# every line is still probed, and a batch's pods are deleted before the next starts. An autoscaler's extra copy takes
-# 256 or 320 MiB of the same headroom: with orders at 3 the quota refused a probe (run 50868801686). An HPA can add a
-# copy for a service's start alone, with no load, and keeps it for its 300 s window. So the probes start only when every
-# autoscaler is back at its minimum, as k6.sh's Job does (ADR 0035).
+# Each probe asks 16 MiB of requests, and all 67 of newstore's at once ask 1,072 MiB. With Community's copy newstore's
+# quota kept 1,024 free at rest and would have refused the 65th, and the workers were 119 short (953 MiB left, ADR
+# 0039's note of 2027-01-02). So they start in batches of at most 32 (512 MiB): every line is still probed, and a
+# batch's pods are deleted before the next starts. Since media-worker's request went from 512 to 256 MiB the quota
+# keeps 1,120 free at rest (5,120 less 4,000, check-budget.sh): all 67 at once would leave 48 MiB of it, less than one
+# extra copy, and a batch leaves 608. An autoscaler's extra copy takes 256 or 320 MiB of the same headroom: with orders
+# at 3 the quota refused a probe (run 50868801686). An HPA can add a copy for a service's start alone, with no load, and
+# keeps it for its 300 s window. So the probes start only when every autoscaler is back at its minimum, as k6.sh's Job
+# does (ADR 0035).
 batch_size=32
 wait_for_autoscalers_at_minimum 420 \
     || { echo "the probes need room in newstore's quota, which the autoscalers' extra copies still hold" >&2; exit 1; }
