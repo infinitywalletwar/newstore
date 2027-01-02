@@ -89,8 +89,10 @@ public static class VideoQueries
                 .OrderByDescending(r => r.Stats!.ViewsLast7Days).ThenByDescending(r => r.Stats!.VideoId),
             // A video nobody has reviewed has no average and is not listed. The partial index ix_video_stats_rating is built on the
             // average as EF writes it (rating_sum::double precision / rating_count::double precision) and on rows with
-            // rating_count > 0, and hands the rows over in this order (RatingSortTests). It matches only while the 0 stays a
-            // constant in the SQL, which a literal here is and a variable would not be, and while the keys stay as they are.
+            // rating_count > 0, and hands the rows over in this order while the keys stay as they are (RatingSortTests). The
+            // planner uses a partial index only when it sees, while planning, that the WHERE implies rating_count > 0. EF sends
+            // this literal as a literal, so that holds under any plan. A variable would be a parameter, whose value a custom plan
+            // sees and a generic plan (a prepared statement reused) does not, so keep the literal.
             VideoSort.Rating => rows.Where(r => r.Stats != null && r.Stats.RatingCount > 0)
                 .OrderByDescending(r => (double)r.Stats!.RatingSum / r.Stats!.RatingCount)
                 .ThenByDescending(r => r.Stats!.RatingCount).ThenByDescending(r => r.Stats!.VideoId),
