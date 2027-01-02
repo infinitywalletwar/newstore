@@ -219,8 +219,13 @@ jobs:
       - name: Every metric metrics-may-be-absent.txt lists until a view is reported is in Prometheus
         # The list lets check-dashboards.sh pass in the browser jobs, where nobody plays a video for 10 s; social.js reported views
         # here, so each such name must exist, or the list hides a misspelt one. Retried for up to 2 minutes, as the check above.
+        # A list with no such line fails too: otherwise the step would pass having checked nothing.
         run: |
           listed="$(sed -n 's/[[:space:]]*#[[:space:]]*only after a view was reported.*$//p' deploy/compose/grafana/metrics-may-be-absent.txt)"
+          if [ -z "$listed" ]; then
+            echo "metrics-may-be-absent.txt lists no name 'only after a view was reported'" >&2
+            exit 1
+          fi
           for attempt in $(seq 1 60); do
             curl -fsS http://localhost:9090/api/v1/label/__name__/values | jq -r '.data[]' > names.txt
             missing="$(grep -Fxv -f names.txt <<< "$listed" || true)"
@@ -244,13 +249,14 @@ jobs:
       - name: With Community stopped, watching and buying still answer, and Community's routes fail fast
         # tests/smoke/community-down.sh, through Nginx and the gateway: Catalog's list, the video with the likes read before the
         # stop, its editions, front-door.sh and routing.sh; the view call answers a 5xx within 5 s. Then Community starts again
-        # and this step waits for its health check; the next step checks it is healthy.
+        # and this step waits for its health check; the next step checks it is healthy. The wait ends after 120 s, longer than
+        # the health check's own worst case in compose.yaml (a 10 s start period, then 10 tries 5 s apart of up to 5 s each).
         run: |
           video=00000000-0000-7000-8001-000000000011
           likes="$(curl -fsS --cacert localhost.crt "https://localhost:8443/api/videos?ids=$video" | jq -er '.items[0].likes')"
           docker compose -f compose.yaml -f compose.load.yaml stop community
           LIKES="$likes" tests/smoke/community-down.sh https://localhost:8443 localhost.crt
-          docker compose -f compose.yaml -f compose.load.yaml up --detach --wait --no-deps community
+          docker compose -f compose.yaml -f compose.load.yaml up --detach --wait --wait-timeout 120 --no-deps community
       - name: The worker's FFmpeg is the one ADR 0018 measured, with libx264
         run: |
           version="$(docker compose -f compose.yaml -f compose.load.yaml exec -T media-worker ffmpeg -version)"
@@ -613,14 +619,14 @@ jobs:
         timeout-minutes: 8
         run: deploy/kind/k6-front-door.sh social.js -e USERS=250
       - name: The last copy sells once with two copies of Orders and Inventory, from a pod
-        # The same script, buyers and rate as the step above, with the Job's own 200 steady VUs (deploy/kind/k6-job.yaml),
+        # The same script, buyers and rate as the last copy's front-door step, with the Job's own 200 steady VUs (deploy/kind/k6-job.yaml),
         # inside the cluster: the Job's quota share and the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
-        # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the step above.
+        # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the last copy's front-door step.
         # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
         # headroom as the autoscalers' extra copies (ADR 0035).
         # It blocks everywhere but on an AWS-hosted runner (the owner, 2026-12-21; ADR 0036): there the pod network
-        # between the gateway and this pod stalls in the burst and fails its correctness (#261), while the front door's
-        # run above has already gated correctness and latency on the same runner. The cloud is the one the job log's
+        # between the gateway and this pod stalls in the burst and fails its correctness (#261), while the last copy's
+        # front-door run has already gated correctness and latency on the same runner. The cloud is the one the job log's
         # set-up step prints, read from the runner's .setup_info; a cloud that is unknown or cannot be read blocks.
         run: |
           . deploy/kind/lib.sh
