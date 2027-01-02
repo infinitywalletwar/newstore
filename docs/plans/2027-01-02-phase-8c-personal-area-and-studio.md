@@ -36,7 +36,7 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 | 16 | `/studio/videos/:id` without `tab` opens Editions, as today; Details, Analytics and Comments are `?tab=` | WC3 |
 | 17 | The web tasks of 8c are a chain, so each adds its own calls to `web/src/api/*` and `web/mock/*`, as in 8b: the files have one editor at a time | WC1 to WC4 |
 | 18 | The browser specs upload a 20-second clip of their own: the seeded sample plays 10 s, too short for "more than 10 seconds" | EC |
-| 19 | Shared documents change twice in the stage: C8 (`docs/architecture.md`, the README's events diagram and Services table, `docs/requirements.md`, `docs/decisions.md`) and EC (the status sentence) | C8, EC |
+| 19 | Shared documents change twice in the stage: C8 (`docs/architecture.md`, the README's events diagram and Services table, `docs/requirements.md`, `docs/decisions.md`) and EC (the status sentence, S-4) | C8, EC |
 | 20 | V-5 (#19) and A-2 (#18) stay with Phase 7. E-4 (#20) stays open unless the owner closes it when WC4's Sales page merges | C4a, C4b, WC4 |
 | 21 | History and Watch later hold at most 1,000 entries for a user, the subscriptions' number (`Subscriptions/SubscriptionWriter.cs:19`): history drops its oldest, Watch later refuses the next with 409 `watch-later-limit` | C1 |
 
@@ -612,7 +612,7 @@ Issue #ISSUE-EC. Branch `phase-8/library-and-studio-proofs`. Lane E. Size M. Aft
 
 **Files:**
 - Create: `tests/e2e/library.spec.ts`, `tests/e2e/studio.spec.ts`
-- Modify: `tests/e2e/helpers.ts`, `playwright.config.ts:19-24` (both specs join the `chrome` project: they play a video), `tests/e2e/README.md` (the specs table); `.github/workflows/ci.yml:857-865` and `.github/workflows/nightly.yml:155-164` (the 20-second clip); `web/ARCHITECTURE.md` (the ids the specs use are marked **e2e**); `docs/phases.md` ("Where each phase stands"), `README.md` ("Where it stands")
+- Modify: `tests/e2e/helpers.ts`, `playwright.config.ts:19-24` (both specs join the `chrome` project: they play a video), `tests/e2e/README.md` (the specs table); `.github/workflows/ci.yml:857-865` and `.github/workflows/nightly.yml:155-164` (the 20-second clip); `web/ARCHITECTURE.md` (the ids the specs use are marked **e2e**); `docs/phases.md` ("Where each phase stands"), `README.md` ("Where it stands"), `docs/requirements.md` (S-4)
 
 **Interfaces:**
 - **Consumes, ids,** beside those the steps name: `search`, `player`, `subscribe`, `edition`, `buy`, `pay`, `copy-number`, `studio-link`, `new-video-title`, `create-video`, `studio-row`, `upload-file`, `upload-status`, `manage-link`, `new-edition`, `edition-format`, `edition-price-input`, `edition-copies-input`, `save-edition`; of 8c: `history`, `watch-later`, `order-row-status`, `order-row-copy`, `manage-tab`, `remove-video`, `confirm-remove-video`; of 8a and 8b: `nav-subscriptions`, `feed`, `notifications`.
@@ -638,7 +638,7 @@ Both workflows make `long.mp4` (name its 20 seconds in the pull request's first 
 
 - [ ] **Step 4: Documents, pull request**
 
-`docs/phases.md` and the README say 8c is built and waits for the owner's checks. Walkthrough: this plan's dependency diagram with the proof that covers each task; the "private video" check as a table of where it looked (notifications: a private video's only to its creator), with a row for what it leaves out: the stream's and the thumbnail's addresses, which stay readable until Phase 6's task (Media denies or moves the prefix; signed addresses). Interview questions: "How do you prove that something appears nowhere?"; "Which of these checks belong in a browser test, and which lower down?"
+`docs/phases.md` and the README say 8c is built and waits for the owner's checks. S-4 in `docs/requirements.md` loses 8b's "from Phase 8c": the studio has the comments switch (WC3 part 3) and Settings the name (WC1 part 4). Walkthrough: this plan's dependency diagram with the proof that covers each task; the "private video" check as a table of where it looked (notifications: a private video's only to its creator), with a row for what it leaves out: the stream's and the thumbnail's addresses, which stay readable until Phase 6's task (Media denies or moves the prefix; signed addresses). Interview questions: "How do you prove that something appears nowhere?"; "Which of these checks belong in a browser test, and which lower down?"
 
 ---
 
