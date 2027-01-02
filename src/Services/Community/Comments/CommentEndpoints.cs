@@ -200,7 +200,7 @@ public static class CommentEndpoints
         CommentCursor? after = null;
         if (!string.IsNullOrEmpty(cursor) && !CommentCursor.TryParse(cursor, out after))
         {
-            errors["cursor"] = ["cursor is not one a comment list made."];
+            errors["cursor"] = ["cursor is not one this service made."];
         }
 
         int? take = limit is null ? CommentQueries.DefaultLimit
