@@ -18,7 +18,7 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 
 | # | Decision | Task |
 |---|---|---|
-| 1 | A task is one issue, as in 8b's plan. One that cannot fit size M is two to five pull requests ("parts"): C1 (2), C3 (2), C5 (3), C6 (2), WC1 (5), WC2 (2), WC3 (3), WC4 (3). 14 tasks, 28 pull requests against the outline's 14. M is about 500 changed lines of production code, tests not counted: the main session's ruling of 2027-01-02 from 8a's record, which the owner confirms by merging this plan | those eight |
+| 1 | A task is one issue. One too large for a pull request is two to five ("parts"): C1 (2), C3 (2), C5 (3), C6 (2), WC1 (5), WC2 (2), WC3 (3), WC4 (3). 14 tasks, 28 pull requests against the outline's 14. No pull request passes about 500 changed lines of production code. Tests are not counted toward the bound; the pull request states both numbers in its first lines. Migrations, lock files and dashboard JSON are not counted. This is the main session's ruling of 2027-01-02 from 8a's record, which the owner confirms by merging this plan | those eight |
 | 2 | Catalog gets two rules. **Listed** (Published and Public) decides every list, search, related list and suggestion. **Reachable** (Published and not Private) decides a video's own address and a lookup by `ids`. A private video's public address is a 404 for everyone, its creator included; the creator reads and plays it in the studio. A private or removed video's stream and thumbnail stay readable at their addresses for whoever kept them; the later task is Phase 6's: "Media denies or moves a non-public video's prefix; with the cloud's CDN, signed addresses" | C3, WC3 |
 | 3 | A video that stops being listed leaves every list at once on every copy of Catalog: a channel's page checks its cached cards against the database. Its own page may be served from another copy's cache for up to 60 s (ADR 0009) | C3 |
 | 4 | An unlisted video behaves as on a video site: the main session's ruling of 2027-01-02, which the owner confirms by merging this plan. It takes views, likes, comments, reviews, history and Watch later as a public one does, its views count in its creator's analytics, and a user's own History, Watch later and Liked keep it. It is in no public list, search, related list, suggestion, feed or notification. So Community gets a second rule, `Video.IsReachable`, and C3 part 2 changes code 8a and 8b built: `Videos/Video.cs`, `Reactions/ReactionWriter.cs`, `ReactionEndpoints.cs`, `Views/ViewFlush.cs`, and 8b's `Comments/`, `Reviews/` and `Reports/` | C3, C1 |
@@ -92,12 +92,12 @@ What the design implies and its own tests would not catch, most likely first.
 |---|---|---|
 | M (Community) | C3 part 2, C1 part 1, C1 part 2, C6 part 1, C6 part 2, C7, C5 part 3 | 8b's Community parts have merged (B1 to B7; B8 and B9 merged or dropped). C3 part 2 also waits for C3 part 1 |
 | C (Catalog) | C3 part 1, C4a, C5 part 2 | 8b's Catalog pull request (B3 part 2 with B4 part 3) has merged, and 8a's A10 has merged or was dropped |
-| O (Orders, Inventory, Media) | C2; C4b; C5 part 1 | C2: now. C4b and C5 part 1 need nothing of Phase 8 either and come later by choice: C4b after C4a, C5 part 1 last. They overlap in writing, not in running tests |
+| O (Orders, Inventory, Media) | C2; C4b; C5 part 1 | C2: now. C4b and C5 part 1 need nothing of Phase 8 either and are later by choice: C4b after C4a, C5 part 1 last. They overlap in writing, not in running tests |
 | G (gateway) | C8 | C1 to C4b, C6 and 8b's B10 (the same files) have merged; C5 and C7 have merged or were put off |
 | W (web) | WC1 parts 1 to 5, WC2 parts 1 and 2, WC3 parts 1 to 3, WC4 parts 1 to 3 | 8b's lane W has finished: WB1 to WB3, and B8 part 2 and B9 part 2 merged or dropped. Built against the mock API, so it does not wait for the backend, except WC3 part 1, which waits for C3 part 2 |
 | E (tests) | EC | C8, WC1 to WC4, 8a's A2 and EA and 8b's EB have merged |
 
-One implementer runs Docker-backed tests at a time (the owner's rule of 2027-01-02); a web implementer runs beside it. Browser tests run in CI only. C5 and C7 can wait: they run last in their lanes, and the stage is done without them.
+One implementer runs Docker-backed tests at a time (the owner's rule of 2027-01-02); a web implementer runs beside it. C5 and C7 can wait: the stage is done without them.
 
 ## File structure
 
@@ -126,7 +126,7 @@ Issue #ISSUE-C1. Lane M. **Two pull requests:** part 1, history (`phase-8/histor
 
   | Call | Answer |
   |---|---|
-  | `PUT /me/history/{videoId}` with `{"positionSeconds":75}` | 204. One entry per user and video: it is created or replaced, and `watched_at` is set. In this order: 400 `validation` at `positionSeconds` unless a whole number from 0 to 86,400 (1.5 or text too: never the framework's bare 400); 404 `video-not-public` unless reachable; while history is paused, 204 and nothing is stored. Entries past the user's newest 1,000 are deleted in the same transaction |
+  | `PUT /me/history/{videoId}` with `{"positionSeconds":75}` | 204. One entry per user and video: it is created or replaced, and `watched_at` is set. In this order: 400 `validation` at `positionSeconds` unless a whole number from 0 to 86,400 (1.5, text or no value is that same problem); 404 `video-not-public` unless reachable; while history is paused, 204 and nothing is stored. Entries past the user's newest 1,000 are deleted in the same transaction |
   | `GET /me/history` | items `{"videoId","positionSeconds","watchedAt"}`, newest `watched_at` first, then `video_id` |
   | `DELETE /me/history/{videoId}` | 204, also without an entry |
   | `DELETE /me/history` | 204: every entry of the caller is gone |
@@ -441,7 +441,7 @@ Commit: `feat(gateway): the routes of the personal area and the studio`.
 
 - [ ] **Step 3: Documents, pull request**
 
-Read this plan's "What this plan decided" first. `docs/architecture.md`: the rows of the services 8c changed say what it built, the rate limits name the Watch later writes and `image`, and the Community section loses "planned" where it is built. The README: Inventory reads `catalog.snapshots` in the events diagram, and the short Services table names what Orders, Media and Community own now. `docs/requirements.md`: V-7 says what "unlisted" and "private" mean (decisions 2 and 4), and L-5 names the copy (decision 10). `docs/decisions.md`: this plan's decisions that the owner confirmed by merging it, a line each. Name only what has merged. First lines: `social` now counts the two Watch later writes; the new policy `image`, 10 a minute (the main session's ruling of 2027-01-02). Walkthrough: the route table by service as a flowchart. Interview questions: "Which of these routes would you rate-limit, and by what key?"; "Why does the gateway hold no rule about who may see a video?"
+Read this plan's "What this plan decided" first. `docs/architecture.md`: the rows of the services 8c changed say what it built, the rate limits name the Watch later writes and `image`, and the Community section loses "planned" where it is built. The README: Inventory reads `catalog.snapshots` in the events diagram, and the short Services table names what Orders, Media and Community own now. `docs/requirements.md`: V-7 says what "unlisted" and "private" mean (decisions 2 and 4), and L-5 names the copy (decision 10). `docs/decisions.md`: this plan's decisions that the owner confirmed by merging it, a line each. Name only what has merged. First lines: `social` now counts the two Watch later writes; the new policy `image`, 10 a minute (the ruling of 2027-01-02). Walkthrough: the route table by service as a flowchart. Interview questions: "Which of these routes would you rate-limit, and by what key?"; "Why does the gateway hold no rule about who may see a video?"
 
 ---
 
@@ -472,7 +472,7 @@ Issue #ISSUE-WC1. Lane W. **Five pull requests:** part 1, the watch page (`phase
   - The player reports the position **every 15 seconds** of the clock while it plays (at double speed too), on pause and at the end, for a signed-in viewer whose `/me` answered; one call at a time; a failure shows nothing.
   - The video starts from the saved position when it is **more than 10 seconds and less than 95 %** of the video's length (Catalog's `durationSeconds`); `resume-note` says from where, and `resume-restart` goes to the start. A position that arrives after the viewer has played past the first second is ignored. The player never waits for `/me`.
   - Save is optimistic, as a like is (`web/src/social/use-optimistic-write.ts`: its calls go out one at a time), and off with the other social controls when `/me` failed.
-  - `share` copies the video's address, `/videos/{id}` on the page's origin, and `share-copied` says so; with `share-at-time` ticked it ends in `?t=` and the current whole second. Opened with `?t=`, a whole number below `durationSeconds`, the video starts there through the start position this part adds, not at the saved position, and shows no `resume-note`.
+  - `share` copies the video's address, `/videos/{id}` on the page's origin, and `share-copied` says so; with `share-at-time` ticked it ends in `?t=` and the current whole second. A page opened with `?t=`, a whole number below `durationSeconds`, starts there, not at the saved position, and shows no `resume-note`.
   - A list that fails shows its own notice with Try again in the list's place, never the route's error page. Orders is Orders': it shows with Community down. `VideoList` avoids a fault the feed still has (8a's ledger; `web/src/pages/feed/Feed.tsx:52`): when Catalog left out every id of a page, it asks for the next page instead of showing an empty list over Load more.
   - The left menu gains a group labelled "You", without an id, with History, Watch later, Liked and Orders beside My copies; the phone's bar gets one entry, `nav-you`, to `/me`, hidden from `md` up.
   - The overview shows up to 4 history cards and a tile each for Watch later, Liked, My copies, Orders, Subscriptions and Notifications, with a count only where a read has one.
@@ -630,11 +630,11 @@ Two browser contexts. A new buyer subscribes to `orbital-kitchen`. The creator r
 
 Then the creator sets `row-visibility` to Unlisted: within 30 s the buyer's search has no `video-card` with the title, and neither have the channel's page and Subscriptions, while the video's page takes a `like` and History and Watch later keep the card.
 
-Then the creator sets it to Private, and for the buyer, polled for up to 30 s: the search, the channel's page, Subscriptions, History and Watch later have no card with the title; no `notification` has the title; `GET /api/videos?ids=<id>` has no item. `GET /api/videos/<id>` is polled for up to 70 s until it is a 404, and the spec says why: another copy of Catalog may answer from its cache for 60 s, and the cluster runs two. Last, the creator removes the video on its Details tab: its editions answer 410 at once, and `GET /api/videos/<id>` within 70 s.
+Then the creator sets it to Private, and for the buyer, polled for up to 30 s: the search, the channel's page, Subscriptions, History and Watch later have no card with the title; no `notification` has the title; `GET /api/videos?ids=<id>` has no item. `GET /api/videos/<id>` is polled for up to 70 s until it is a 404, and the spec says why: another copy of Catalog may answer from its cache for 60 s (ADR 0009), and the cluster runs two. Last, the creator removes the video on its Details tab: its editions answer 410 at once, and `GET /api/videos/<id>` within 70 s.
 
 - [ ] **Step 3: The workflows**
 
-Both workflows make `long.mp4` (name its 20 seconds in the pull request's first lines). The nightly pass with Community stopped keeps to the four old specs (8a's EA): these two need Community. Commit, then **stop** with NEEDS_CONTEXT: "EC needs the `kind-e2e` run of this branch". From the next dispatch, write into the pull request: `kind-e2e`'s minutes on `main` and on this branch, and each new spec's time. If the job no longer fits its 60 minutes, **stop**: the limit is the owner's. If the resume fails in Chrome, apply WC1's fallback in this branch (set `currentTime` on the element's `loadedmetadata`) and say so.
+Both workflows make `long.mp4` (name its 20 seconds in the pull request's first lines). The nightly pass with Community stopped keeps to the four old specs: these two need Community. Commit, then **stop** with NEEDS_CONTEXT: "EC needs the `kind-e2e` run of this branch". From the next dispatch, write into the pull request: `kind-e2e`'s minutes on `main` and on this branch, and each new spec's time. If the job no longer fits its 60 minutes, **stop**: the limit is the owner's. If the resume fails in Chrome, apply WC1's fallback in this branch (set `currentTime` on the element's `loadedmetadata`) and say so.
 
 - [ ] **Step 4: Documents, pull request**
 
