@@ -185,7 +185,7 @@ The cluster needs the owner's Compose stack stopped. If the project `newstore` i
 Write into the pull request the measurements and these options, each with its arithmetic from `check-budget.sh`:
 1. **Two replicas:** the new requests quota and limits quota for `newstore`, the pool size, and either a new `maxConnections` or the named pools that shrink to stay inside 250.
 2. **One replica with a small pool on kind, two on AWS** (the design's fallback), as `replicas: 1` in `values.yaml` with a comment and the count as a value for Phase 6; what that costs (no second copy of Community in the rollout and two-host proofs on kind).
-3. Whether the fence is touched. This plan expects not: the fence caps nodes, and `AGENTS.md` says never to raise a node's share.
+3. Whether the fence is touched. This plan expects not: the fence caps nodes, and `.claude/rules/cluster.md` says never to raise a node's share.
 
 **Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`.claude/rules/cluster.md`, "The memory rule", and the Constraints in `docs/requirements.md`) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
 
@@ -736,7 +736,7 @@ Issue #289. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to
 
 **Files:**
 - Create: `tests/e2e/social.spec.ts`, `tests/load/social.js`, `tests/smoke/community-down.sh`, `deploy/helm/services/community/values-load.yaml`
-- Modify: `tests/e2e/playwright.config.ts:20-23` (`social.spec.ts` joins the `chrome` project: it plays a video), `tests/load/keycloak.js:49-72`, `compose.load.yaml`, `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/compose/grafana/dashboards/checkout.json` (a row "Community"), `deploy/compose/grafana/metrics-may-be-absent.txt`, `tests/load/README.md`, `AGENTS.md` (Commands), `README.md` (the status line)
+- Modify: `tests/e2e/playwright.config.ts:20-23` (`social.spec.ts` joins the `chrome` project: it plays a video), `tests/load/keycloak.js:49-72`, `compose.load.yaml`, `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/compose/grafana/dashboards/checkout.json` (a row "Community"), `deploy/compose/grafana/metrics-may-be-absent.txt`, `tests/load/README.md`, `tests/e2e/README.md` and `docs/commands.md` (the commands), `README.md` (the status line)
 
 **Interfaces:**
 - **Consumes, ids:** `sign-in`, `user-name`, `search`, `video-card`, `quality`, `like`, `like-count`, `subscribe`, `nav-subscriptions`, `feed`. **Calls:** `PUT /api/videos/{id}/reaction` with `{"value":"like"}` (204), `POST /api/videos/{id}/views` (202), `GET /api/videos?ids=<id>` (a page whose card has `likes` and `views`). The seeded video `00000000-0000-7000-8001-000000000011`, "Sourdough in Zero Gravity", of the channel `orbital-kitchen`.

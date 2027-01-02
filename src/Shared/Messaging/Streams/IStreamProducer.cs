@@ -1,7 +1,7 @@
 namespace NewStore.Messaging;
 
 /// <summary>
-/// Produces a stream message straight to Kafka, without the outbox (AGENTS.md, Streams; ADR 0022). Use it only for a
+/// Produces a stream message straight to Kafka, without the outbox (.claude/rules/messaging.md, Streams; ADR 0022). Use it only for a
 /// high-frequency message that the next one replaces and that the producer can make again from its own state.
 /// </summary>
 public interface IStreamProducer

@@ -12,7 +12,7 @@
 # so the buyers and the rates are the same, but not the Job's own STEADY_VUS: here the steady load's VUs follow P99_MS,
 # which CI passes here only (k6_front_door_env in lib.sh). Its Secret's values (the Keycloak admin) come from the
 # cluster. Only the addresses change to the ones the runner reaches: the gateway through the front door, Keycloak
-# through the Gateway on 8180, FakePay on its node port 8105 (AGENTS.md, "Cluster"). kind's latency gate runs here (the
+# through the Gateway on 8180, FakePay on its node port 8105 (deploy/kind/README.md, "Reach it"). kind's latency gate runs here (the
 # steady load's bound; the burst's p99 is measured, not gated), because on GitHub's AWS-hosted runners the pod network
 # between the gateway and the Job's pod stalls for about a minute in the burst (ADR 0036).
 #

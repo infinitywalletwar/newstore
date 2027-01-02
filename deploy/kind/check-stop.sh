@@ -5,7 +5,7 @@
 #
 # Usage: deploy/kind/check-stop.sh <namespace> <deployment> [<pod>]   (CI's kind-smoke runs it for the courier and the
 # worker; check-consumer-stop.sh names the pod, because it watches that pod's consumer group while it stops)
-# A takeover in the middle of work (a trip, an encode) is proved by the two-hosts tests, not here (AGENTS.md, "Cluster").
+# A takeover in the middle of work (a trip, an encode) is proved by the two-hosts tests, not here (.claude/rules/dotnet.md, "Two copies").
 set -euo pipefail
 
 namespace="${1:?usage: check-stop.sh <namespace> <deployment> [<pod>]}"

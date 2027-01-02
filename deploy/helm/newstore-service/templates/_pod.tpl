@@ -14,7 +14,7 @@ The workload's emptyDirs (a writable place besides /tmp, with a size limit) are 
 serviceAccountName: {{ .serviceAccount }}
 automountServiceAccountToken: false
 # dotnet must not be PID 1: on arm64 a .NET 10 process that is PID 1 spins instead of exiting after a crash
-# (AGENTS.md, "Local stack"). With one process namespace for the pod, the pod's pause process is PID 1, as tini is in
+# (.claude/rules/local-stack.md). With one process namespace for the pod, the pod's pause process is PID 1, as tini is in
 # Compose (init: true).
 shareProcessNamespace: true
 {{- if .serving }}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a secret value is in git: in a values file, in a ConfigMap a chart of ours renders, or as a Secret with
-# data that a chart of ours renders (every install of lib.sh's our_installs) (AGENTS.md, "Cluster": a chart names the Secret it reads and never holds a value).
+# data that a chart of ours renders (every install of lib.sh's our_installs) (.claude/rules/cluster.md, "Secrets": a chart names the Secret it reads and never holds a value).
 #
 # Usage: deploy/helm/tests/check-secrets.sh [values file …]   (needs helm, jq and ruby; no cluster)
 #        With arguments it checks those values files only, e.g. a copy with a planted password.

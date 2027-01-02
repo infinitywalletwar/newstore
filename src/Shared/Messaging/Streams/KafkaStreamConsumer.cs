@@ -20,7 +20,7 @@ namespace NewStore.Messaging.Streams;
 /// to <see cref="IStreamHandler{TMessage}"/>, and then commits each partition's highest offset + 1.
 /// There is no inbox and no dead-letter topic: a message of another type or one that does not deserialise is skipped and
 /// logged, and a batch whose handler throws is read again after a pause, without a limit. A re-read is harmless because
-/// the handler is idempotent by a natural key (AGENTS.md, Streams).
+/// the handler is idempotent by a natural key (.claude/rules/messaging.md, Streams).
 /// </summary>
 internal sealed class KafkaStreamConsumer<TMessage>(
     string topic,

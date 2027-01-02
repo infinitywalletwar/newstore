@@ -1,6 +1,6 @@
 # Start or resume a phase
 
-This is the checklist for starting a newstore phase in a fresh Claude Code session, or picking one up where it stopped. It gives the order and who does what. The steps of each task are in that phase's plan in [`plans/`](plans/). The rules every task follows are in [`AGENTS.md`](../AGENTS.md).
+This is the checklist for starting a newstore phase in a fresh Claude Code session, or picking one up where it stopped. It gives the order and who does what. The steps of each task are in that phase's plan in [`plans/`](plans/). The rules every task follows start in [`AGENTS.md`](../AGENTS.md): its last section names the rules file of each area and the how-to documents.
 
 | Phase | Plan | Sprint note |
 |---|---|---|
@@ -27,9 +27,9 @@ This is the checklist for starting a newstore phase in a fresh Claude Code sessi
 | gh account and scopes | `gh auth status` | account `infinitywalletwar`, with `project`, `repo` and `workflow` among the scopes |
 | Tools | `command -v jq curl nc` | three paths |
 | Node, for the web app (from Phase 1b) | `node --version` | `v26.12.1` or later: `web/package.json` asks for `>=26.12.1`, the version CI uses |
-| FFmpeg, for Media's tests (from Phase 2) | `ffmpeg -version` | a first line starting with `ffmpeg version`; install it with `brew install ffmpeg` |
+| FFmpeg, for Media's tests (from Phase 2) | `ffmpeg -version` | a first line starting with `ffmpeg version`; the owner installs it with `brew install ffmpeg` |
 | kind, Helm and kubectl (from Phase 5) | `kind version`, `helm version --short`, `kubectl version --client` | `kind v0.33.0`, `v4.3.2`, and a client `v1.33.9`. Nothing else is installed for Phase 5: any other tool runs in a container. |
-| Room for the cluster (from Phase 5) | `docker compose ls` and `docker ps` | The Compose project `newstore` is not running: the cluster uses the same ports and the same memory. Other projects' containers (`sql-labs`, `azure-local`) stay as they are. |
+| Room for the cluster (from Phase 5) | `docker compose ls` and `docker ps` | The Compose project `newstore` is not running: the cluster uses the same ports and the same memory. Other projects' containers stay as they are (`AGENTS.md`, "The owner's standing rules", names them). |
 
 If gh is missing a scope, Claude runs `gh auth refresh -h github.com -s <scope>` in the background and passes on the one-time code it prints. Approve the code at https://github.com/login/device while the browser is signed in as `infinitywalletwar`. Typing `! gh auth refresh` in the prompt fails, because the command needs an interactive terminal.
 
@@ -63,7 +63,7 @@ Continue Phase 5 of newstore from where we stopped.
 |---|---|---|
 | The plan | Writes the phase's plan and opens a pull request for it. | Read it, ask about anything unclear, and merge it. |
 | Each task | Builds it on its own branch, keeps its card on the board current, and opens a pull request with the walkthrough. | Read the pull request, ask about anything unclear, run it if you like, and merge it once CI is green. For the hard parts, make the small change the walkthrough suggests. |
-| Parallel tasks | Runs them at the same time in separate worktrees. Only one of them may start the Compose stack on the Mac; the plan says which. In Phase 5 the same holds for the kind cluster: one task at a time uses it, and the others check their work in CI. | Expect several pull requests at once. Merge them one at a time; Claude merges `main` into the others after each. |
+| Parallel tasks | Runs them at the same time in separate worktrees. Only one of them may start the Compose stack on the Mac; the plan says which. In Phase 5 the same holds for the kind cluster: one task at a time uses it, and the others check their work in CI. Both rules are in `AGENTS.md`, "On the Mac". | Expect several pull requests at once. Merge them one at a time; Claude merges `main` into the others after each. |
 | End of phase | Gives a five-question mock interview on the phase's topics, then runs its own retro on how the agent worked. | Answer in your own words, then fill in Review and Retro in the sprint note. |
 
 Serial tasks start only after you merge the previous one. A phase is done when the checks in the plan's last section, "… is done when", all pass.
@@ -81,7 +81,7 @@ The working files live in `example/newstore/.superpowers/sdd/<plan name>/`. Git 
 | `~/.claude/scripts/agent-usage` | What each agent run spent: requests, tokens, how much came from the cache, the cost at API prices, and the largest tool outputs. It works while the agent is still running. When a task finishes, Claude adds its one-line summary (`--line`) to `progress.md`. |
 | The plan's checkboxes, the pull requests and the board | The record that stays after the folder is deleted. |
 
-At the end of the phase, `agent-usage --type code-writer` lists every run. Read it next to the review findings in `progress.md` to decide what to change in `code-writer.md` or `AGENTS.md` before the next phase, and record the changes in the sprint retro.
+At the end of the phase, `agent-usage --type code-writer` lists every run. Read it next to the review findings in `progress.md` to decide what to change in `code-writer.md`, `AGENTS.md` or a rules file in `.claude/rules/` before the next phase, and record the changes in the sprint retro.
 
 ## Pick up where we stopped
 

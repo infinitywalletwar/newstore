@@ -73,7 +73,7 @@ services:
       KC_HEALTH_ENABLED: "true"
       # The realm file is shared with the cluster, so each client's secret is a placeholder Keycloak fills from its
       # environment at import (https://www.keycloak.org/server/importExport, "Using environment variables in the realm
-      # configuration files"). Locally each secret is its client id (AGENTS.md).
+      # configuration files"). Locally each secret is its client id (.claude/rules/local-stack.md).
       GATEWAY_CLIENT_SECRET: gateway
       ORDERS_CLIENT_SECRET: orders
       INVENTORY_CLIENT_SECRET: inventory
@@ -186,7 +186,7 @@ services:
   # One-shot job: applies Catalog's migrations, seeds the sample catalog and exits (ADR 0005). The image's entrypoint is
   # `dotnet NewStore.Catalog.dll`, so `command` supplies the argument.
   # Every .NET service sets `init: true`: Docker runs a small init (tini) as PID 1, so a crash exits instead of hanging
-  # (AGENTS.md, "Local stack"; #136).
+  # (.claude/rules/local-stack.md; #136).
   catalog-migrate:
     build:
       context: .
