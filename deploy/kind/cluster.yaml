@@ -11,7 +11,7 @@
 # the Kubernetes docs), so each node reserves what is left of the VM after its share: up.sh sets system-reserved to the
 # VM's memory minus 1,536 MiB on the control plane node and minus 5,120 MiB on each worker. The pods' cgroup on a node
 # is capped at the same number; ADR 0028 has the measurement. Never raise a share and never remove a reservation
-# (AGENTS.md, "Cluster").
+# (.claude/rules/cluster.md, "The fence").
 #
 # The reservation is a kubelet flag in each node's kubeadm configuration, not a KubeletConfiguration patch: kind reads
 # a KubeletConfiguration "only from the first node, which will apply to all nodes", and the two shares differ.

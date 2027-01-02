@@ -55,7 +55,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- fail (printf "workloads.%s.autoscaling.mode is keda, so autoscaling.kafka needs consumerGroup, topic, lagThreshold, smallestTopic and smallestTopicPartitions: the trigger reads the first three, and max is checked against the last two." $name) }}
 {{- end }}
 {{- /* A consumer group gives each partition to one member, so a copy past the smallest topic's partition count gets
-none of that topic (AGENTS.md, "Cluster"; ADR 0035). */}}
+none of that topic (.claude/rules/cluster.md; ADR 0035). */}}
 {{- if and $kafka.smallestTopicPartitions (gt (int $scaling.max) (int $kafka.smallestTopicPartitions)) }}
 {{- fail (printf "workloads.%s.autoscaling.max (%d) is above the %d partitions of %s, the smallest topic it consumes: with more than %d copies, one gets no partition of it. Lower max to %d, or add partitions to the topic first." $name (int $scaling.max) (int $kafka.smallestTopicPartitions) (toString $kafka.smallestTopic) (int $kafka.smallestTopicPartitions) (int $kafka.smallestTopicPartitions)) }}
 {{- end }}

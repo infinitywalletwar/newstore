@@ -103,7 +103,7 @@ platform_pins() {
 k() { kubectl --context "kind-$cluster_name" "$@"; }
 h() { helm --kube-context "kind-$cluster_name" "$@"; }
 
-# Each node's share of the VM's memory for pods, in MiB (Global Constraints of the Phase 5 plan; AGENTS.md, "Cluster").
+# Each node's share of the VM's memory for pods, in MiB (Global Constraints of the Phase 5 plan; .claude/rules/cluster.md, "The fence").
 control_plane_share=1536
 worker_share=5120
 
@@ -399,7 +399,7 @@ check_tempo_memory() {
     fi
 }
 
-# Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "Cluster").
+# Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "On the Mac").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so
 # only a container Compose itself created counts: those also carry com.docker.compose.container-number.

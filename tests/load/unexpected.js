@@ -1,5 +1,5 @@
 // Prints a response a load test did not expect, so that a failure names its status and its component (#300): the
-// scenario, the request's name, the status, the X-Trace-Id the front door returns (AGENTS.md: the trace id is the
+// scenario, the request's name, the status, the X-Trace-Id the front door returns (.claude/rules/telemetry.md: the trace id is the
 // correlation id) and the first 300 characters of the body. Output only: every check, threshold and metric stays as it
 // was, and the caller's check still decides. Each function swallows its own errors, because it runs just before the
 // caller's check and an error would skip that check. Imported by last-copy.js and keycloak.js.

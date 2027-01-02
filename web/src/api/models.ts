@@ -252,7 +252,7 @@ export interface MyEdition {
   copiesHeld: number;
   /** Copies sold: reservations confirmed after the buyer's payment succeeded, each with its copy number. */
   copiesSold: number;
-  /** `copiesSold × price`, worked out by Inventory: the README's "test revenue" (ADR 0038). */
+  /** `copiesSold × price`, worked out by Inventory: "test revenue" in E-4, docs/requirements.md (ADR 0038). */
   revenue: number;
   state: MyEditionState;
   /** Inventory's PATCH would change the price and the copies: no copy was ever reserved and the sale runs (E-2). */

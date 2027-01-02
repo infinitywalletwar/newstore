@@ -41,9 +41,9 @@ services:
     command: ["run", "/scripts/last-copy.js", "-e", "BASE_URL=http://gateway:8080", "-e", "P99_MS=${P99_MS:-1000}", "-e", "BURST_P99_MS=${BURST_P99_MS:-3000}", "-e", "RESERVATION_TTL_SECONDS=${RESERVATION_TTL_SECONDS:-30}", "--summary-trend-stats=med,p(95),p(99),max"]
     environment:
       FAKEPAY_URL: http://fakepay:8080
-      # setup() creates the client `k6` and the buyers through the admin API, with Keycloak's local admin (AGENTS.md).
+      # setup() creates the client `k6` and the buyers through the admin API, with Keycloak's local admin (.claude/rules/local-stack.md).
       KEYCLOAK_URL: http://keycloak:8080
-      # The sample creator `orbital-kitchen` signs in to create the test editions; a sample user's password equals its username (AGENTS.md).
+      # The sample creator `orbital-kitchen` signs in to create the test editions; a sample user's password equals its username (.claude/rules/local-stack.md).
       CREATOR_PASSWORD: orbital-kitchen
       KEYCLOAK_ADMIN_USER: admin
       KEYCLOAK_ADMIN_PASSWORD: admin

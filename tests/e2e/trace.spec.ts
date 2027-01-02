@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { expect, test, type APIResponse } from '@playwright/test';
 import { buyDvd, registerBuyer, routeMapTiles } from './helpers';
 
-// Grafana answers without a sign-in, and its proxy reaches each store's own API by the data source's id (AGENTS.md, Commands).
+// Grafana answers without a sign-in, and its proxy reaches each store's own API by the data source's id (docs/local-stack.md, Grafana).
 const GRAFANA = 'http://localhost:3000';
 
 // The services of one DVD purchase's trace (each container's OTEL_SERVICE_NAME; Nginx's `otel_service_name`, its role, is front-door). Not catalog, media-worker or delivery-courier:

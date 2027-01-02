@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds up the memory the cluster's pods ask for and fails when it breaks the memory rule (AGENTS.md, "Cluster").
+# Adds up the memory the cluster's pods ask for and fails when it breaks the memory rule (.claude/rules/cluster.md, "The memory rule").
 #
 # Usage: deploy/helm/tests/check-budget.sh [values file …] [--objects manifest.yaml …]   (needs helm, jq and ruby)
 #        A values file is added to every render of a chart of ours, e.g. a copy with a planted request or a planted

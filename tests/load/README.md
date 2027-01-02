@@ -84,6 +84,8 @@ docker compose -f compose.yaml -f compose.load.yaml run --rm k6
 docker compose -f compose.yaml -f compose.load.yaml down -v
 ```
 
+The last line wipes the stack's data, so an agent runs it only with the owner's word ([`AGENTS.md`](../../AGENTS.md), "The owner's standing rules").
+
 To try the other reserve strategy (ADR 0007), set `RESERVE_STRATEGY=ConcurrencyToken` when you run `up`. `P99_MS` (default 1000) is the steady load's bound and `BURST_P99_MS` (default 3000) the burst's; CI sets `P99_MS` to 3500 and `BURST_P99_MS` to 8000.
 
 What it does:
