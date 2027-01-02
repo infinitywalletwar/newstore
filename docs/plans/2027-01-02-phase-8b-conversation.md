@@ -106,7 +106,7 @@ Names of classes, files and indexes inside these folders, the SQL of the keyset 
 
 ### Task B1: Profiles and whose name shows
 
-Issue #ISSUE-B1. Branch `phase-8/profiles`. Lane M. Size M. After: 8a's Community on `main`.
+Issue #357. Branch `phase-8/profiles`. Lane M. Size M. After: 8a's Community on `main`.
 
 **Files:**
 - Create: `src/Services/Community/Profiles/` (`Profile.cs`, `ProfileEndpoints.cs`, `ProfileWriter.cs`, `AuthorResolver.cs`), a migration `Profiles`, `tests/Community.Tests/ProfileTests.cs`, `ProfileApi.cs`
@@ -152,7 +152,7 @@ Implement with the migration `Profiles`. Commit: `feat(community): profiles, and
 
 ### Task B2: Comments
 
-Issue #ISSUE-B2. Lane M. **Two pull requests:** part 1 (`phase-8/comments-write`, `Refs`) after B1; part 2 (`phase-8/comments-read`, `Closes`) after part 1. If part 1 passes the bound, it cuts here: create and reply | edit and delete.
+Issue #358. Lane M. **Two pull requests:** part 1 (`phase-8/comments-write`, `Refs`) after B1; part 2 (`phase-8/comments-read`, `Closes`) after part 1. If part 1 passes the bound, it cuts here: create and reply | edit and delete.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Comments/` (`Comment.cs`, `CommentWriter.cs`, `CommentEndpoints.cs`, `CommentMetrics.cs`), a migration `Comments`, `tests/Community.Tests/CommentWriteTests.cs`, `CommentApi.cs`
@@ -218,7 +218,7 @@ First lines of part 1: the bound 1 to 2,000 characters (the design, section 4); 
 
 ### Task B3: Comment likes, the pin, the "top" order, and the switch
 
-Issue #ISSUE-B3. **Two parts:** part 1 (`phase-8/comment-likes-pins`, lane M, size M) after B2; part 2, Catalog's switch, is in the section after B4, one pull request with B4 part 3. The last to merge says `Closes`, the other `Refs`. If part 1 passes the bound, it cuts here: likes and `likedByMe` | the pin and `top`.
+Issue #359. **Two parts:** part 1 (`phase-8/comment-likes-pins`, lane M, size M) after B2; part 2, Catalog's switch, is in the section after B4, one pull request with B4 part 3. The last to merge says `Closes`, the other `Refs`. If part 1 passes the bound, it cuts here: likes and `likedByMe` | the pin and `top`.
 
 **Files, part 1 (Community):**
 - Create: `src/Services/Community/Comments/CommentLike.cs`, `CommentLikeWriter.cs`, a migration `CommentLikes`, `tests/Community.Tests/CommentLikeTests.cs`, `CommentPinTests.cs`, `CommentTopTests.cs`
@@ -256,7 +256,7 @@ First lines: one pinned comment per video (`store.html`: the creator "pins one")
 
 ### Task B4: Reviews, owned copies and the rating sort
 
-Issue #ISSUE-B4. **Three parts:** part 1 (`phase-8/reviews-write`, lane M) after B3 part 1; part 2 (`phase-8/reviews-read`, lane M) after part 1; part 3, Catalog's sort, is in the next section, one pull request with B3 part 2. The last to merge says `Closes`, the others `Refs`.
+Issue #360. **Three parts:** part 1 (`phase-8/reviews-write`, lane M) after B3 part 1; part 2 (`phase-8/reviews-read`, lane M) after part 1; part 3, Catalog's sort, is in the next section, one pull request with B3 part 2. The last to merge says `Closes`, the others `Refs`.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Reviews/` (`Review.cs`, `ReviewWriter.cs`, `ReviewEndpoints.cs`), a migration `Reviews`, `tests/Community.Tests/ReviewWriteTests.cs`, `ReviewApi.cs`
@@ -303,7 +303,7 @@ First lines of part 1: stars 1 to 5 and a text of up to 1,000 characters (the de
 
 ### Tasks B3 part 2 and B4 part 3: Catalog's one pull request
 
-Issues #ISSUE-B3 and #ISSUE-B4: for each, `Closes` once its Community parts have merged, else `Refs`. Branch `phase-8/catalog-conversation`. Lane C. Size M. After A10 (the same files); it needs nothing of Community.
+Issues #359 and #360: for each, `Closes` once its Community parts have merged, else `Refs`. Branch `phase-8/catalog-conversation`. Lane C. Size M. After A10 (the same files); it needs nothing of Community.
 
 **Files:**
 - Create: `tests/Catalog.Tests/RatingSortTests.cs`, a migration `RatingSort`
@@ -335,7 +335,7 @@ Walkthrough: a sequence diagram from the `PATCH` through the snapshot to Communi
 
 ### Task B5: Notifications, and the three Community triggers itself
 
-Issue #ISSUE-B5. Lane M. **Two pull requests:** part 1 (`phase-8/notifications`, `Refs`) after B4 part 2; part 2 (`phase-8/notification-triggers`, `Closes`) after part 1. If part 1 passes the bound, it cuts here: the table, the writer and the count | the list with what it resolves.
+Issue #361. Lane M. **Two pull requests:** part 1 (`phase-8/notifications`, `Refs`) after B4 part 2; part 2 (`phase-8/notification-triggers`, `Closes`) after part 1. If part 1 passes the bound, it cuts here: the table, the writer and the count | the list with what it resolves.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Notifications/` (`Notification.cs`, `NotificationTypes.cs`, `NotificationWriter.cs`, `NotificationQueries.cs`, `NotificationEndpoints.cs`, `NotificationOptions.cs`, `NotificationMetrics.cs`), a migration `Notifications`, `tests/Community.Tests/NotificationApiTests.cs`, `NotificationApi.cs`
@@ -408,7 +408,7 @@ Implement with the migration `Notifications`. Commit: `feat(community): notifica
 
 ### Task B6: Notifications from events, and the fan-out
 
-Issue #ISSUE-B6. Lane M. **Two pull requests:** part 1 (`phase-8/copy-notifications`, size S, `Refs`) after B5; part 2 (`phase-8/new-video-fanout`, size M, `Closes`) after part 1. Part 2 gets the deeper walkthrough: it is this stage's "idempotent consumer".
+Issue #362. Lane M. **Two pull requests:** part 1 (`phase-8/copy-notifications`, size S, `Refs`) after B5; part 2 (`phase-8/new-video-fanout`, size M, `Closes`) after part 1. Part 2 gets the deeper walkthrough: it is this stage's "idempotent consumer".
 
 **Files, part 1:**
 - Create: `tests/Community.Tests/CopyNotificationTests.cs`
@@ -461,7 +461,7 @@ First lines of part 2: the batch of 500 (the design) and the 30 s line (this pla
 
 ### Task B7: Delivery publishes `ShipmentDelivered`; Community tells the buyer
 
-Issue #ISSUE-B7. Branch `phase-8/shipment-delivered`. Lanes O and M, one pull request. Size M. After B5 part 1: it uses only `AddAsync`. In lane M's order it follows B6.
+Issue #363. Branch `phase-8/shipment-delivered`. Lanes O and M, one pull request. Size M. After B5 part 1: it uses only `AddAsync`. In lane M's order it follows B6.
 
 **Files:**
 - Create: `src/Shared/Contracts/Delivery/ShipmentDelivered.cs`; `src/Services/Community/Notifications/ShipmentDeliveredHandler.cs`; `tests/Community.Tests/ShipmentDeliveredTests.cs`
@@ -494,7 +494,7 @@ Commit: `feat(delivery): ShipmentDelivered, and Community tells the buyer`. **Th
 
 ### Task B8: Reports (can wait)
 
-Issue #ISSUE-B8. **Two pull requests**, both size M: part 1 (`phase-8/reports`, lane M, `Refs`) after B7; part 2 (`phase-8/web-report`, lane W, `Closes`) after WB3 and part 1.
+Issue #364. **Two pull requests**, both size M: part 1 (`phase-8/reports`, lane M, `Refs`) after B7; part 2 (`phase-8/web-report`, lane W, `Closes`) after WB3 and part 1.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Reports/` (`Report.cs`, `ReportEndpoints.cs`), a migration `Reports`, `tests/Community.Tests/ReportTests.cs`
@@ -531,7 +531,7 @@ First lines of part 1: the five reasons and "one report per user per target" (th
 
 ### Task B9: The bell goes live (can wait)
 
-Issue #ISSUE-B9. **Two pull requests:** part 1 (`phase-8/notifications-hub`, lane M, size M, `Refs`) after B8 part 1, or after B7 when B8 is dropped; part 2 (`phase-8/web-live-bell`, lane W, size M, `Closes`) after WB3, B10 and part 1.
+Issue #365. **Two pull requests:** part 1 (`phase-8/notifications-hub`, lane M, size M, `Refs`) after B8 part 1, or after B7 when B8 is dropped; part 2 (`phase-8/web-live-bell`, lane W, size M, `Closes`) after WB3, B10 and part 1.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Notifications/NotificationsHub.cs`, `NotificationNudges.cs`; `tests/Community.Tests/NotificationHubTests.cs`, `HubClient.cs`
@@ -570,7 +570,7 @@ Expected: `npm run build` still refuses the SignalR client in the first load. Co
 
 ### Task B10: The gateway's routes and limits of 8b
 
-Issue #ISSUE-B10. Branch `phase-8/gateway-conversation`. Lane G. Size M. After the Community parts of B2 to B8 (B8's only when B8 is built).
+Issue #366. Branch `phase-8/gateway-conversation`. Lane G. Size M. After the Community parts of B2 to B8 (B8's only when B8 is built).
 
 **Files:**
 - Modify: `src/Gateway/Proxy/ProxyExtensions.cs:29-76`; `src/Gateway/RateLimiting/RateLimitingExtensions.cs:11-21`, `:40-45`; `src/Gateway/Auth/GatewayOptions.cs:48-70`, `:117-119`; `tests/Gateway.Tests/ProxyTests.cs:202-233`, `RateLimitingTests.cs`, `TrackingRouteTests.cs`; `README.md`, `docs/architecture.md`, `phases.md`, `requirements.md` and `decisions.md` (step 3 says where)
@@ -615,7 +615,7 @@ Commit: `feat(gateway): the routes and limits of the conversation`.
 
 ### Task WB1: The watch page's tabs and the Comments tab
 
-Issue #ISSUE-WB1. Lane W. **Three pull requests**, one after another: part 1 (`phase-8/web-comments-list`, `Refs`), part 2 (`phase-8/web-comments-write`, `Refs`), part 3 (`phase-8/web-comments-actions`, `Closes`). After 8a's web, which is on `main`. If part 1 passes the bound, it cuts here: the tabs and the list | replies.
+Issue #367. Lane W. **Three pull requests**, one after another: part 1 (`phase-8/web-comments-list`, `Refs`), part 2 (`phase-8/web-comments-write`, `Refs`), part 3 (`phase-8/web-comments-actions`, `Closes`). After 8a's web, which is on `main`. If part 1 passes the bound, it cuts here: the tabs and the list | replies.
 
 **Files:**
 - Create: `web/src/pages/video/VideoTabs.tsx`; `web/src/pages/video/comments/` (`CommentsTab.tsx`, `CommentItem.tsx`, `Replies.tsx` in part 1, `CommentForm.tsx` in part 2) with their tests; `web/src/pages/video/reviews/ReviewsTab.tsx` (an empty state; WB2 fills it)
@@ -661,7 +661,7 @@ Walkthrough: a state diagram of the tab (loading, list, empty, off, failed); a s
 
 ### Task WB2: The Reviews tab and the stars on cards
 
-Issue #ISSUE-WB2. Lane W. **Two pull requests:** part 1 (`phase-8/web-reviews`, `Refs`) after WB1; part 2 (`phase-8/web-review-form`, `Closes`) after part 1.
+Issue #368. Lane W. **Two pull requests:** part 1 (`phase-8/web-reviews`, `Refs`) after WB1; part 2 (`phase-8/web-review-form`, `Closes`) after part 1.
 
 **Files:**
 - Create: in `web/src/pages/video/reviews/`, `ReviewSummary.tsx` and `ReviewList.tsx` (part 1), `ReviewForm.tsx` (part 2), with their tests
@@ -690,7 +690,7 @@ Commit: `feat(web): leave, change and delete a review`. Walkthrough: a sequence 
 
 ### Task WB3: The Notifications page and the bell
 
-Issue #ISSUE-WB3. Lane W. **Two pull requests:** part 1 (`phase-8/web-notifications`, `Refs`) after WB2; part 2 (`phase-8/web-bell`, `Closes`) after part 1.
+Issue #369. Lane W. **Two pull requests:** part 1 (`phase-8/web-notifications`, `Refs`) after WB2; part 2 (`phase-8/web-bell`, `Closes`) after part 1.
 
 **Files:**
 - Create: `web/src/pages/notifications/` (`NotificationsPage.tsx`, `NotificationItem.tsx`) with tests (part 1); `web/src/app/Bell.tsx` with its test (part 2)
@@ -720,7 +720,7 @@ Commit: `feat(web): the bell with its unread count`. First lines of the pull req
 
 ### Task EB: The stage's proof in a browser
 
-Issue #ISSUE-EB. Branch `phase-8/conversation-proofs`. Lane E. Size M. After B10, WB1 to WB3, A2 (Community on the cluster, where a pull request's browser tests run) and EA (the dashboard's Community row). Every proof runs in CI on this branch.
+Issue #370. Branch `phase-8/conversation-proofs`. Lane E. Size M. After B10, WB1 to WB3, A2 (Community on the cluster, where a pull request's browser tests run) and EA (the dashboard's Community row). Every proof runs in CI on this branch.
 
 **Files:**
 - Create: `tests/e2e/conversation.spec.ts`
