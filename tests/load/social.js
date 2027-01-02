@@ -151,7 +151,7 @@ export function again(data) {
   pass(data.againAt, data);
 }
 
-// Records how far the counts moved from the baseline (-1 when no read succeeded), and checks each moved by USERS.
+// Records how far the counts moved from the baseline (-1 when there is no read to record), and checks each moved by USERS.
 function record(when, data, counts, likes, views) {
   const addedLikes = counts ? counts.likes - data.baseline.likes : -1;
   const addedViews = counts ? counts.views - data.baseline.views : -1;
@@ -165,7 +165,9 @@ function record(when, data, counts, likes, views) {
 }
 
 // After the first pass: reads the card from the pass's moment until both counts reach the target, for up to POLL_SECONDS.
-// It stops there, so a count past the target is recorded as it is.
+// It stops there, so a count past the target is recorded as it is. A failed read keeps the last good one, which has not
+// reached the target (the loop stops at the first read that has), so it can only fail the run, and it shows how far the
+// counts got.
 export function countAfterBurst(data) {
   waitUntil(data.startAt);
   const deadline = data.startAt + POLL_SECONDS * 1000;
@@ -181,13 +183,17 @@ export function countAfterBurst(data) {
 }
 
 // After the second pass: the counts must stay at the target for POLL_SECONDS; the first read that differs ends the watch.
+// What is recorded is the watch's last read, not the last one that succeeded: if that read fails, it records -1 and the run
+// fails, so a watch that lost sight of the card cannot pass on an older value. A failed read in between is tried again, as in
+// views.sh: nothing in this run takes a like or a view back, so a count that grew during the watch is still past the target
+// at its end.
 export function teardown(data) {
   try {
     const deadline = Date.now() + POLL_SECONDS * 1000;
     let last = null;
     while (Date.now() < deadline) {
       sleep(POLL_EVERY_SECONDS);
-      last = readCounts() || last;
+      last = readCounts();
       if (last && (last.likes !== data.baseline.likes + USERS || last.views !== data.baseline.views + USERS)) {
         break;
       }

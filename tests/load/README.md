@@ -19,7 +19,7 @@ What it does:
 - Scenario `burst`: one VU per user, one iteration each (`per-vu-iterations`). A VU signs in, waits for the moment, then sends `PUT /api/videos/{id}/reaction` with `{"value":"like"}` and `POST /api/videos/{id}/views`.
 - Scenario `count_after_burst`: one VU reads the card every 2 s from the moment until both counts reach the baseline + `USERS`, for up to 60 s, and records them. A scenario, because `teardown()` runs once, after every scenario.
 - Scenario `again`: the same users sign in again from 30 s before the second moment, wait for it, and send both calls again.
-- `teardown()`: reads the card every 2 s for 60 s; the first read that is not the baseline + `USERS` ends the watch. Both counts are recorded.
+- `teardown()`: reads the card every 2 s for 60 s; the first read that is not the baseline + `USERS` ends the watch. Both counts of the watch's last read are recorded; when that read fails, the gauges get -1 and the run fails, so a watch that lost sight of the card cannot pass on an older read.
 
 | Threshold | Meaning |
 |---|---|
