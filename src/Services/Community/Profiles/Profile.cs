@@ -28,13 +28,18 @@ public sealed class Profile
     public DateTimeOffset UpdatedAt { get; init; }
 
     /// <summary>
-    /// The name of a user with no row, from their token: <c>preferred_username</c>, trimmed and cut to
-    /// <see cref="MaxNameLength"/>; without the claim, the same default as <see cref="DefaultName(Guid)"/>.
+    /// The name of a user with no row, from their token: <c>preferred_username</c> held to the rules of a chosen name, so without
+    /// control characters or direction controls, trimmed and cut to <see cref="MaxNameLength"/>. Without the claim, or with nothing
+    /// left of it, the same default as <see cref="DefaultName(Guid)"/>.
     /// </summary>
     public static string DefaultName(ClaimsPrincipal user)
     {
-        // JwtBearer runs with MapInboundClaims = false (AddNewStoreAuth), so the claim keeps its JWT name.
-        var claimed = user.FindFirstValue("preferred_username")?.Trim();
+        // JwtBearer runs with MapInboundClaims = false (AddNewStoreAuth), so the claim keeps its JWT name. Nobody typed it into a
+        // form here, so it is cleaned rather than refused. The characters go before the trim, so a space beside one cannot be left
+        // at either end.
+        var claimed = user.FindFirstValue("preferred_username") is { } value
+            ? new string(value.Where(c => !IsForbidden(c)).ToArray()).Trim()
+            : null;
         if (string.IsNullOrEmpty(claimed))
         {
             return DefaultName(user.UserId());
@@ -45,8 +50,9 @@ public sealed class Profile
             return claimed;
         }
 
-        // A pair of UTF-16 units that the bound would split (an emoji, say) is left out whole: half a pair is not a character.
-        return claimed[..(char.IsHighSurrogate(claimed[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength)];
+        // A pair of UTF-16 units that the bound would split (an emoji, say) is left out whole: half a pair is not a character. The
+        // cut can end on a space, so the end is trimmed again; the start already was.
+        return claimed[..(char.IsHighSurrogate(claimed[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength)].TrimEnd();
     }
 
     /// <summary>The name of a user known only by their id: <c>user-</c> and the id's first 8 hex digits.</summary>

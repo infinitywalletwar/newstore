@@ -53,6 +53,33 @@ public sealed class ProfileTests(CommunityAppFactory factory) : IClassFixture<Co
         Assert.Equal(new string('a', 49), emojiProfile.DisplayName);
     }
 
+    /// <summary>
+    /// Usernames a chosen name could not be, each with the default it must give (null: <c>user-</c> and the sub's first 8 characters).
+    /// </summary>
+    public static TheoryData<string, string?> TokenNamesAChosenNameCouldNotBe => new()
+    {
+        // U+202E inside: removed, as the PATCH would refuse it.
+        { "buyer\u202E-7", "buyer-7" },
+        // Removed before the trim, so the space after it is not left at the start.
+        { "\u202E buyer-7", "buyer-7" },
+        // Only direction controls (both ends of each range) and a control character: nothing is left.
+        { "\u202A\u202E\u0007\u2066\u2069", null },
+        // The 50th character is a space: the cut would end the name with it.
+        { new string('a', 49) + " bcd", new string('a', 49) },
+    };
+
+    [Theory]
+    [MemberData(nameof(TokenNamesAChosenNameCouldNotBe))]
+    public async Task A_tokens_name_is_held_to_the_rules_of_a_chosen_name(string preferredUsername, string? expected)
+    {
+        var viewer = ProfileApi.NamedViewer(preferredUsername);
+        using var client = factory.CreateClient();
+
+        var profile = await client.ProfileAsync(viewer);
+
+        Assert.Equal(expected ?? $"user-{viewer.Id.ToString()[..8]}", profile.DisplayName);
+    }
+
     [Fact]
     public async Task A_chosen_name_wins_over_the_tokens()
     {

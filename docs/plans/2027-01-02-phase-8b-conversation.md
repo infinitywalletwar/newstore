@@ -122,7 +122,7 @@ Issue #357. Branch `phase-8/profiles`. Lane M. Size M. After: 8a's Community on 
   | `GET /me/profile` | 200 `{"userId","displayName","avatarPath","channel":{"id","slug","name"} or null}`. Without a row, `displayName` is the default, and nothing is written. |
   | `PATCH /me/profile` with `{"displayName":"…"}` | 200 with the same JSON. 400 validation unless 1 to 50 characters after trimming, without control characters or direction controls (U+202A to U+202E, U+2066 to U+2069). |
 
-- **The default name:** the token's `preferred_username`, trimmed and cut to 50 characters; without the claim, `user-` and the first 8 hex characters of the `sub`.
+- **The default name:** the token's `preferred_username`, held to a chosen name's rules: control characters and direction controls removed, then trimmed, cut to 50 characters and trimmed again; without the claim, or with nothing left, `user-` and the first 8 hex characters of the `sub`.
 - **Produces, for every later task** (namespace `NewStore.Community.Profiles`):
 
   ```csharp
