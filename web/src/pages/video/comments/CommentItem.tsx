@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Link } from 'react-router';
 import type { Comment } from '../../../api/models';
 import { session, useSession } from '../../../auth/session';
@@ -23,6 +23,8 @@ export interface CommentItemProps {
   kind: 'comment' | 'reply';
   /** Opens the thread's reply form: top comments have Reply. */
   onReply?: () => void;
+  /** Reply's button, which takes the focus back when the form closes. */
+  replyRef?: Ref<HTMLButtonElement>;
   /** What goes under it: a top comment's reply form and replies. */
   children?: ReactNode;
 }
@@ -35,7 +37,7 @@ export interface CommentItemProps {
  * The text is a React child, so React puts it in the page as a text node: markup in it stays the characters the
  * author typed and never becomes an element. `whitespace-pre-line` keeps the author's line breaks.
  */
-export function CommentItem({ comment, kind, onReply, children }: CommentItemProps) {
+export function CommentItem({ comment, kind, onReply, replyRef, children }: CommentItemProps) {
   const { author } = comment;
   const { ready, user } = useSession();
   return (
@@ -83,6 +85,7 @@ export function CommentItem({ comment, kind, onReply, children }: CommentItemPro
           {/* Until the session has answered, neither a signed-in nor a signed-out control. */}
           {ready && onReply && (
             <Button
+              ref={replyRef}
               variant="ghost"
               data-testid="comment-reply"
               onClick={() => (user.isAuthenticated ? onReply() : session.signIn())}

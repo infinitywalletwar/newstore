@@ -416,6 +416,113 @@ describe('comments tab', () => {
     expect(ids('reply')).toEqual(['r1', 'r2', 'mine']);
   });
 
+  it('The_reply_form_gives_the_focus_back_to_Reply_when_it_closes', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1')])));
+    api.on(POST, json(comment('mine', { parentId: 'c1', author: ann }), 201));
+    api.on(REPLIES, json({ items: [], nextCursor: null }));
+    const { user } = open();
+    const reply = await screen.findByTestId('comment-reply');
+
+    // Cancel takes the form, and the focus with it, away: Reply, which opened it, has the focus again.
+    await user.click(reply);
+    await user.click(within(screen.getByTestId('reply-form')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('reply-form')).toBeNull();
+    expect(reply).toHaveFocus();
+
+    // So does a posted reply.
+    await user.click(reply);
+    await user.type(screen.getByTestId('reply-text'), 'Me too');
+    await user.click(screen.getByTestId('reply-submit'));
+    await waitFor(() => expect(screen.queryByTestId('reply-form')).toBeNull());
+    expect(reply).toHaveFocus();
+  });
+
+  it('A_401_at_the_comment_form_shows_nothing_and_offers_the_sign_in', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1')])));
+    api.on(POST, problem(401));
+    const { user } = open();
+    await user.click(await screen.findByTestId('comment-reply'));
+    await user.type(screen.getByTestId('comment-text'), 'Hello');
+    await user.click(screen.getByTestId('comment-submit'));
+
+    // As 8a's like and Subscribe: no message, since the session store has signed the viewer out, and the controls
+    // offer the sign-in. The reply form that was open goes too.
+    expect(await screen.findByTestId('sign-in-to-comment')).toBeInTheDocument();
+    for (const id of ['comment-form', 'reply-form', 'comment-form-error']) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
+  });
+
+  it('A_401_at_the_reply_form_closes_it_and_Reply_starts_the_sign_in', async () => {
+    const location = replaceBrowserLocation({
+      origin: 'http://localhost',
+      pathname: '/videos/v1',
+      search: '',
+      href: '',
+    });
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1')])));
+    api.on(POST, problem(401));
+    const { user } = open();
+    await user.click(await screen.findByTestId('comment-reply'));
+    await user.type(screen.getByTestId('reply-text'), 'Me too');
+    await user.click(screen.getByTestId('reply-submit'));
+
+    // No message and no form left to press again: the next press of Reply is the sign-in.
+    expect(await screen.findByTestId('sign-in-to-comment')).toBeInTheDocument();
+    expect(screen.queryByTestId('reply-form')).toBeNull();
+    expect(screen.queryByTestId('comment-form-error')).toBeNull();
+    await user.click(screen.getByTestId('comment-reply'));
+    expect(location.href).toBe('/auth/login?returnUrl=%2Fvideos%2Fv1');
+    expect(api.calls(POST)).toHaveLength(1);
+  });
+
+  it('A_409_from_the_reply_form_turns_the_tab_off', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1')])));
+    api.on(POST, problem(409, { type: 'urn:newstore:problem:comments-off', title: 'Comments are turned off.' }));
+    const { user } = open();
+    await user.click(await screen.findByTestId('comment-reply'));
+    await user.type(screen.getByTestId('reply-text'), 'Me too');
+    await user.click(screen.getByTestId('reply-submit'));
+
+    // The reply form shares the write, and its 409: the whole tab says so.
+    expect(await screen.findByTestId('comments-off')).toBeInTheDocument();
+    for (const id of ['comment', 'reply-form', 'comment-form', 'comment-form-error']) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
+  });
+
+  it('A_reply_after_a_failed_read_of_its_thread_reads_the_thread_again', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json({ ...page([comment('c1', { replies: 2 })]), total: 3 }));
+    const reply = (id: string, over: Partial<Comment> = {}) =>
+      comment(id, { parentId: 'c1', text: `Reply ${id}`, ...over });
+    const mine = reply('mine', { author: ann, text: 'Me too' });
+    api.on(REPLIES, problem(503));
+    api.on(POST, json(mine, 201));
+    const { user } = open();
+
+    // Reply opens the thread, whose read fails: the thread has nothing to put the reply after.
+    await user.click(await screen.findByTestId('comment-reply'));
+    expect(await screen.findByText('Could not load the replies.')).toBeInTheDocument();
+    api.on(REPLIES, json({ items: [reply('r1'), reply('r2')], nextCursor: 'after-r2' }));
+    await user.type(screen.getByTestId('reply-text'), 'Me too');
+    await user.click(screen.getByTestId('reply-submit'));
+
+    // The write reads the thread's first page, then puts the reply after it.
+    await waitFor(() => expect(ids('reply')).toEqual(['r1', 'r2', 'mine']));
+    expect(api.calls(REPLIES)).toHaveLength(2);
+    expect(screen.queryByText('Could not load the replies.')).toBeNull();
+  });
+
   it('A_signed_out_click_starts_the_sign_in_and_comes_back', async () => {
     const location = replaceBrowserLocation({
       origin: 'http://localhost',

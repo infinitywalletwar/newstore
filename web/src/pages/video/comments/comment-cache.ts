@@ -73,7 +73,8 @@ export const commentCache = {
  * either turns the whole tab off.
  *
  * `failure` is what to show: a validation problem's message for the text, or the problem's title (the gateway's 429
- * among them). A 401 has none: the session store has signed the viewer out, and the form gives way to its sign-in.
+ * among them). A 401 has none, as 8a's like has none: the session store has signed the viewer out, the new comment's
+ * form gives way to its sign-in, and a reply's form closes, so Reply starts the sign-in.
  */
 export function useCommentWrite<T, R>(
   videoId: string,

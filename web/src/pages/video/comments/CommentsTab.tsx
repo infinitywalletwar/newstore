@@ -1,5 +1,5 @@
 import { useQueryClient, type InfiniteData, type UseInfiniteQueryResult } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '../../../api/endpoints';
 import type { Comment, CommentSort, CommentsPage } from '../../../api/models';
@@ -190,32 +190,42 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
  * while the reply is written; a posted reply closes the form and shows at the end of what is read of the thread
  * (`commentCache.posted`). Opening the thread after the post instead would read its first page again, without a reply
  * that belongs on a later one.
+ *
+ * The form closes after a post or Cancel with the focus in it, so Reply, which opened it, takes the focus back. A
+ * session that ended (a 401) closes it too, and Reply then starts the sign-in.
  */
 function Thread({ comment }: { comment: Comment }) {
   const client = useQueryClient();
+  const { isSignedIn } = useSession();
   const [replying, setReplying] = useState(false);
   const [open, setOpen] = useState(false);
+  const reply = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setReplying(false);
+    reply.current?.focus();
+  };
   return (
     <CommentItem
       comment={comment}
       kind="comment"
+      replyRef={reply}
       onReply={() => {
         setReplying(true);
         setOpen(true);
       }}
     >
-      {replying && (
+      {replying && isSignedIn && (
         <CommentForm
           kind="reply"
           videoId={comment.videoId}
           label={`Reply to ${comment.author.name}`}
           submitLabel="Reply"
           send={(text) => api.comments.create(comment.videoId, { text, parentId: comment.id })}
-          sent={async (reply) => {
-            await commentCache.posted(client, reply);
-            setReplying(false);
+          sent={async (posted) => {
+            await commentCache.posted(client, posted);
+            close();
           }}
-          onCancel={() => setReplying(false)}
+          onCancel={close}
         />
       )}
       {comment.replies > 0 && <Replies comment={comment} open={open} setOpen={setOpen} />}
