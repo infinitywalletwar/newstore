@@ -94,7 +94,7 @@ Found while writing this plan, and checked:
 - **One task at a time owns the Mac's cluster** ("Running tasks at once"). **Compose and kind never run together:** they use the same ports and the same memory.
 - **The memory rule** (the owner's answer 1), in MiB:
   1. Requests fit: the sum of memory requests plus Kubernetes itself (1,650, an estimate Task 1 replaces with a measurement) stays under 12,288 (12 GiB). The design's table comes to 10,294 with Kubernetes included.
-  2. Limits may overcommit: the table's limits come to 15,002, and the ceiling is 15,308 (≈14.95 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032), by 128 on 2026-12-17, for catalog's 256 MiB after its OOM kills on kind, by 128 on 2026-12-21, for Tempo's 512 MiB (Task 11, ADR 0035), and by 255 on 2027-01-02, for Community's one copy (Phase 8a Task A2, ADR 0039).
+  2. Limits may overcommit: the table's limits come to 15,258, and the ceiling is 15,308 (≈14.95 GiB). The owner raised it from 14,541 by 256 on 2026-12-16, for the Envoy Gateway controller's second copy (Task 10, ADR 0032), by 128 on 2026-12-17, for catalog's 256 MiB after its OOM kills on kind, by 128 on 2026-12-21, for Tempo's 512 MiB (Task 11, ADR 0035), and by 255 on 2027-01-02, for Community's one copy (Phase 8a Task A2, ADR 0039).
   3. The fence: pods on the control plane node get at most 1,536, pods on each worker at most 5,120. With 450 for the three kubelets that is 12,226 (11.94 GiB) at most.
 - **Requests and limits per pod** (memory in MiB as request / limit; these are the charts' values):
 
