@@ -1,14 +1,8 @@
-using System.Data.Common;
 using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 
 using NewStore.Catalog.Videos;
-
-using Npgsql;
 
 namespace NewStore.Catalog.Tests;
 
@@ -34,7 +28,7 @@ public sealed class PopularSortTests(PostgresServer postgres)
         finally
         {
             // About 70 MB, which would otherwise stay in the assembly's PostgreSQL for the rest of the run.
-            await DropDatabaseAsync(connectionString);
+            await QueryPlans.DropDatabaseAsync(connectionString);
         }
     }
 
@@ -83,8 +77,8 @@ public sealed class PopularSortTests(PostgresServer postgres)
 
         // ListAsync sends the count behind Total, then the page, then the page's editions.
         Assert.Equal(3, recorder.Commands.Count);
-        var count = await ExplainAsync(connectionString, recorder.Commands[0]);
-        var pageQuery = await ExplainAsync(connectionString, recorder.Commands[1]);
+        var count = await QueryPlans.ExplainAsync(connectionString, recorder.Commands[0]);
+        var pageQuery = await QueryPlans.ExplainAsync(connectionString, recorder.Commands[1]);
         var output = TestContext.Current.TestOutputHelper;
         var size = await db.Database
             .SqlQueryRaw<string>("SELECT pg_size_pretty(pg_database_size(current_database())) AS \"Value\"").SingleAsync(Ct);
@@ -94,86 +88,11 @@ public sealed class PopularSortTests(PostgresServer postgres)
 
         // The plan must not sort every row of video_stats to answer one page: no Sort node at all, and the stats are read in
         // order and only as far as the page needs.
-        var nodes = Nodes(pageQuery.Plan).ToList();
+        var nodes = QueryPlans.Nodes(pageQuery.Plan).ToList();
         Assert.DoesNotContain(nodes, n => n.GetProperty("Node Type").GetString() is "Sort" or "Incremental Sort");
         var stats = Assert.Single(nodes, n => n.TryGetProperty("Relation Name", out var relation) && relation.GetString() == "video_stats");
         Assert.True(
             stats.GetProperty("Actual Rows").GetDouble() * stats.GetProperty("Actual Loops").GetDouble() < Videos,
             $"The page read every stats row: {stats}");
-    }
-
-    /// <summary>
-    /// "It cannot be executed while you are connected to the target database" (PostgreSQL, DROP DATABASE), so from the server's
-    /// own <c>postgres</c> database; <c>FORCE</c> ends the test's pooled connections, and clearing the pool forgets them.
-    /// </summary>
-    private static async Task DropDatabaseAsync(string connectionString)
-    {
-        var builder = new NpgsqlConnectionStringBuilder(connectionString);
-        var database = builder.Database;
-        using (var pooled = new NpgsqlConnection(connectionString))
-        {
-            NpgsqlConnection.ClearPool(pooled);
-        }
-        builder.Database = "postgres";
-        await using var connection = new NpgsqlConnection(builder.ConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var drop = new NpgsqlCommand($"DROP DATABASE \"{database}\" WITH (FORCE)", connection);
-        await drop.ExecuteNonQueryAsync(Ct);
-    }
-
-    /// <summary>
-    /// Runs <paramref name="command"/> again under <c>EXPLAIN (ANALYZE, FORMAT JSON)</c>, and under the text format for the reader.
-    /// </summary>
-    private static async Task<(JsonElement Plan, double ExecutionMs, string Text)> ExplainAsync(
-        string connectionString, RecordedCommand command)
-    {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(Ct);
-
-        await using var json = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + command.Sql, connection);
-        json.Parameters.AddRange(command.Parameters.Select(p => p.Clone()).ToArray());
-        using var document = JsonDocument.Parse((string)(await json.ExecuteScalarAsync(Ct))!);
-        var root = document.RootElement[0].Clone();
-
-        await using var text = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS OFF) " + command.Sql, connection);
-        text.Parameters.AddRange(command.Parameters.Select(p => p.Clone()).ToArray());
-        var lines = new StringBuilder();
-        await using (var reader = await text.ExecuteReaderAsync(Ct))
-        {
-            while (await reader.ReadAsync(Ct))
-            {
-                lines.AppendLine(reader.GetString(0));
-            }
-        }
-
-        return (root.GetProperty("Plan"), root.GetProperty("Execution Time").GetDouble(), lines.ToString());
-    }
-
-    private static IEnumerable<JsonElement> Nodes(JsonElement node)
-    {
-        yield return node;
-        if (node.TryGetProperty("Plans", out var children))
-        {
-            foreach (var child in children.EnumerateArray().SelectMany(Nodes))
-            {
-                yield return child;
-            }
-        }
-    }
-
-    private sealed record RecordedCommand(string Sql, NpgsqlParameter[] Parameters);
-
-    /// <summary>Keeps every query a context sends with a copy of its parameters, so the test can explain the very statements.</summary>
-    private sealed class CommandRecorder : DbCommandInterceptor
-    {
-        public List<RecordedCommand> Commands { get; } = [];
-
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            Commands.Add(new RecordedCommand(command.CommandText, [.. command.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone())]));
-            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
-        }
     }
 }
