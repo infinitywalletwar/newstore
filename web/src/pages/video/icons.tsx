@@ -31,3 +31,5 @@ export const ThumbDownIcon = icon(
   <path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3Zm0 0-4 7a2.5 2.5 0 0 1-2.5-2.5V15H5.3a2 2 0 0 1-2-2.3l1.2-7.5A2.5 2.5 0 0 1 7 3h10" />,
 );
 export const WideIcon = icon(<rect x="2.5" y="6" width="19" height="12" rx="2" />);
+/** ⋮, a comment's menu: three round caps of a wider stroke. */
+export const MoreIcon = icon(<path d="M12 5h.01M12 12h.01M12 19h.01" strokeWidth="3.5" />);

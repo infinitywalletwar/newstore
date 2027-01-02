@@ -4,6 +4,7 @@ import { api } from '../../../api/endpoints';
 import type { Comment } from '../../../api/models';
 import { ConfirmDialog } from '../../../ui/ConfirmDialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../../ui/Menu';
+import { MoreIcon } from '../icons';
 import { commentCache, useCommentWrite } from './comment-cache';
 
 export interface CommentMenuProps {
@@ -45,11 +46,7 @@ export function CommentMenu({ comment, trigger, onEdit, focusAfterDelete }: Comm
             aria-label="Comment actions"
             className="grid size-10 place-items-center rounded-full text-ink-muted transition-colors duration-(--duration-fast) hover:bg-hover hover:text-ink"
           >
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" className="size-5">
-              <circle cx="12" cy="5" r="1.75" />
-              <circle cx="12" cy="12" r="1.75" />
-              <circle cx="12" cy="19" r="1.75" />
-            </svg>
+            <MoreIcon />
           </button>
         </MenuTrigger>
         <MenuContent
