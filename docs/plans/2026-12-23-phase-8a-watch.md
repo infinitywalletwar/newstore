@@ -539,11 +539,11 @@ Issue #283. Branch `phase-8/related-and-suggest`. Lane C. Size S. Runs last in t
 - **Consumes (A8, A9):** `video_stats.views_last_7_days`, `videos.category`, the card.
 - **Produces:** `GET /videos/{id}/related`: an array of up to **12** cards of published videos, the same channel first (newest first), then the same category by views in the last 7 days; never the video itself; 404 `not-found` for an unknown or unpublished id. `GET /search/suggest?q=`: an array of up to **8** distinct titles of published videos that start with the typed text, ignoring case; an empty array when `q` is shorter than 2 characters. The gateway routes for both exist already (A11).
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `RelatedTests`: `The_same_channel_comes_first_then_the_category_by_views`; `At_most_twelve`; `The_video_itself_and_drafts_are_left_out`; `A_video_alone_in_its_channel_and_category_has_none`; `An_unknown_video_is_404`. `SuggestTests`: `Titles_that_start_with_the_text_ignoring_case`; `At_most_eight_and_each_title_once`; `One_character_suggests_nothing`; `A_percent_sign_is_text_not_a_pattern` (as `VideoQueries.cs:124-127` treats it); `A_draft_is_never_suggested`.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): related videos by rule and title suggestions`. Walkthrough: a flowchart of the "Up next" rule; the `EXPLAIN` of a suggestion. Interview questions: "Recommendations without a model: what rule would you start with, and how would you know it is good enough?"; "How do you make a prefix search fast in PostgreSQL?"
 
