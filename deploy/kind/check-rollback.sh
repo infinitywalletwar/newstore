@@ -31,8 +31,9 @@ selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
 
 # Catalog's migration Job (a pre-upgrade hook) and then its new pod each ask 256 MiB of requests on one worker and in
 # newstore's quota, the room the autoscalers' extra copies take and keep for their 300 s window. After another proof's
-# load the third copies of catalog and the gateway left the Job no worker (ADR 0034, the note of 2027-01-02). So the
-# proof starts from every autoscaler's minimum, as k6.sh and check-policies.sh do (ADR 0035).
+# load the third copies of catalog and the gateway left the Job no room on a worker in three runs, and none in the
+# quota in one, with orders at 3 too (ADR 0034, the note of 2027-01-02). So the proof starts from every autoscaler's
+# minimum, as k6.sh and check-policies.sh do (ADR 0035).
 wait_for_autoscalers_at_minimum 420 \
     || fail "catalog's migration Job and its new pod need the room that the autoscalers' extra copies still hold"
 echo "== the nodes' memory before the load and the upgrade"

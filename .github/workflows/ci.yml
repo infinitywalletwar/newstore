@@ -514,8 +514,9 @@ jobs:
         # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
         # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
         # Right after the policies, whose probes start from every autoscaler's minimum and add no load, and before the
-        # stops: catalog's migration Job needs 256 MiB on one worker, and after the consumer stops' load the third copies
-        # of catalog and the gateway left it none in four of six runs on 2027-01-02 (ADR 0034's note of that date). The
+        # stops: catalog's migration Job needs 256 MiB on one worker and in newstore's quota. After the consumer stops'
+        # load the third copies of catalog and the gateway took that room: since #390 merged the Job found none on a
+        # worker in three runs and none in the quota in one, with orders at 3 too (ADR 0034's note of 2027-01-02). The
         # script waits for the minimum itself too (here it is over at once) and prints the nodes' memory before it
         # upgrades.
         run: deploy/kind/check-rollback.sh
