@@ -166,7 +166,7 @@ Issue #ISSUE-B2. Lane M. **Two pull requests**, each within M: part 1 (`phase-8/
 
 **Interfaces:**
 - **Consumes:** `videos` with `creator_id` and `comments_enabled`, which is true until B3's Catalog part writes it (`Videos/Video.cs:29`, `:43`); `video_stats.comments` and `video_daily_stats.comments`, which exist and are already published (`Stats/StatsPublisher.cs:150`); B1's `ProfileWriter.EnsureAsync` and `AuthorResolver`.
-- **Produces, table:** `comments` (key `id`, a version 7 uuid; `video_id`, `author_id`, `parent_id` null for a top comment, `text`, `likes` and `replies` default 0, `pinned` default false, `edited_at`, `deleted_at`, `created_at`). B3 writes `likes` and `pinned`.
+- **Produces, table:** `comments` (key `id`, a version 7 uuid; `video_id`, `author_id`, `parent_id` null for a top comment, `text`, `likes` and `replies` default 0, `pinned` default false, `edited_at`, `deleted_at`, `created_at`).
 - **Produces, a comment in JSON:** `{"id","videoId","parentId","text","author":{…},"byCreator","likes","replies","pinned","edited","createdAt"}`. `byCreator` is true when the author is the video's creator. B3 adds `likedByMe`.
 - **Produces, endpoints:**
 
@@ -178,7 +178,7 @@ Issue #ISSUE-B2. Lane M. **Two pull requests**, each within M: part 1 (`phase-8/
   | `GET /videos/{id}/comments?sort=&cursor=&limit=` (part 2), **anonymous** | 200 `{"commentsEnabled","total","items":[comment…],"nextCursor"}`: top comments, `sort=newest` (also when absent): `created_at` then `id`, descending. `total` is `video_stats.comments`. With comments off: `commentsEnabled` false, no items, `total` 0. 404 `video-not-public`. 400 validation for another `sort` (B3 adds `top`), a cursor that is not ours, a bad `limit`. |
   | `GET /comments/{id}/replies?cursor=&limit=` (part 2), **anonymous** | 200 `{"items":[comment…],"nextCursor"}`, oldest first. 404 `not-found` for an unknown, deleted or hidden parent. |
 
-- **Rules:** a deleted comment keeps its row with `deleted_at` and is never returned; a reply under a deleted top comment is hidden with it, its own row unchanged. `video_stats.comments` counts visible comments, replies included: a comment adds 1; a reply adds 1 there and 1 to its parent's `replies`; deleting a reply takes both back; deleting a top comment takes off 1 and its `replies`. The day's row gets the same difference. A reply and the delete of its parent meet on the parent's row: whichever commits first decides.
+- **Rules:** a deleted comment keeps its row with `deleted_at` and is never returned; a reply under a deleted top comment is hidden with it, its own row unchanged. `video_stats.comments` counts visible comments, replies included: a comment adds 1; a reply adds 1 there and 1 to its parent's `replies`; deleting a reply takes both back; deleting a top comment takes off 1 and its `replies`. The day's row gets the same difference. A reply and the delete of its parent meet on the parent's row: whichever commits first decides. Locks go in one order: the parent comment, the comment, `video_stats`, `video_daily_stats`.
 - **Metric:** counter `community.comments`, tag `outcome`: `created`, `replied`, `edited`, `deleted`, `refused`.
 
 - [ ] **Step 1 (part 1): Failing tests for the writes**
@@ -420,7 +420,7 @@ Issue #ISSUE-B6. Lane M. **Two pull requests:** part 1 (`phase-8/copy-notificati
   Task<int> AddForSubscribersAsync(Guid channelId, Guid videoId, DateTimeOffset now, CancellationToken ct);
   ```
 
-  **500** is the design's batch. The whole fan-out is one transaction with the inbox row: a failure anywhere leaves no notification and no `announced_at`, and the message comes again.
+  The whole fan-out is one transaction with the inbox row: a failure anywhere leaves no notification and no `announced_at`, and the message comes again.
 - **Metrics:** histogram `community.notifications.fanout.duration`, in seconds with declared buckets; the counter `community.notifications` counts the rows.
 - **The cost to name:** the service has one consumer thread (`Kafka/KafkaConsumerService.cs:16`): every other event Community consumes waits while a fan-out runs.
 
@@ -484,7 +484,7 @@ Both test projects pass. Commit: `feat(delivery): ShipmentDelivered, and Communi
 
 ### Task B8: Reports (can wait)
 
-Issue #ISSUE-B8. **Two pull requests**, both size S: part 1 (`phase-8/reports`, lane M, `Refs`) after B7; part 2 (`phase-8/web-report`, lane W, `Closes`) after WB3 and part 1. Dropping the task breaks nothing.
+Issue #ISSUE-B8. **Two pull requests**, both size S: part 1 (`phase-8/reports`, lane M, `Refs`) after B7; part 2 (`phase-8/web-report`, lane W, `Closes`) after WB3 and part 1.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Reports/` (`Report.cs`, `ReportEndpoints.cs`), a migration `Reports`, `tests/Community.Tests/ReportTests.cs`
@@ -521,7 +521,7 @@ First lines of part 1: the five reasons and "one report per user per target" (th
 
 ### Task B9: The bell goes live (can wait)
 
-Issue #ISSUE-B9. **Two pull requests:** part 1 (`phase-8/notifications-hub`, lane M, size M, `Refs`) after B8 part 1, or after B7 when B8 is dropped; part 2 (`phase-8/web-live-bell`, lane W, size S, `Closes`) after WB3, B10 and part 1. Without it the bell polls.
+Issue #ISSUE-B9. **Two pull requests:** part 1 (`phase-8/notifications-hub`, lane M, size M, `Refs`) after B8 part 1, or after B7 when B8 is dropped; part 2 (`phase-8/web-live-bell`, lane W, size S, `Closes`) after WB3, B10 and part 1.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Notifications/NotificationsHub.cs`, `NotificationNudges.cs`; `tests/Community.Tests/NotificationHubTests.cs`, `HubClient.cs`
