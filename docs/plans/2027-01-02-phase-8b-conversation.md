@@ -71,7 +71,7 @@ What binds every task here:
 - **Tests.** Community's tests use `CommunityAppFactory` and `Viewer.New()` (`tests/Community.Tests/CommunityAppFactory.cs`, `ReactionApi.cs:12-19`); a class that asserts a metric shares a collection with every class that moves it, so every class this plan adds to `tests/Community.Tests` joins 8a's `reactions` (`ReactionsCollectionDefinition.cs`). Each test app also reads every earlier event of the run (`KafkaSettings.cs:6-14`): assert by the test's own ids. A task may add a helper or an optional parameter to the test project's `…Api.cs` files and to its factory. A step's tests are run by class, `dotnet test --project tests/<Project> --filter-class "*<Class>"`: they fail first, and after the step the whole project passes. "The four web commands" are `npm run lint && npm run format:check && npm test && npm run build`, in `web/`; every web part ends with them passing.
 - **The Mac.** **The owner's Compose stack is theirs:** no task starts, stops or wipes it, and no task uses the Mac's cluster. While the owner's rule of 2027-01-02 holds, no full-solution test run on the Mac: an implementer runs the test classes it writes, and its test project once before the last commit. CI proves the rest.
 - **Stopping.** An implementer cannot reach the owner and does not push. Wherever a step says **stop**: write the numbers and the options into the report, reply NEEDS_CONTEXT, and touch nothing further until a later dispatch brings the answer. Where a step needs a CI run of the task's branch, stop and name the run; the main session pushes and hands the numbers back.
-- **The budgets in force.** Community's memory limit in Compose is 256 MiB. PostgreSQL has `max_connections` 250 and the cluster budgets 246: no task adds a container, a pod or a pool. Redis is bounded (128 MiB in Compose, 80 MiB on the cluster, keys with a TTL evicted first, ADR 0043): a new key family says whether it has a TTL and why, and this plan adds none.
+- **The budgets in force.** Community's memory limit in Compose is 256 MiB. PostgreSQL has `max_connections` 250 and the cluster budgets 248 since Phase 8a Task A2: no task adds a container, a pod or a pool. Redis is bounded (128 MiB in Compose, 80 MiB on the cluster, keys with a TTL evicted first, ADR 0043): a new key family says whether it has a TTL and why, and this plan adds none.
 
 ## Review Focus
 
@@ -180,7 +180,7 @@ Issue #358. Lane M. **Two pull requests:** part 1 (`phase-8/comments-write`, `Re
 - **A video that is not public, or whose comments are off:** nothing about its comments can be read or changed, except that a comment's author and the video's creator can still delete one. Every other call by comment id (replies, `PATCH`, anyone else's `DELETE`, B3's like and pin) first answers 404 `not-found` when the video is not public by `Video.IsPublic`, as for an unknown comment, or 409 `comments-off` when its comments are off.
 - **Metric:** counter `community.comments`, tag `outcome`: `created`, `replied`, `edited`, `deleted`, `refused`. A 400 is not counted (as `Reactions/ReactionEndpoints.cs:37-41`).
 
-- [ ] **Step 1 (part 1): Failing tests for the writes**
+- [x] **Step 1 (part 1): Failing tests for the writes**
 
 `CommentWriteTests`:
 - `A_comment_is_stored_and_counted_once`: `comments` is 1 in the total and in today's row, `changed_at` is set, the text is stored trimmed, the author's profile row exists.

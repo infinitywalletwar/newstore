@@ -399,6 +399,34 @@ check_tempo_memory() {
     fi
 }
 
+# The nodes' memory, for CI's record (ADR 0039's note of 2027-01-02): each node's and every pod's memory in use
+# (metrics-server), and each node's "Allocated resources", the requests and limits the scheduler has placed there against
+# its allocatable share (the fence, ADR 0028). It prints what it can and never fails.
+show_nodes_memory() {
+    k top nodes || true
+    k top pods -A --sort-by=memory || true
+    k describe nodes | awk '/^Name:/ { print } /^Allocated resources:/ { shown = 1 }
+        shown && /^[^ ]/ && !/^Allocated resources:/ { shown = 0 } shown { print }' || true
+}
+
+# PostgreSQL's client connections now, counted by role (pg_stat_activity's usename), read in the instance pod as
+# check-data.sh reads max_connections: no credential leaves the cluster. Under its heading it prints one line per role,
+# or what went wrong, in the same stream; it never fails.
+show_connections_by_role() {
+    local primary rows
+    echo "Postgres client connections by role (pg_stat_activity):"
+    if ! primary="$(k -n data get cluster postgres -o jsonpath='{.status.currentPrimary}' 2>&1)" || [ -z "$primary" ]; then
+        echo "  could not read the Postgres primary's name: ${primary:-(empty)}"
+        return 0
+    fi
+    if rows="$(k -n data exec "$primary" -c postgres -- psql -At -F ' ' -c "SELECT usename, count(*) FROM pg_stat_activity
+        WHERE backend_type = 'client backend' GROUP BY usename ORDER BY usename" 2>&1)"; then
+        echo "${rows:-  no client connection}"
+    else
+        echo "  psql in $primary failed: $rows"
+    fi
+}
+
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "On the Mac").
 # compose.yaml names its project newstore, so this finds the stack whichever checkout started it. An image that
 # Compose built carries the project label too, and a container run from it with plain `docker run` inherits it, so

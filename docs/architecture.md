@@ -41,7 +41,7 @@ flowchart TB
     subgraph nsApp["newstore"]
         Web["web: Nginx, files only x2"]
         BFF["gateway: YARP BFF x2"]
-        Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2;<br/>media-worker and delivery-courier, which have no port"]
+        Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2, community;<br/>media-worker and delivery-courier, which have no port"]
     end
     subgraph nsData["data"]
         PG[("Postgres: CloudNativePG")]
@@ -63,7 +63,7 @@ flowchart TB
     nsApp -.-> Obs
 ```
 
-Not drawn: the gateway and the services get keys and tokens from Keycloak, Payments calls FakePay, and Media and its worker use Floci's S3 (`deploy/kind/paths.txt`). Community is not on the cluster yet: its chart is Phase 8a's Task A2.
+Not drawn: the gateway and the services get keys and tokens from Keycloak, Payments calls FakePay, and Media and its worker use Floci's S3 (`deploy/kind/paths.txt`). Community runs as one copy on kind, where two did not fit the memory and connection budgets; two are planned for the cloud in Phase 6 (ADR 0039).
 
 The browser reaches the app through one thing in the cluster, the Envoy proxy. Floci's S3 and FakePay's page, which stand in for outside services, have ports of their own on the Mac, as do Grafana and Prometheus. Each namespace is a trust zone, and a network policy says who may call whom.
 
@@ -73,12 +73,12 @@ The browser reaches the app through one thing in the cluster, the Envoy proxy. F
 - **Configuration and secrets:** non-secret settings are a ConfigMap per service, loaded as the same `Section__Key` variables as Compose. A secret is made once, with a random value, in a secret store (Floci's Secrets Manager on kind, AWS Secrets Manager in Phase 6). External Secrets copies it into ordinary Secrets, so Postgres and a service get the same password and git holds no value. Rotation is by hand: a new value in the store, a refresh, then a rollout (ADR 0031).
 - **Deploys:** every service is its own Helm release on one shared library chart, so a service deploys and rolls back alone. A migration runs as a hook Job before the pods are replaced; if it fails, the release fails and the old pods keep serving. One script installs everything in order. There is no GitOps controller yet.
 - **Health and shutdown:** startup and liveness probes call `/health/live`, which runs the checks tagged `live` (the process and its background loops), and readiness calls `/health/ready`, which runs every other check (what a request needs). A pod sleeps 5 s before it stops, then has 30 s to finish requests, commit its Kafka offsets and close, and at most 3 s more to send its last telemetry, inside a 45 s grace period. A rolling update removes no pod before its replacement is ready, a test on every pull request proves that a rolling restart drops no request, and a job started by hand drains a node under the same load, where a dropped arrival only warns and a failed request still fails (ADR 0034).
-- **Scaling:** the services on the request path run as two copies. The HTTP services scale on CPU with an HPA, and Delivery scales on the lag of the positions stream with KEDA, up to the partition count of its smallest topic. The last-copy test passes with two copies of Orders and of Inventory, which shows that correctness lives in Postgres and not in one process.
+- **Scaling:** the services on the request path run as two copies. The HTTP services scale on CPU with an HPA (Inventory's maximum is 2 on kind since Community came, ADR 0035), and Delivery scales on the lag of the positions stream with KEDA, up to the partition count of its smallest topic. The last-copy test passes with two copies of Orders and of Inventory, which shows that correctness lives in Postgres and not in one process.
 - **Monitoring:** the same stores and dashboards as Compose. Prometheus also scrapes what cannot push (the cluster's own state, the operators), and a second collector on each node reads the logs of pods that do not speak OTLP. A third dashboard shows the cluster: restarts, OOM kills, throttling and pending pods.
 
 ## Community (from Phase 8)
 
-Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable through the gateway's routes; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and so is Catalog's copy of the counts, on its cards and pages and in `sort=popular`.
+Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB, and one copy of 256 MiB on the kind cluster; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable through the gateway's routes; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and so is Catalog's copy of the counts, on its cards and pages and in `sort=popular`.
 
 ```mermaid
 flowchart TB

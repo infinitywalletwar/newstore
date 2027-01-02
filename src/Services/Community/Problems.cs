@@ -29,6 +29,21 @@ internal static class Problems
             title: $"You can follow at most {SubscriptionWriter.Limit} channels.",
             type: Type("subscription-limit"));
 
+    /// <summary>
+    /// 404 <c>not-found</c>: no comment the caller may reach has this id. One answer for an id never written, a deleted comment, a
+    /// reply hidden with its top comment and a comment of a video that is not public, so the answer does not say which.
+    /// </summary>
+    public static IResult NotFound() =>
+        Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No comment has this id.", type: Type("not-found"));
+
+    /// <summary>403 <c>not-yours</c>: the comment is someone else's. Its author edits it; its author or the video's creator deletes it.</summary>
+    public static IResult NotYours() =>
+        Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "This comment is not yours.", type: Type("not-yours"));
+
+    /// <summary>409 <c>comments-off</c>: the video's comments are off. A comment's author and the video's creator may still delete one.</summary>
+    public static IResult CommentsOff() =>
+        Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Comments are off for this video.", type: Type("comments-off"));
+
     public static IResult Validation(Dictionary<string, string[]> errors) =>
         Results.ValidationProblem(errors, type: Type("validation"));
 }

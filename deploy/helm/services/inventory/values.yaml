@@ -26,8 +26,10 @@ workloads:
     clients: { postgres: true, kafka: true, redis: false }
     # The gateway routes the warehouse and the copies; Orders reserves and releases copies.
     callers: { workloads: [gateway, orders], envoy: false, k6: false, anyone: false }
-    # 2 to 3 copies by CPU, at 70 % of the CPU request (ADR 0035). The Deployment then names no replicas; the HPA does.
-    autoscaling: { mode: hpa, min: 2, max: 3, cpuPercent: 70, kafka: {} }
+    # By CPU, at 70 % of the CPU request (ADR 0035). The Deployment then names no replicas; the HPA does. The maximum
+    # was 3 until Community came to the cluster: at 2 the budget holds 248 Postgres connections of 250 and the requests
+    # at every autoscaler's maximum stay under 12 GiB (the owner, 2027-01-02; ADR 0039).
+    autoscaling: { mode: hpa, min: 2, max: 2, cpuPercent: 70, kafka: {} }
     routes: []
     probes: {}
     shutdown: {}

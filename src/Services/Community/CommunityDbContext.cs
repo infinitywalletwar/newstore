@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
+using NewStore.Community.Comments;
 using NewStore.Community.Profiles;
 using NewStore.Community.Reactions;
 using NewStore.Community.Stats;
@@ -12,7 +13,8 @@ namespace NewStore.Community;
 
 /// <summary>
 /// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions, the subscriptions,
-/// their counters, the applied view flushes, the stats pass's day so far and the users' profiles; each feature adds its tables.
+/// their counters, the applied view flushes, the stats pass's day so far, the users' profiles and the comments; each feature adds
+/// its tables.
 /// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
@@ -37,6 +39,8 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
     public DbSet<StatsWindow> StatsWindows => Set<StatsWindow>();
 
     public DbSet<Profile> Profiles => Set<Profile>();
+
+    public DbSet<Comment> Comments => Set<Comment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -126,6 +130,15 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
         {
             profile.HasKey(p => p.UserId);
             profile.Property(p => p.UserId).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<Comment>(comment =>
+        {
+            // The writer makes the id from the request's time (a version 7 uuid), so the database makes none.
+            comment.Property(c => c.Id).ValueGeneratedNever();
+            comment.Property(c => c.Likes).HasDefaultValue(0L);
+            comment.Property(c => c.Replies).HasDefaultValue(0L);
+            comment.Property(c => c.Pinned).HasDefaultValue(false);
         });
     }
 }

@@ -1,0 +1,35 @@
+# Community (ADR 0039): what the service decides. The environment's addresses come from deploy/helm/env/kind.yaml
+# (.Values.env), and the library chart newstore-service writes the objects. Settings are compose.yaml's for community,
+# with the cluster's addresses.
+workloads:
+  community:
+    component: api
+    image: community
+    args: []
+    service: true
+    nodePort: 0
+    # One copy on kind: two did not fit the budget or the workers' room (the owner, 2027-01-02; ADR 0039). The count
+    # stays a value, so the cloud's values (Phase 6) can give it two. The library renders no disruption budget for one.
+    replicas: 1
+    # Catalog's size, the one ADR 0039 counted; Compose's limit is 256m too.
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
+    config:
+      Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
+      # Tokens carry the public issuer; the keys come from the address a pod can reach (ADR 0012). Community calls no
+      # service, so it has no client of its own.
+      Auth__Issuer: "{{ .Values.env.issuer }}"
+      Auth__MetadataAddress: "{{ .Values.env.keycloakUrl }}/realms/newstore/.well-known/openid-configuration"
+      Auth__RequireHttpsMetadata: "false"
+    secrets:
+      - { env: ConnectionStrings__Community, secret: community-db, key: connection-string }
+      - { env: ConnectionStrings__Redis, secret: redis-connection, key: connection-string }
+    clients: { postgres: true, kafka: true, redis: true }
+    # The gateway sends the browser's social calls (A11 adds the routes); no other service calls Community (ADR 0039).
+    callers: { workloads: [gateway], envoy: false, k6: false, anyone: false }
+    # A fixed number of copies, no autoscaler: an HPA's extra copies would need connections nobody has measured.
+    autoscaling: { mode: none }
+    routes: []
+    probes: {}
+    shutdown: {}
+# Community has no seed (src/Services/Community/Program.cs).
+migration: { enabled: true, workload: community, args: [migrate] }
