@@ -18,7 +18,7 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 
 | # | Decision | Task |
 |---|---|---|
-| 1 | A task is one issue, in one to three parts, `Refs` until the last `Closes`: 14 tasks, 26 parts, 25 pull requests (Catalog's two parts are one). **The size bound counts production code, not tests:** the main session's ruling of 2027-01-02 from 8a's record (the outline's M counted tests), which the owner confirms by merging this plan | all |
+| 1 | A task is one issue, in one to three parts, `Refs` until the last `Closes`: 14 tasks, 26 parts, 25 pull requests (Catalog's two parts are one). **No pull request passes about 500 changed lines of production code; tests are stated, not counted.** This is the main session's ruling of 2027-01-02 from 8a's record (the outline's M counted tests); the owner confirms it by merging this plan | all |
 | 2 | A profile's row is written by the first write that shows a name. Without `preferred_username` the name is `user-` and 8 characters of the `sub`. A name is 1 to 50 characters | B1 |
 | 3 | An author's name is read when a list is read (the channel first), never stored on a comment or a review | B1 |
 | 4 | A video's comment count is its visible comments, replies included. Deleting a top comment takes its replies off the count and leaves their rows | B2 |
@@ -729,7 +729,7 @@ Issue #ISSUE-EB. Branch `phase-8/conversation-proofs`. Lane E. Size M. After B10
 **Interfaces:**
 - **Consumes, ids:** `sign-in`, `user-name`, `search`, `video-card`, `video-tab`, `comment-sort`, `comment-text`, `comment-submit`, `comment`, `comment-reply`, `reply-text`, `reply-submit`, `replies-toggle`, `reply`, `comment-menu`, `comment-pin`, `comment-pinned`, `comment-creator`, `bell`, `bell-count`, `notification`, `review-star`, `review-submit`, `card-rating`. **Calls:** `GET /api/videos?ids=<id>`, whose card has `rating` and `ratingCount`. **Data:** the seeded video `00000000-0000-7000-8001-000000000011`, "Sourdough in Zero Gravity", of the channel "Orbital Kitchen" (`src/Services/Catalog/Seed/sample-catalog.json:3-11`), whose creator signs in as `orbital-kitchen` with that password.
 - **The design's "done when" for 8b,** word for word: with two users, one comments, the creator replies and pins, the first one's bell shows the reply; a review changes the average on the card. The third proof, the fan-out, is B6's test.
-- Two users in one test are two [browser contexts](https://playwright.dev/docs/browser-contexts), which Playwright offers for tests with several users.
+- Two users in one test are two [browser contexts](https://playwright.dev/docs/browser-contexts).
 
 - [ ] **Step 1: `conversation.spec.ts`**
 
