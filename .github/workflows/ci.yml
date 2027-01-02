@@ -213,7 +213,7 @@ jobs:
         run: tests/smoke/seed.sh http://localhost:8101 http://localhost:4566
       - name: An anonymous viewer is the gateway's key, and a forged header makes no new viewer
         # Five view calls of the seeded video through Nginx and the gateway, from two viewers: its views rise by exactly 2
-        # (tests/smoke/views.sh). kind-smoke gets the same call once Community is on the cluster (Phase 8a, A2).
+        # (tests/smoke/views.sh). kind-smoke makes the same call against the cluster.
         run: tests/smoke/views.sh https://localhost:8443 localhost.crt
       - name: The worker's FFmpeg is the one ADR 0018 measured, with libx264
         run: |
@@ -283,6 +283,22 @@ jobs:
           trap 'kill "$forward"' EXIT
           for _ in $(seq 30); do curl -s -o /dev/null http://localhost:8101/health/live && break; sleep 1; done
           curl -fsS 'http://localhost:8101/videos?q=sourdough' | jq -e '.total == 1'
+      - name: Community runs on the cluster
+        # Its migration hook completed, its one copy (a fixed count on kind, ADR 0039) is Available and never restarted,
+        # and /health/ready answers through a port-forward, as an operator reaches one service (ADR 0028).
+        run: |
+          selector=app.kubernetes.io/name=community,app.kubernetes.io/component=api
+          kubectl -n newstore wait --for=condition=Complete job/community-migrate --timeout=60s
+          kubectl -n newstore wait --for=condition=Available deploy/community --timeout=180s
+          kubectl -n newstore get pods -l "$selector" -o wide
+          kubectl -n newstore get deploy/community -o json | jq -e '.status.readyReplicas == 1' > /dev/null
+          kubectl -n newstore get pods -l "$selector" -o json | jq -e '
+            [.items[].status.containerStatuses[].restartCount] | add == 0' > /dev/null
+          kubectl -n newstore port-forward svc/community 8108:8080 > /dev/null &
+          forward=$!
+          trap 'kill "$forward"' EXIT
+          for _ in $(seq 30); do curl -s -o /dev/null http://localhost:8108/health/live && break; sleep 1; done
+          curl -fsS http://localhost:8108/health/ready
       - name: The Gateway serves the front door
         # Envoy Gateway ends TLS with cert-manager's certificate, which curl trusts through the CA newstore-ca (ADR 0032).
         # The same front-door.sh as compose-smoke: /healthz and the app from web, X-Trace-Id, and the 413 problem.
@@ -374,6 +390,10 @@ jobs:
         # Needs Inventory (Task 8): the 1000-copy edition reaches Catalog through Inventory and Kafka.
         # Catalog's edition, the HLS sample in the bucket and the private original, through the front door and Floci's node port.
         run: tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
+      - name: An anonymous viewer is the gateway's key, and a forged header makes no new viewer
+        # The same tests/smoke/views.sh as compose-smoke, with the cluster's address: five view calls of the seeded video,
+        # through Envoy and the gateway to Community, from two viewers, raise its views by exactly 2 (Phase 8a, A11).
+        run: tests/smoke/views.sh https://localhost:8443 ca.crt
       - name: Keycloak is ready and issues a service token
         # In production mode (ADR 0033). The port-forward is on 18180: 8180 is the Gateway's listener, which docker publishes
         # on the runner. The secret is the one Orders reads, so the realm's import and the service's setting are one value.
@@ -664,6 +684,17 @@ jobs:
         # can be here.
         if: always()
         run: df -h /
+      - name: Show the nodes' memory
+        # Whatever happened before, unlike "Show the cluster", which runs only on a failure: each node's memory in use and
+        # every pod's (metrics-server), and the memory requests and limits the scheduler has placed on each node, against
+        # its allocatable share (the fence, ADR 0028). The Mac's cluster never reached the services with Community in it
+        # (Phase 8a, A2), so this is where that reading comes from.
+        if: always()
+        run: |
+          kubectl top nodes || true
+          kubectl top pods -A --sort-by=memory || true
+          kubectl describe nodes | awk '/^Name:/ { print } /^Allocated resources:/ { shown = 1 }
+            shown && /^[^ ]/ && !/^Allocated resources:/ { shown = 0 } shown { print }' || true
       - name: Show the cluster
         if: failure()
         run: |
@@ -675,13 +706,14 @@ jobs:
           kubectl -n newstore logs job/inventory-migrate --tail=40 || true
           kubectl -n newstore logs job/orders-migrate --tail=40 || true
           kubectl -n newstore logs job/payments-migrate --tail=40 || true
+          kubectl -n newstore logs job/community-migrate --tail=40 || true
           kubectl -n stubs logs job/secret-seed --tail=20 || true
           kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true
           kubectl -n stubs logs deploy/fakepay --tail=40 || true
           kubectl -n newstore logs job/media-worker-migrate --tail=40 || true
           kubectl -n newstore logs job/delivery-migrate --tail=40 || true
-          for deployment in media media-worker delivery delivery-courier; do
+          for deployment in media media-worker delivery delivery-courier community; do
             kubectl -n newstore logs "deploy/$deployment" --tail=40 || true
           done
           kubectl get gateway,httproute -A
@@ -766,6 +798,17 @@ jobs:
         # kind-up prints it after up.sh; the proof pulls k6's image after that, so the lowest free space can be here.
         if: always()
         run: df -h /
+      - name: Show the nodes' memory
+        # Whatever happened before, unlike "Show the cluster", which runs only on a failure: each node's memory in use and
+        # every pod's (metrics-server), and the memory requests and limits the scheduler has placed on each node, against
+        # its allocatable share (the fence, ADR 0028). The Mac's cluster never reached the services with Community in it
+        # (Phase 8a, A2), so this is where that reading comes from.
+        if: always()
+        run: |
+          kubectl top nodes || true
+          kubectl top pods -A --sort-by=memory || true
+          kubectl describe nodes | awk '/^Name:/ { print } /^Allocated resources:/ { shown = 1 }
+            shown && /^[^ ]/ && !/^Allocated resources:/ { shown = 0 } shown { print }' || true
       - name: Show the cluster
         # A copy of kind-smoke's: both clusters come from the same kind-up with the same values, so the same things fail.
         if: failure()
@@ -778,13 +821,14 @@ jobs:
           kubectl -n newstore logs job/inventory-migrate --tail=40 || true
           kubectl -n newstore logs job/orders-migrate --tail=40 || true
           kubectl -n newstore logs job/payments-migrate --tail=40 || true
+          kubectl -n newstore logs job/community-migrate --tail=40 || true
           kubectl -n stubs logs job/secret-seed --tail=20 || true
           kubectl get externalsecret -A
           kubectl -n identity logs keycloak-0 --tail=60 || true
           kubectl -n stubs logs deploy/fakepay --tail=40 || true
           kubectl -n newstore logs job/media-worker-migrate --tail=40 || true
           kubectl -n newstore logs job/delivery-migrate --tail=40 || true
-          for deployment in media media-worker delivery delivery-courier; do
+          for deployment in media media-worker delivery delivery-courier community; do
             kubectl -n newstore logs "deploy/$deployment" --tail=40 || true
           done
           kubectl get gateway,httproute -A

@@ -80,6 +80,7 @@ As `kind-smoke` runs them against the cluster:
 tests/smoke/front-door.sh https://localhost:8443 ca.crt
 tests/smoke/routing.sh https://localhost:8443 ca.crt
 tests/smoke/seed.sh https://localhost:8443/api http://localhost:4566 ca.crt
+tests/smoke/views.sh https://localhost:8443 ca.crt
 ```
 
 ## What each check proves
