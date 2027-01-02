@@ -167,14 +167,21 @@ describe('comments tab', () => {
 
     const toggle = await screen.findByTestId('replies-toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // A disclosure: the name stays the count, `aria-expanded` carries the state, and `aria-controls` names the box the
+    // replies go in, which is there while they are hidden too.
+    expect(toggle).toHaveAccessibleName('3 replies');
+    const box = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
+    expect(box).not.toBeNull();
     // Replies are read when they are opened, not before.
     expect(api.calls(REPLIES)).toHaveLength(0);
 
     await user.click(toggle);
     await waitFor(() => expect(ids('reply')).toEqual(['r1', 'r2']));
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAccessibleName('3 replies');
     const r1 = screen.getAllByTestId('reply')[0]!;
     expect(screen.getByTestId('comment')).toContainElement(r1);
+    expect(box).toContainElement(r1);
     expect(within(r1).getByTestId('comment-author')).toHaveTextContent('Mira');
     expect(r1).toHaveTextContent('Reply r1');
 
@@ -238,7 +245,8 @@ describe('comments tab', () => {
     open();
 
     expect(await screen.findByTestId('comments-off')).toHaveTextContent('Comments are turned off for this video.');
-    for (const id of ['comment', 'comment-sort', 'comments-empty', 'load-more']) {
+    // The tab's label has no count either: its 0 would only say that nothing can be read.
+    for (const id of ['comment', 'comment-sort', 'comments-empty', 'load-more', 'comments-count']) {
       expect(screen.queryByTestId(id), id).toBeNull();
     }
   });

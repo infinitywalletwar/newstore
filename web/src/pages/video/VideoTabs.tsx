@@ -27,8 +27,9 @@ export function VideoTabs({ videoId, className }: { videoId: string; className?:
   const current = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'comments';
   const sort: CommentSort = params.get('sort') === 'newest' ? 'newest' : 'top';
   const comments = useInfiniteQuery({ ...queries.comments(videoId, sort), placeholderData: keepPreviousData });
-  // The latest page has Community's latest count.
-  const total = comments.data?.pages.at(-1)?.total;
+  // The latest page has Community's latest count. With comments off there is nothing to count.
+  const latest = comments.data?.pages.at(-1);
+  const total = latest?.commentsEnabled ? latest.total : undefined;
 
   return (
     <div className={className}>
