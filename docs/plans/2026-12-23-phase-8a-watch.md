@@ -176,7 +176,7 @@ Add the chart with `replicas: 2`, `resources: { requests: { cpu: 100m, memory: 2
 
 `community.assert.jq`, one line per fact, as `catalog.assert.jq` has them: the Deployment's probes, `preStop` sleep and rollout strategy from the library; the NetworkPolicy admits the gateway's pods and nobody else; the pod carries the three client labels; the migration hook Job runs `migrate`; no `HorizontalPodAutoscaler` and no `ScaledObject`; requests equal limits. In `gateway.assert.jq`: the ConfigMap has `Services__Community`. Run `deploy/helm/tests/check-charts.sh`. Expected: lint, kubeconform and every assertion pass. Commit: `feat(deploy): Community's chart, its database role and its network paths`.
 
-- [ ] **Step 3: Measure on the cluster**
+- [x] **Step 3: Measure on the cluster**
 
 The cluster needs the owner's Compose stack stopped. If the project `newstore` is running, **stop** with NEEDS_CONTEXT and go on only when a later dispatch says the owner has stopped it. Then `deploy/kind/up.sh --values load` from this branch with the quota **as it is**. Record: whether both Community pods are admitted and scheduled (`kubectl -n newstore get pods,events`); `kubectl top pods -n newstore` at rest; each worker's allocated memory (`kubectl describe node`) against the fence's 5,120 MiB; the connections in use per role (`pg_stat_activity`); the time `up.sh` printed for its services step, before and after. Then `deploy/kind/check-policies.sh --values load` (expected: the new `allow` and `deny` lines hold) and `deploy/kind/check-cluster.sh`.
 
@@ -189,11 +189,11 @@ Write into the pull request the measurements and these options, each with its ar
 
 **Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`.claude/rules/cluster.md`, "The memory rule", and the Constraints in `docs/requirements.md`) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
 
-- [ ] **Step 5: CI**
+- [x] **Step 5: CI**
 
 Add to `kind-smoke`, after "Catalog runs on the cluster", a step that waits for Community's Deployment to be Available with the chosen copies and reads `/health/ready` through `kubectl port-forward`. Commit, then **stop** with NEEDS_CONTEXT: "A2 needs the `charts` and `kind-smoke` runs of this branch". Expected, from the next dispatch: both green. Write `kind-smoke`'s duration on `main` and on this branch into the pull request; if it no longer fits its 60 minutes, **stop** and reply NEEDS_CONTEXT with the two durations: the limit is the owner's.
 
-- [ ] **Step 6: Docs, pull request**
+- [x] **Step 6: Docs, pull request**
 
 Walkthrough: a flowchart of the namespace `newstore` with the new pods and each allowed path into and out of them; the budget arithmetic as a table. Interview questions: "A new service needs memory and connections your cluster does not have. What are your options, in order?"; "What does a ResourceQuota protect you from that a limit does not?"
 
