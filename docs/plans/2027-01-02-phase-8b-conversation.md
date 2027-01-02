@@ -197,7 +197,7 @@ Issue #358. Lane M. **Two pull requests:** part 1 (`phase-8/comments-write`, `Re
 
 Implement with the migration `Comments`. Commit: `feat(community): comments and replies with their counters`.
 
-- [ ] **Step 2 (part 2): Failing tests for the lists**
+- [x] **Step 2 (part 2): Failing tests for the lists**
 
 `CommentListTests`:
 - `Newest_lists_top_comments_with_their_authors`: a channel's owner under the channel's name and slug, another user under the profile's; `byCreator` on the creator's.
@@ -210,7 +210,7 @@ Implement with the migration `Comments`. Commit: `feat(community): comments and 
 
 Implement. Commit: `feat(community): the comment lists by keyset`.
 
-- [ ] **Step 3: Pull requests**
+- [x] **Step 3: Pull requests**
 
 First lines of part 1: the bound 1 to 2,000 characters (the design, section 4); of part 2: 20 a page, at most 50. Walkthrough, part 1: a sequence diagram of a reply racing the delete of its parent, with who waits for which row; part 2: a flowchart of the page query with its `EXPLAIN`. Interview questions: "Soft delete or hard delete for a comment: what does each cost you later?"; "A counter and the rows it counts disagree. How did that happen, and how do you stop it?"
 

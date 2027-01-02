@@ -16,10 +16,107 @@ internal sealed record CommentDto(
     Guid Id, Guid VideoId, Guid? ParentId, string Text, AuthorDto Author, bool ByCreator, long Likes, long Replies, bool Pinned,
     bool Edited, DateTimeOffset CreatedAt);
 
+/// <summary>One page of <c>GET /videos/{id}/comments</c>.</summary>
+internal sealed record CommentPageDto(bool CommentsEnabled, long Total, List<CommentDto> Items, string? NextCursor);
+
+/// <summary>One page of <c>GET /comments/{id}/replies</c>.</summary>
+internal sealed record RepliesPageDto(List<CommentDto> Items, string? NextCursor);
+
 /// <summary>The comment endpoints and the rows behind them, as the tests use them.</summary>
 internal static class CommentApi
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// <c>GET /videos/{id}/comments</c>, anonymous unless a viewer is given. Every value is text, so a test can send one that is not
+    /// an id, a sort or a number; a null one is left out of the query.
+    /// </summary>
+    public static Task<HttpResponseMessage> GetCommentsAsync(
+        this HttpClient client, string videoId, string? sort = null, string? cursor = null, string? limit = null, Viewer? viewer = null) =>
+        client.SendAsync(
+            ReactionApi.Request(HttpMethod.Get, $"/videos/{videoId}/comments?{Query(("sort", sort), ("cursor", cursor), ("limit", limit))}", viewer),
+            Ct);
+
+    /// <summary><c>GET /comments/{id}/replies</c>, as <see cref="GetCommentsAsync"/>.</summary>
+    public static Task<HttpResponseMessage> GetRepliesAsync(
+        this HttpClient client, string commentId, string? cursor = null, string? limit = null, Viewer? viewer = null) =>
+        client.SendAsync(
+            ReactionApi.Request(HttpMethod.Get, $"/comments/{commentId}/replies?{Query(("cursor", cursor), ("limit", limit))}", viewer), Ct);
+
+    /// <summary>One page of the video's top comments, read anonymously; the answer must be 200.</summary>
+    public static async Task<CommentPageDto> CommentPageAsync(this HttpClient client, Guid videoId, string? cursor = null, int? limit = null)
+    {
+        using var response = await client.GetCommentsAsync(videoId.ToString(), cursor: cursor, limit: Text(limit));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CommentPageDto>(Ct))!;
+    }
+
+    /// <summary>One page of the comment's replies, read anonymously; the answer must be 200.</summary>
+    public static async Task<RepliesPageDto> RepliesPageAsync(this HttpClient client, Guid commentId, string? cursor = null, int? limit = null)
+    {
+        using var response = await client.GetRepliesAsync(commentId.ToString(), cursor, Text(limit));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<RepliesPageDto>(Ct))!;
+    }
+
+    /// <summary>The ids on every page of the video's top comments, from no cursor until <c>nextCursor</c> is null; fails after 100 pages.</summary>
+    public static Task<List<List<Guid>>> AllCommentPagesAsync(this HttpClient client, Guid videoId, int? limit = null) =>
+        AllPagesAsync(async cursor =>
+        {
+            var page = await client.CommentPageAsync(videoId, cursor, limit);
+            return (page.Items, page.NextCursor);
+        });
+
+    /// <summary>The ids on every page of the comment's replies, as <see cref="AllCommentPagesAsync"/>.</summary>
+    public static Task<List<List<Guid>>> AllReplyPagesAsync(this HttpClient client, Guid commentId, int? limit = null) =>
+        AllPagesAsync(async cursor =>
+        {
+            var page = await client.RepliesPageAsync(commentId, cursor, limit);
+            return (page.Items, page.NextCursor);
+        });
+
+    /// <summary>
+    /// Top comments of the video written straight into <c>comments</c>, one per time, each by an author of its own; returns their
+    /// ids in the same order. For a time the API cannot give, such as two comments of one instant. No counter moves.
+    /// </summary>
+    public static async Task<List<Guid>> InsertCommentsAsync(this CommunityAppFactory factory, Guid videoId, params DateTimeOffset[] createdAt)
+    {
+        var comments = createdAt.Select(at => new Comment
+        {
+            Id = Guid.CreateVersion7(at),
+            VideoId = videoId,
+            AuthorId = Guid.NewGuid(),
+            Text = "A comment",
+            CreatedAt = at,
+        }).ToList();
+        await factory.QueryAsync(db =>
+        {
+            db.Comments.AddRange(comments);
+            return db.SaveChangesAsync(Ct);
+        });
+        return [.. comments.Select(c => c.Id)];
+    }
+
+    private static async Task<List<List<Guid>>> AllPagesAsync(Func<string?, Task<(List<CommentDto> Items, string? Next)>> page)
+    {
+        var pages = new List<List<Guid>>();
+        string? cursor = null;
+        do
+        {
+            var (items, next) = await page(cursor);
+            pages.Add([.. items.Select(c => c.Id)]);
+            cursor = next;
+            Assert.True(pages.Count <= 100, "The list did not end within 100 pages.");
+        }
+        while (cursor is not null);
+
+        return pages;
+    }
+
+    private static string Query(params (string Name, string? Value)[] parameters) =>
+        string.Join('&', parameters.Where(p => p.Value is not null).Select(p => $"{p.Name}={Uri.EscapeDataString(p.Value!)}"));
+
+    private static string? Text(int? limit) => limit?.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary><c>POST /videos/{id}/comments</c>. <paramref name="parentId"/> is text, so a test can send one that is not an id.</summary>
     public static Task<HttpResponseMessage> PostCommentAsync(
