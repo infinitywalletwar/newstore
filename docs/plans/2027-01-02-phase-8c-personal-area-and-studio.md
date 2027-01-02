@@ -53,7 +53,6 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 - Community answers `avatarPath` and knows no media address (`src/Services/Community/Subscriptions/SubscriptionEndpoints.cs:11`); Catalog answers URLs (`src/Services/Catalog/Videos/VideoQueries.cs:128`). Only `hls/*` is public in the bucket (`src/Services/Media/Storage/StorageSetup.cs:67-80`).
 - `GET /me/videos` has no counts and no visibility (`src/Services/Catalog/Videos/VideoModels.cs:32-33`).
 - The seeded videos say 240 s (`src/Services/Catalog/Seed/sample-catalog.json`) and play one 10-second sample (`src/Services/Media/Seed/MediaSeeder.cs:26`); the browser tests' own file is 8 s (`.github/workflows/ci.yml:857-865`).
-- The player takes `onTimeUpdate` and `onEnded` only (`web/src/pages/video/VideoPlayer.tsx:13-28`), and a video's page in the studio has no tabs (`web/src/pages/manage/ManageVideoPage.tsx:73-83`).
 - The mock-up's overview shows "7 videos" and "31 videos". A list by cursor has no total, and the design names no count: those two tiles show none.
 - The cluster has no Community until 8a's A2 merges (`deploy/kind/services.txt`), and pull requests' browser tests run on the cluster. EC waits for it. The outline gives `deploy/` to A2 alone; C5 part 3 adds one setting to Community's chart, checked without a cluster.
 
@@ -70,12 +69,12 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 What binds every task here:
 
 - **Branch and pull request.** Branch `phase-8/<slug>` from the latest `main`. Conventional Commits. The last pull request of a task has `Closes #<issue>`, an earlier one `Refs #<issue>`; each ticks this plan's checkboxes for what it built. It merges only when CI is green.
-- **Size.** No pull request passes M, about 500 changed lines with tests (migrations and lock files not counted). One that grows stops and splits at the seam its task names, and says so.
-- **A new bound is named in the first lines of the pull request that introduces it,** with its value and where it comes from: the owner confirms it by merging.
+- **Size.** No pull request passes M, about 500 changed lines with tests (migrations and lock files not counted). One that grows stops, says where it would cut, and waits.
+- **A new bound is named in the first lines of its pull request,** with its value and its source: the owner confirms it by merging.
 - **Walkthrough** (`AGENTS.md`, "Teach while building"). What the code does, how to run it, why, the main alternative, at least one Mermaid diagram with a few sentences under it, and the interview questions the task names. A statement about a framework or a tool links its documentation or the command that proved it; unchecked, it stays out.
-- **Service code.** `Program.cs` keeps ADR 0005's shape. Errors are `application/problem+json` with `type` `urn:newstore:problem:<slug>`. A migration is added with `dotnet ef migrations add` (`.claude/rules/dotnet.md`).
-- **Community's conventions** (lane M), as 8a built them and 8b's plan states them. A path is the service's, without `/api`; an endpoint needs `Policies.SignedIn`, and the user is the token's `sub`. An id in a path is bound as text, so a malformed one gets the typed 404 (`Reactions/ReactionEndpoints.cs:24`). "Public" is `Video.IsPublic` and is never repeated in SQL (`Videos/Video.cs:12-22`). No foreign key to `videos` or `channels`. Locks are taken in one order: the row written, `video_stats`, `video_daily_stats`, `channel_stats`, then `notifications`. One migration per part, named in it.
-- **Tests.** Real PostgreSQL, Kafka and Redis through Testcontainers with the image tag passed. `NewStore.TestSupport`, never a copied factory. `TestContext.Current.CancellationToken` on every call that takes a token. A new handler in a service that runs as two copies gets a test with two hosts on one database (`tests/Shared/NewStore.TestSupport/TwoHosts.cs`).
+- **Service code** (`.claude/rules/dotnet.md`). `Program.cs` keeps ADR 0005's shape. Errors are `application/problem+json` with `type` `urn:newstore:problem:<slug>`.
+- **Community's conventions** (lane M), as 8a built them and 8b's plan states them. A path is the service's, without `/api`. An id in a path is bound as text, so a malformed one gets the typed 404 (`Reactions/ReactionEndpoints.cs:24`). "Public" is `Video.IsPublic` and is never repeated in SQL (`Videos/Video.cs:12-22`). No foreign key to `videos` or `channels`. Locks are taken in one order: the row written, `video_stats`, `video_daily_stats`, `channel_stats`, then `notifications`. One migration per part, named in it.
+- **Tests** (`.claude/rules/dotnet.md`). Real PostgreSQL, Kafka and Redis through Testcontainers; `NewStore.TestSupport`, never a copied factory. A new handler in a service that runs as two copies gets a test with two hosts on one database (`tests/Shared/NewStore.TestSupport/TwoHosts.cs`).
 - **8c adds no background loop, no Redis key, no metric, no pod, no database role and no realm client.** So no stack needs fresh volumes. A task that finds it needs a loop stops: a loop comes with its liveness check and a test with two hosts on one database. Community stays at 256 MiB in Compose; PostgreSQL stays at 250 connections with 246 budgeted; the limiter policies stay `checkout` (10 a minute), `view` (30), `social` (60) and 8b's `comment` and `report` (10 each).
 - **Service endpoints merge dark.** Only C8 edits `src/Gateway/Proxy/ProxyExtensions.cs`.
 - **Shared documents.** A service task changes no shared document: it explains itself in its pull request and, where one is named, its decision record. C8 and EC bring the documents up to date (decision 19). `.github/workflows/ci.yml` belongs to EC.
@@ -107,7 +106,7 @@ At most two implementers run Docker-backed tests at the same time. Browser tests
 
 ## File structure
 
-New folders: `src/Services/Community/Library/` (C1) and `Analytics/` (C6); `src/Services/Orders/Addresses/` (C2); `src/Services/Media/Images/` (C5); `web/src/library/` (the list shared by History, Watch later and Liked), `web/src/images/` (the picture picker), `web/src/charts/`, `web/src/studio/` (the studio's tabs), `web/src/player/` and `web/src/comments/` (moved there by WC3), and `web/src/pages/me/`, `orders/`, `settings/`, `studio-analytics/`, `studio-comments/`, `studio-sales/`, `studio-channel/`. Each task lists its files.
+New folders: `src/Services/Community/Library/` (C1) and `Analytics/` (C6); `src/Services/Orders/Addresses/` (C2); `src/Services/Media/Images/` (C5); `web/src/library/` (the list shared by History, Watch later and Liked), `web/src/images/` (the picture picker), `web/src/charts/`, `web/src/studio/` (the studio's tabs), `web/src/player/` and `web/src/comments/` (moved there by WC3), and `web/src/pages/me/`, `orders/`, `settings/`, `studio-analytics/`, `studio-comments/`, `studio-sales/`, `studio-channel/`.
 
 Names of classes, files and indexes inside these folders, the SQL of the keyset queries, the JSON beyond the fields a task names, a `data-testid` a task does not name, the layout within the mock-ups of `store.html` and the site's texts are left to the implementer, as the design says. A field the backend may not send yet is read with a default in the web app.
 
@@ -179,7 +178,7 @@ Issue #ISSUE-C2. Branch `phase-8/my-orders-and-addresses`. Lane O. Size M; if it
 
   | Call | Answer |
   |---|---|
-  | `GET /me/orders?cursor=&limit=` | 200 `{"items":[…],"nextCursor":…}`: the caller's orders of every status, newest `created_at` first, then `id`. An item is `OrderResponse` with a new field `createdAt`. `limit` 1 to 50, default 20; a bad cursor or limit is a 400 |
+  | `GET /me/orders?cursor=&limit=` | 200 `{"items":[…],"nextCursor":…}`: the caller's orders of every status, newest `created_at` first, then `id`. An item is `OrderResponse` with a new field `createdAt`. `limit` 1 to 50, default 20; a bad cursor or limit is a 400. The cursor is opaque, and its encoding is the implementer's (`src/Services/Community/Subscriptions/FeedCursor.cs` is one way) |
   | `GET /me/addresses` | 200, an array of `{"id","address","latitude","longitude","createdAt"}`, newest first |
   | `POST /me/addresses` with `{"address","latitude","longitude"}` | 201 with the address. 400 by the delivery's rules, at `address`, `latitude`, `longitude`. 409 `address-limit` when the caller has 5 |
   | `DELETE /me/addresses/{id}` | 204, also for an unknown id and for another buyer's, which stays |
@@ -296,7 +295,7 @@ The note in ADR 0042: Inventory consumes the snapshots, why it keeps no copy, an
 
 ### Task C5: Images (can wait)
 
-Issue #ISSUE-C5. **Three pull requests**, each within M: part 1, Media (`phase-8/image-uploads`, lane O, `Refs`, after C3); part 2, Catalog (`phase-8/channel-and-video-images`, lane C, `Refs`, after part 1 and C4a); part 3, Community (`phase-8/profile-avatar`, lane M, `Closes`, after part 1, the rest of lane M and 8a's A2). Runs last in its lanes. Without it the web app's picture pickers say that pictures are not available, and nothing else changes.
+Issue #ISSUE-C5. **Three pull requests**, each within M: part 1, Media (`phase-8/image-uploads`, lane O, `Refs`, after C3); part 2, Catalog (`phase-8/channel-and-video-images`, lane C, `Refs`, after part 1 and C4a); part 3, Community (`phase-8/profile-avatar`, lane M, `Closes`, after part 1, the rest of lane M and 8a's A2). Runs last in its lanes. Without it the web app's picture pickers say so, and nothing else changes.
 
 **Files, part 1:**
 - Create: `src/Services/Media/Images/` (the endpoint and its contracts), `tests/Media.Tests/ImageTests.cs`
@@ -463,7 +462,7 @@ Issue #ISSUE-WC1. Lane W. **Four pull requests**, each within M: part 1, the wat
   - `GET /api/me/history`: `{ items: { videoId; positionSeconds; watchedAt }[]; nextCursor }`. `GET /api/me/watch-later`, `GET /api/me/liked`: `{ items: string[]; nextCursor }`. `DELETE /api/me/history/{videoId}`, `DELETE /api/me/history`: 204. `GET`, `PATCH /api/me/profile`, which 8b built and no page calls yet: `{ userId; displayName; avatarPath; channel: { id; slug; name } | null; historyPaused: boolean }`, a name of 1 to 50 characters; with C7 also `notifications: Record<type, boolean>` for the seven types, with C5 `avatarUrl`.
   - `GET /api/me/orders`: `{ items: (Order & { createdAt })[]; nextCursor }`. `GET /api/me/addresses`: `{ id; address; latitude; longitude; createdAt }[]`. `POST`: 201, or 409 `address-limit`. `DELETE /api/me/addresses/{id}`: 204.
   - `POST /api/images` with `{ contentType; sizeBytes }`: `{ path; uploadUrl; expiresAt }`; then one `PUT` of the file to `uploadUrl`, outside `http.ts`, as a part goes (`web/src/pages/studio/put-part.ts`). A 404 means pictures are not built yet.
-  - Every list is ids joined with Catalog's cards as the feed is (`web/src/api/queries.ts:70-79`, `:129-136`): an id Catalog left out is skipped.
+  - History, Watch later and Liked are ids joined with Catalog's cards as the feed is (`web/src/api/queries.ts:70-79`, `:129-136`): an id Catalog left out is skipped. An order's title is read as My copies reads it, `queries.video(id)` for each video (`web/src/pages/copies/CopiesPage.tsx:55`), so an unlisted video keeps its title.
   - The mock answers each call of Community through `community(handler)` (`web/mock/api.ts:319-328`), so `?mock=community-down` fails it too; a new flag, `images-off`, answers 404 to `POST /api/images`.
 - **Produces, `queries`:** `history()` `['me','history']`, `watchLater()` `['me','watch-later']`, `liked()` `['me','liked']`, `myOrders()` `['me','orders']`, all infinite by cursor; `myAddresses()` `['me','addresses']`.
 - **Produces, routes**, lazy, with `requireSignedIn`: `me`, `me/history`, `me/watch-later`, `me/liked`, `me/orders`, `me/settings`.
@@ -471,13 +470,13 @@ Issue #ISSUE-WC1. Lane W. **Four pull requests**, each within M: part 1, the wat
 - **New ids.** Part 1: `save` (`aria-pressed`), `resume-note`, `resume-restart`. Part 2: `nav-you`, `nav-history`, `nav-watch-later`, `nav-liked`; `history`, `watch-later` and `liked` (each the `<ul>` of `video-card`s), with `history-empty`, `history-error` and their like; `card-progress` on a card with a position; `history-remove`, `history-clear`, `history-pause`; `watch-later-remove`; `load-more`. Part 3: `nav-orders`; `me-history`, `me-tile` with `data-tile`; `orders`, `order-row` with `data-order-id`, `order-row-status`, `order-row-copy`, `order-link`. Part 4: `settings-name`, `settings-save`, `settings-error`; `address-row`, `address-delete`; `notify-toggle` with `data-type`; `image-file`, `image-error`, `images-off`; in the delivery form `saved-address` and `save-address`.
 - **Rules (the design, sections 4 and 8):**
   - The player reports the position **every 15 seconds** while it plays, on pause and at the end, for a signed-in viewer whose `/me` answered; one call at a time; a failure shows nothing.
-  - The video starts from the saved position when it is **more than 10 seconds and less than 95 %** of the video's length; `resume-note` says from where, and `resume-restart` goes to the start. A position that arrives after the viewer has played past the first second is ignored. The player never waits for `/me`.
+  - The video starts from the saved position when it is **more than 10 seconds and less than 95 %** of the video's length (Catalog's `durationSeconds`); `resume-note` says from where, and `resume-restart` goes to the start. A position that arrives after the viewer has played past the first second is ignored. The player never waits for `/me`.
   - Save is optimistic, as a like is (`web/src/social/use-optimistic-write.ts`: its calls go out one at a time), and off with the other social controls when `/me` failed.
   - A list that fails shows its own notice with Try again in the list's place, never the route's error page. Orders is Orders': it shows with Community down. `VideoList` avoids a fault the feed still has (8a's ledger; `web/src/pages/feed/Feed.tsx:52`): when Catalog left out every id of a page, it asks for the next page instead of showing an empty list over Load more.
   - The left menu gains "You" with History, Watch later, Liked and Orders beside My copies; the phone's bar gets one entry, `nav-you`, to `/me`.
-  - The overview shows up to 4 history cards and a tile each for Watch later, Liked, My copies, Orders, Subscriptions and Notifications, with a count only where a read already has one.
-  - An order's row shows the video's title from Catalog, its status, price, date and copy number, and links to `/orders/{id}`.
-  - The delivery form offers the saved addresses: choosing one fills the address and the pin. `save-address` saves what was typed when the order is placed; a failed save shows nothing and does not stop the order. Its props do not change (`web/src/delivery/DeliveryForm.tsx:17-24`).
+  - The overview shows up to 4 history cards and a tile each for Watch later, Liked, My copies, Orders, Subscriptions and Notifications, with a count only where a read has one.
+  - An order's row shows the video's title, or "Video unavailable" as My copies says, its status, price, date and copy number, and links to `/orders/{id}`.
+  - The delivery form offers the saved addresses: choosing one fills the address and the pin. `save-address` saves what was typed when the order is placed; a failed save shows nothing and does not stop the order. A failed read of the addresses (a 404 until C8 merges) shows none, and the form works as today. Its props do not change (`web/src/delivery/DeliveryForm.tsx:17-24`).
   - Settings: the display name and avatar (8b's profile), the saved addresses, and with C7 the notification types. Pausing history is on the History page.
 
 - [ ] **Step 1 (part 1): The first test is the resume**
@@ -498,7 +497,7 @@ Issue #ISSUE-WC1. Lane W. **Four pull requests**, each within M: part 1, the wat
 
 - [ ] **Step 5 (part 4): Failing tests, implement, pull request**
 
-`The_name_is_saved_and_its_problem_shows_at_the_field`; `An_address_is_deleted_and_the_sixth_is_refused_with_its_title`; `A_saved_address_fills_the_delivery_form_and_its_pin`; `Save_this_address_posts_it_with_the_order`; `A_failed_address_save_does_not_stop_the_order`; `A_picture_is_put_to_its_url_and_its_path_sent`; `Without_the_images_route_the_picker_says_so`; `A_notification_type_is_switched_off`. Expected: the four commands pass; in CI `checkout.spec.ts` and `delivery.spec.ts` pass with the changed form. Commit: `feat(web): Settings, and saved addresses at the checkout`. Walkthrough, in each part its own: a state diagram of the position (saved, resumed, ignored); a sequence diagram of a list built from two services. Interview questions: "How does a player continue across devices, and what do you store for it?"; "A page joins two services in the browser. What does it show when one of them is down?"
+`The_name_is_saved_and_its_problem_shows_at_the_field`; `An_address_is_deleted_and_the_sixth_is_refused_with_its_title`; `A_saved_address_fills_the_delivery_form_and_its_pin`; `Save_this_address_posts_it_with_the_order`; `A_failed_address_save_does_not_stop_the_order`; `Without_the_addresses_route_the_form_works_as_before`; `A_picture_is_put_to_its_url_and_its_path_sent`; `Without_the_images_route_the_picker_says_so`; `A_notification_type_is_switched_off`. Expected: the four commands pass; in CI `checkout.spec.ts` and `delivery.spec.ts` pass with the changed form. Commit: `feat(web): Settings, and saved addresses at the checkout`. Walkthrough, in each part its own: a state diagram of the position (saved, resumed, ignored); a sequence diagram of a list built from two services. Interview questions: "How does a player continue across devices, and what do you store for it?"; "A page joins two services in the browser. What does it show when one of them is down?"
 
 ---
 
@@ -611,7 +610,7 @@ Issue #ISSUE-EC. Branch `phase-8/library-and-studio-proofs`. Lane E. Size M. Aft
 - Modify: `tests/e2e/helpers.ts`, `playwright.config.ts:19-24` (both specs join the `chrome` project: they play a video), `tests/e2e/README.md` (the specs table); `.github/workflows/ci.yml:857-865` and `.github/workflows/nightly.yml:155-164` (the 20-second clip); `web/ARCHITECTURE.md` (the ids the specs use are marked **e2e**); `docs/phases.md` ("Where each phase stands"), `README.md` ("Where it stands")
 
 **Interfaces:**
-- **Consumes, ids:** `sign-in`, `user-name`, `search`, `video-card`, `player`, `subscribe`, `edition`, `buy`, `pay`, `copy-number`, `studio-link`, `new-video-title`, `create-video`, `studio-row`, `upload-file`, `upload-status`, `manage-link`, `new-edition`, `edition-format`, `edition-price-input`, `edition-copies-input`, `save-edition`; of 8c: `save`, `resume-note`, `nav-history`, `history`, `card-progress`, `nav-watch-later`, `watch-later`, `nav-orders`, `order-row`, `order-row-status`, `order-row-copy`, `strip-views-today`, `strip-sold-today`, `row-visibility`, `row-views`, `row-sold`, `manage-tab`, `remove-video`, `confirm-remove-video`; of 8a and 8b: `nav-subscriptions`, `feed`, `bell`, `notifications`, `notification`.
+- **Consumes, ids:** `search`, `video-card`, `player`, `subscribe`, `edition`, `buy`, `pay`, `copy-number`, `studio-link`, `new-video-title`, `create-video`, `studio-row`, `upload-file`, `upload-status`, `manage-link`, `new-edition`, `edition-format`, `edition-price-input`, `edition-copies-input`, `save-edition`; of 8c: `save`, `resume-note`, `nav-history`, `history`, `card-progress`, `nav-watch-later`, `watch-later`, `nav-orders`, `order-row`, `order-row-status`, `order-row-copy`, `strip-views-today`, `strip-sold-today`, `row-visibility`, `row-views`, `row-sold`, `manage-tab`, `remove-video`, `confirm-remove-video`; of 8a and 8b: `nav-subscriptions`, `feed`, `bell`, `notifications`, `notification`.
 - **Consumes, helpers and data:** `registerBuyer` (`tests/e2e/helpers.ts:18-33`) and 8b's `signInAs(page, username)`; the creator `orbital-kitchen`, whose password is its name; the way `video.spec.ts:6-31` creates a video and waits for `Published`.
 - **The clip:** `tests/e2e/fixtures/long.mp4`, 20 seconds, made like `sample.mp4` in the same step of both workflows. The seeded sample plays 10 s, and the rule needs more than 10.
 - **New helpers:** `publishVideo(page, file, title)`, which returns the video's id once its row says Published and Catalog answers for it; `sellDigital(page, videoId, price, copies)`.
@@ -623,7 +622,7 @@ The creator publishes `long.mp4` under a unique title, with a Digital edition. A
 
 - [ ] **Step 2: `studio.spec.ts`**
 
-Two browser contexts. A new buyer subscribes to `orbital-kitchen`. The creator reads `strip-views-today` and `strip-sold-today`, then publishes `long.mp4` with a Digital edition. The buyer finds it in Subscriptions and, behind `bell`, as a `notification`, plays it for 12 seconds, saves it and buys the copy. Within 60 s the creator's strip shows each of the two numbers at least one higher, and the video's row shows `row-views` 1 and `row-sold` 1.
+Two browser contexts. A new buyer subscribes to `orbital-kitchen`. The creator reads `strip-views-today` and `strip-sold-today`, then publishes `long.mp4` with a Digital edition. The buyer finds it in Subscriptions and, behind `bell`, as a `notification`, plays it for 12 seconds, saves it and buys the copy. Within 60 s the creator's strip shows each of the two numbers at least one higher, and the video's row shows `row-views` 1 and `row-sold` 1. (A run across midnight UTC fails here once; CI's retry covers it.)
 
 Then the creator sets `row-visibility` to Private, and for the buyer, polled for up to 30 s: the search for the title has no `video-card`; the channel's page, Subscriptions, History and Watch later have no card with the title; no `notification` has the title; `GET /api/videos/<id>` is a 404 and `GET /api/videos?ids=<id>` has no item. Last, the creator removes the video on its Details tab: `GET /api/videos/<id>` and its editions answer 410.
 
@@ -633,7 +632,7 @@ Both workflows make `long.mp4`, 20 seconds (this plan; name it in the pull reque
 
 - [ ] **Step 4: Documents, pull request**
 
-`docs/phases.md` and the README say 8c is built and waits for the owner's checks; `tests/e2e/README.md` lists the two specs; the inventory marks their ids. Walkthrough: this plan's dependency diagram with the proof that covers each task; the "private video" check as a table of where it looked. Hands-on change for the owner: make a video private in the studio, then look for it signed in as a buyer. Interview questions: "How do you prove that something appears nowhere?"; "Which of these checks belong in a browser test, and which lower down?"
+`docs/phases.md` and the README say 8c is built and waits for the owner's checks; `tests/e2e/README.md` lists the two specs; the inventory marks their ids. Walkthrough: this plan's dependency diagram with the proof that covers each task; the "private video" check as a table of where it looked. Interview questions: "How do you prove that something appears nowhere?"; "Which of these checks belong in a browser test, and which lower down?"
 
 ---
 
