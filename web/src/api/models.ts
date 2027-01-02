@@ -181,6 +181,56 @@ export interface FeedPage {
   nextCursor: string | null;
 }
 
+// --- Community (Phase 8b): comments. Anyone may read them. Problems: `video-not-public` and `not-found` (404),
+// `comments-off` (409). ---
+
+/** Who wrote a comment: a channel's name when they have one (`channelSlug` leads to it), else their profile's name. */
+export interface Author {
+  id: string;
+  name: string;
+  /** Null until profiles get images (8c). */
+  avatarPath: string | null;
+  channelSlug: string | null;
+}
+
+/** "top": the pinned comment, then the most liked, then the newest. Community's default is "newest". */
+export type CommentSort = 'top' | 'newest';
+
+/** A top comment (`parentId` null) or a reply. `text` is plain text, as the author wrote it. */
+export interface Comment {
+  id: string;
+  videoId: string;
+  parentId: string | null;
+  text: string;
+  author: Author;
+  /** Written by the video's creator. */
+  byCreator: boolean;
+  likes: number;
+  /** A top comment's visible replies; 0 for a reply. */
+  replies: number;
+  pinned: boolean;
+  edited: boolean;
+  createdAt: string;
+  likedByMe: boolean;
+}
+
+/**
+ * `GET /api/videos/{id}/comments`: one page of top comments, 20 at most. `total` is the video's visible comments,
+ * replies included. With comments off: `commentsEnabled` false, no items and `total` 0.
+ */
+export interface CommentsPage {
+  commentsEnabled: boolean;
+  total: number;
+  items: Comment[];
+  nextCursor: string | null;
+}
+
+/** `GET /api/comments/{id}/replies`: one page of a top comment's replies, oldest first. */
+export interface RepliesPage {
+  items: Comment[];
+  nextCursor: string | null;
+}
+
 export interface PagedResult<T> {
   items: T[];
   page: number;
@@ -252,7 +302,7 @@ export interface MyEdition {
   copiesHeld: number;
   /** Copies sold: reservations confirmed after the buyer's payment succeeded, each with its copy number. */
   copiesSold: number;
-  /** `copiesSold × price`, worked out by Inventory: the README's "test revenue" (ADR 0038). */
+  /** `copiesSold × price`, worked out by Inventory: "test revenue" in E-4, docs/requirements.md (ADR 0038). */
   revenue: number;
   state: MyEditionState;
   /** Inventory's PATCH would change the price and the copies: no copy was ever reserved and the sale runs (E-2). */

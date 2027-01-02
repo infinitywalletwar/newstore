@@ -127,7 +127,7 @@ stop_one delivery "$stopped"
 # shipment Delivery has, so the handler stores nothing. The proof is Kafka's own: the positions group's committed
 # offsets reach the end of each partition that got a position, and at least one of those partitions belongs to the copy
 # that stayed. (Run 49629274075 looked for the ids in that copy's log instead, and found none in 60 s; why is not known.)
-positions_group=NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (AGENTS.md, Streams)
+positions_group=NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (.claude/rules/messaging.md, Streams)
 stayed_address="$(k -n newstore get pod "$stayed" -o jsonpath='{.status.podIP}')"
 # One line per partition of the group: partition, committed offset, end offset, lag, the owner's address.
 positions_table() {

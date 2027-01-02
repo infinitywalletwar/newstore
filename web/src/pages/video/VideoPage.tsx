@@ -24,6 +24,7 @@ import type { Social } from './social';
 import { UpNext } from './UpNext';
 import { useViewReport } from './useViewReport';
 import { VideoPlayer } from './VideoPlayer';
+import { VideoTabs } from './VideoTabs';
 
 // The form brings Leaflet, which this page's own chunk must not contain: it is fetched when a DVD is first bought.
 const DeliveryForm = lazy(() => import('../../delivery/DeliveryForm').then((m) => ({ default: m.DeliveryForm })));
@@ -35,12 +36,13 @@ interface OrderRequest {
 }
 
 /**
- * A video: the player, what it is with its channel, likes and description, its editions with Buy, and "Up next". A DVD
- * asks where to send it first, in a dialog; any other format is ordered at once. Either way a new order opens its own
- * page, where it is paid.
+ * A video: the player, what it is with its channel, likes and description, the tabs Comments and Reviews, its editions
+ * with Buy, and "Up next". A DVD asks where to send it first, in a dialog; any other format is ordered at once. Either
+ * way a new order opens its own page, where it is paid.
  *
- * Community's part (the viewer's like and subscription, the view) can fail while Catalog answers: its controls turn
- * off with a note, and the player, the editions and buying go on as before.
+ * Community's part (the viewer's like and subscription, the view, the comments) can fail while Catalog answers: its
+ * controls turn off with a note, the Comments tab shows its own notice, and the player, the editions and buying go on
+ * as before.
  */
 export function VideoPage() {
   const { id = '' } = useParams();
@@ -146,9 +148,11 @@ export function VideoPage() {
     <>
       <title>{video.data ? `${video.data.title} · newstore` : 'newstore'}</title>
       <BackLink to="/" label="All videos" className="mb-5" />
-      {/* From `lg` the player and what it is fill the first column; the editions and "Up next" the second, beside both.
-          Wide mode moves only the classes: the player keeps its place in the tree, so the video plays on. */}
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr] lg:gap-x-8 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-x-10">
+      {/* From `lg` the player, what it is and the tabs fill the first column; the editions and "Up next" the second,
+          beside all three. Below `lg` one column, in the tree's order: the editions with Buy come before the tabs, so
+          the conversation never pushes buying down. Wide mode moves only the classes: the player keeps its place in
+          the tree, so the video plays on. */}
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_auto_1fr] lg:gap-x-8 xl:grid-cols-[minmax(0,1fr)_24rem] xl:gap-x-10">
         <div className={cx('min-w-0 lg:row-start-1', wide ? 'lg:col-[1/-1]' : 'lg:col-start-1')}>
           {!video.data ? (
             <AboutSkeleton />
@@ -184,7 +188,7 @@ export function VideoPage() {
         <div
           className={cx(
             'mt-10 flex min-w-0 flex-col gap-10 lg:col-start-2',
-            wide ? 'lg:row-start-2 lg:mt-6' : 'lg:row-[1/span_2] lg:mt-0',
+            wide ? 'lg:row-[2/span_2] lg:mt-6' : 'lg:row-[1/span_3] lg:mt-0',
           )}
         >
           <Editions
@@ -200,6 +204,9 @@ export function VideoPage() {
           />
           <UpNext query={related} />
         </div>
+        {/* By the address's id, not the video's answer, so the comments are read side by side with the video. Keyed
+            by it: the last video's comments must not stay on screen while the next one's load. */}
+        <VideoTabs key={id} videoId={id} className="mt-10 min-w-0 lg:col-start-1 lg:row-start-3" />
       </div>
 
       <Dialog

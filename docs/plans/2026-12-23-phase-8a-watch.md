@@ -64,7 +64,7 @@ From `AGENTS.md`, what binds every task here:
 - **The Mac.** No browser. No `sudo`, no install. Other projects' containers (`sql-labs`, `azure-local`) are never touched. **The owner's Compose stack is theirs:** an implementer never starts, stops or restarts it and never runs `docker compose down -v`, which wipes their data. A step that needs a fresh stack is done by the main session with the owner; a task's own proof comes from its tests and from CI.
 - **Stopping for the owner.** An implementer cannot reach the owner. Wherever a step says **stop**: write the measurement and the options into the report, reply NEEDS_CONTEXT, and touch nothing further until a later dispatch says the owner agreed.
 - **CI runs.** An implementer does not push. Where a step needs a CI run of the task's own branch, the implementer commits, **stops** with NEEDS_CONTEXT naming the run it needs, and the main session pushes the branch and hands the run's numbers back in the next dispatch.
-- **README.** A task that changes what the README describes updates it in the same pull request.
+- **README and `docs/`.** A task that changes what the README or a document under `docs/` describes updates it in the same pull request.
 
 ## Review Focus
 
@@ -159,7 +159,7 @@ Issue #275. Branch `phase-8/community-chart`. Lane K. Size M. **Owns the Mac's c
 
 **Files:**
 - Create: `deploy/helm/services/community/` (`Chart.yaml`, `values.yaml`, `templates/all.yaml`: Catalog's three files with Community's values), `deploy/helm/tests/community.assert.jq`
-- Modify: `deploy/kind/services.txt` (a line `community newstore deploy/helm/services/community`, after `catalog`), `deploy/helm/platform/values.yaml` (`postgres.roles`, and only after the owner's word `quotas` and `maxConnections`), `deploy/kind/paths.txt`, `deploy/helm/services/gateway/values.yaml` (`Services__Community: http://community:8080`), `deploy/helm/tests/gateway.assert.jq`, `.github/workflows/ci.yml` (`kind-smoke`: "Community runs on the cluster"), `README.md` ("On Kubernetes": Community in the diagram's `Svc` line)
+- Modify: `deploy/kind/services.txt` (a line `community newstore deploy/helm/services/community`, after `catalog`), `deploy/helm/platform/values.yaml` (`postgres.roles`, and only after the owner's word `quotas` and `maxConnections`), `deploy/kind/paths.txt`, `deploy/helm/services/gateway/values.yaml` (`Services__Community: http://community:8080`), `deploy/helm/tests/gateway.assert.jq`, `.github/workflows/ci.yml` (`kind-smoke`: "Community runs on the cluster"), `docs/architecture.md` ("On Kubernetes": Community in the diagram's `Svc` line, and the sentence under the diagram that says Community is not on the cluster yet)
 
 **Interfaces:**
 - **Consumes (A1):** image `community`, port 8080, `ConnectionStrings__Community` from the Secret `community-db` (key `connection-string`), `ConnectionStrings__Redis` from `redis-connection`, `Messaging__BootstrapServers`, `Auth__Issuer`, `Auth__MetadataAddress`, migration args `[migrate]`.
@@ -185,9 +185,9 @@ The cluster needs the owner's Compose stack stopped. If the project `newstore` i
 Write into the pull request the measurements and these options, each with its arithmetic from `check-budget.sh`:
 1. **Two replicas:** the new requests quota and limits quota for `newstore`, the pool size, and either a new `maxConnections` or the named pools that shrink to stay inside 250.
 2. **One replica with a small pool on kind, two on AWS** (the design's fallback), as `replicas: 1` in `values.yaml` with a comment and the count as a value for Phase 6; what that costs (no second copy of Community in the rollout and two-host proofs on kind).
-3. Whether the fence is touched. This plan expects not: the fence caps nodes, and `AGENTS.md` says never to raise a node's share.
+3. Whether the fence is touched. This plan expects not: the fence caps nodes, and `.claude/rules/cluster.md` says never to raise a node's share.
 
-**Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`AGENTS.md`, "The memory rule", and the README's Constraints) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
+**Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`.claude/rules/cluster.md`, "The memory rule", and the Constraints in `docs/requirements.md`) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
 
 - [ ] **Step 5: CI**
 
@@ -539,11 +539,11 @@ Issue #283. Branch `phase-8/related-and-suggest`. Lane C. Size S. Runs last in t
 - **Consumes (A8, A9):** `video_stats.views_last_7_days`, `videos.category`, the card.
 - **Produces:** `GET /videos/{id}/related`: an array of up to **12** cards of published videos, the same channel first (newest first), then the same category by views in the last 7 days; never the video itself; 404 `not-found` for an unknown or unpublished id. `GET /search/suggest?q=`: an array of up to **8** distinct titles of published videos that start with the typed text, ignoring case; an empty array when `q` is shorter than 2 characters. The gateway routes for both exist already (A11).
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 `RelatedTests`: `The_same_channel_comes_first_then_the_category_by_views`; `At_most_twelve`; `The_video_itself_and_drafts_are_left_out`; `A_video_alone_in_its_channel_and_category_has_none`; `An_unknown_video_is_404`. `SuggestTests`: `Titles_that_start_with_the_text_ignoring_case`; `At_most_eight_and_each_title_once`; `One_character_suggests_nothing`; `A_percent_sign_is_text_not_a_pattern` (as `VideoQueries.cs:124-127` treats it); `A_draft_is_never_suggested`.
 
-- [ ] **Step 2: Implement, run, pull request**
+- [x] **Step 2: Implement, run, pull request**
 
 Expected: `dotnet test --project tests/Catalog.Tests` passes. Commit: `feat(catalog): related videos by rule and title suggestions`. Walkthrough: a flowchart of the "Up next" rule; the `EXPLAIN` of a suggestion. Interview questions: "Recommendations without a model: what rule would you start with, and how would you know it is good enough?"; "How do you make a prefix search fast in PostgreSQL?"
 
@@ -555,7 +555,7 @@ Issue #284. Branch `phase-8/gateway-social`. Lane G. Size S. After A2 and A5 to 
 
 **Files:**
 - Create: `src/Gateway/Proxy/ViewerKeyTransform.cs`, `tests/Gateway.Tests/ViewerKeyTests.cs`, `tests/smoke/views.sh`
-- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:26-72`, `src/Gateway/RateLimiting/RateLimitingExtensions.cs`, `src/Gateway/Auth/GatewayOptions.cs:45-56`, `compose.yaml` (the gateway's `Services__Community: http://community:8080`), `src/Gateway/appsettings.Development.json` (`"Community": "http://localhost:5108"` under `Services`, Community's `dotnet run` port, so that the gateway still starts with `dotnet run`), `tests/Gateway.Tests/GatewayApp.cs:26-31`, `ProxyTests.cs`, `RateLimitingTests.cs`, `.github/workflows/ci.yml` (`compose-smoke` and `kind-smoke` call `views.sh`), `README.md` (the Rate limits paragraph; the Gateway's row)
+- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:26-72`, `src/Gateway/RateLimiting/RateLimitingExtensions.cs`, `src/Gateway/Auth/GatewayOptions.cs:45-56`, `compose.yaml` (the gateway's `Services__Community: http://community:8080`), `src/Gateway/appsettings.Development.json` (`"Community": "http://localhost:5108"` under `Services`, Community's `dotnet run` port, so that the gateway still starts with `dotnet run`), `tests/Gateway.Tests/GatewayApp.cs:26-31`, `ProxyTests.cs`, `RateLimitingTests.cs`, `.github/workflows/ci.yml` (`compose-smoke` and `kind-smoke` call `views.sh`), `README.md` (the system diagram's arrow from the gateway to Community), `docs/architecture.md` (the Gateway's row; the Rate limits paragraph; the Community diagram's planned gateway arrow)
 
 **Interfaces:**
 - **The cluster entry:** `Cluster("community", services["Community"])`. The gateway does **not** get `depends_on: community` in Compose: it must start, and the shop must work, with Community stopped.
@@ -599,7 +599,7 @@ Expected: `dotnet test --project tests/Gateway.Tests` passes. Commit: `feat(gate
 
 - [ ] **Step 5: Docs, pull request**
 
-README: the Gateway's row and the Rate limits paragraph name the new policies; the Architecture diagram's Gateway line gains Community. Walkthrough: a sequence diagram of an anonymous view through the front door, the gateway and Community, marking who writes each header and who is believed; the limits and why each number. Interview questions: "How do you tell two anonymous users apart without a cookie, and how can that go wrong?"; "Which headers may a service trust, and what makes that safe?"
+README: the system diagram gains the gateway's arrow to Community (the sentences under it lose "no route yet"); `docs/architecture.md`: the Gateway's row and the Rate limits paragraph name the new policies, and the Community diagram's planned gateway arrow becomes solid. Walkthrough: a sequence diagram of an anonymous view through the front door, the gateway and Community, marking who writes each header and who is believed; the limits and why each number. Interview questions: "How do you tell two anonymous users apart without a cookie, and how can that go wrong?"; "Which headers may a service trust, and what makes that safe?"
 
 ---
 
@@ -736,7 +736,7 @@ Issue #289. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to
 
 **Files:**
 - Create: `tests/e2e/social.spec.ts`, `tests/load/social.js`, `tests/smoke/community-down.sh`, `deploy/helm/services/community/values-load.yaml`
-- Modify: `tests/e2e/playwright.config.ts:20-23` (`social.spec.ts` joins the `chrome` project: it plays a video), `tests/load/keycloak.js:49-72`, `compose.load.yaml`, `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/compose/grafana/dashboards/checkout.json` (a row "Community"), `deploy/compose/grafana/metrics-may-be-absent.txt`, `tests/load/README.md`, `AGENTS.md` (Commands), `README.md` (the status line)
+- Modify: `tests/e2e/playwright.config.ts:20-23` (`social.spec.ts` joins the `chrome` project: it plays a video), `tests/load/keycloak.js:49-72`, `compose.load.yaml`, `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/compose/grafana/dashboards/checkout.json` (a row "Community"), `deploy/compose/grafana/metrics-may-be-absent.txt`, `tests/load/README.md`, `tests/e2e/README.md` and `docs/commands.md` (the commands), `README.md` (the status line)
 
 **Interfaces:**
 - **Consumes, ids:** `sign-in`, `user-name`, `search`, `video-card`, `quality`, `like`, `like-count`, `subscribe`, `nav-subscriptions`, `feed`. **Calls:** `PUT /api/videos/{id}/reaction` with `{"value":"like"}` (204), `POST /api/videos/{id}/views` (202), `GET /api/videos?ids=<id>` (a page whose card has `likes` and `views`). The seeded video `00000000-0000-7000-8001-000000000011`, "Sourdough in Zero Gravity", of the channel `orbital-kitchen`.
@@ -766,7 +766,7 @@ Commit, then **stop** with NEEDS_CONTEXT: "EA needs the `compose-smoke` and `kin
 
 - [ ] **Step 5: The dashboard row, docs, pull request**
 
-A row "Community" on the checkout dashboard: views by outcome, reactions by outcome, the flush's duration. `check-dashboards.sh` also runs in the browser jobs, where a spec likes a video and no spec plays for 10 seconds. List in `metrics-may-be-absent.txt`, one line each with the reason "only after a view was reported", every metric name the row's panels use that a browser job's traffic may not produce: each name of the views counter and of the flush's histogram that a panel queries (a histogram can need more than one line), as Prometheus shows them after `social.js`. The list exists for a right name that a job's traffic does not produce (`check-dashboards.sh:9-10`), and a misspelt name is still not on it. README: the status line says 8a is built and waits for the owner's checks. Walkthrough: this plan's dependency diagram with the proof that covers each task; the burst's numbers; what the Community-stopped run shows. Hands-on change for the owner: `docker compose stop community`, then click through the home page, a video and a purchase. Interview questions: "How do you prove a counter is right under load?"; "What does graceful degradation mean for a page, and how do you test it?"; "Which of your tests would notice if the new service joined the checkout path?"
+A row "Community" on the checkout dashboard: views by outcome, reactions by outcome, the flush's duration. `check-dashboards.sh` also runs in the browser jobs, where a spec likes a video and no spec plays for 10 seconds. List in `metrics-may-be-absent.txt`, one line each with the reason "only after a view was reported", every metric name the row's panels use that a browser job's traffic may not produce: each name of the views counter and of the flush's histogram that a panel queries (a histogram can need more than one line), as Prometheus shows them after `social.js`. The list exists for a right name that a job's traffic does not produce (`check-dashboards.sh:9-10`), and a misspelt name is still not on it. `docs/phases.md`: the Phase 8 line under "Where each phase stands" says 8a is built and waits for the owner's checks, and the README's "Where it stands" says so in its line. Walkthrough: this plan's dependency diagram with the proof that covers each task; the burst's numbers; what the Community-stopped run shows. Hands-on change for the owner: `docker compose stop community`, then click through the home page, a video and a purchase. Interview questions: "How do you prove a counter is right under load?"; "What does graceful degradation mean for a page, and how do you test it?"; "Which of your tests would notice if the new service joined the checkout path?"
 
 ---
 

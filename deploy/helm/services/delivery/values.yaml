@@ -32,7 +32,7 @@ workloads:
       max: 3
       cpuPercent: 70
       kafka:
-        consumerGroup: NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (AGENTS.md, Streams)
+        consumerGroup: NewStore.Delivery.delivery.positions   # <ClientId>.<topic> (.claude/rules/messaging.md, Streams)
         topic: delivery.positions
         # Lag, summed over the topic's partitions, that one copy is asked to carry (ADR 0035). Measured on GitHub's runner:
         # idle, the lag read 0.5 a copy; under a backlog of 125,000 to 260,000 positions a second, two copies held it
