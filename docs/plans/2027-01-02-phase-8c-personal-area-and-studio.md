@@ -109,7 +109,7 @@ Names of classes, files and indexes inside these folders, the SQL of the keyset 
 
 ### Task C1: The library: history, Watch later and Liked
 
-Issue #ISSUE-C1. Lane M. **Two pull requests:** part 1, history (`phase-8/history`, `Refs`), then part 2, Watch later and Liked (`phase-8/watch-later-and-liked`, `Closes`). After C3 part 2. If part 1 passes the bound, it cuts here: history and `/me` | the pause, which moves to part 2.
+Issue #374. Lane M. **Two pull requests:** part 1, history (`phase-8/history`, `Refs`), then part 2, Watch later and Liked (`phase-8/watch-later-and-liked`, `Closes`). After C3 part 2. If part 1 passes the bound, it cuts here: history and `/me` | the pause, which moves to part 2.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Library/` (the history entity and endpoints; the three lists' cursor, a time and an id as `FeedCursor` holds), a migration `History`, `tests/Community.Tests/HistoryTests.cs`, `LibraryApi.cs`
@@ -159,7 +159,7 @@ Commit: `feat(community): Watch later and Liked as lists of ids`. First lines: 1
 
 ### Task C2: Orders: my orders and saved addresses
 
-Issue #ISSUE-C2. Branch `phase-8/my-orders-and-addresses`. Lane O. Size M; if it grows, the addresses are the second pull request. Can start now.
+Issue #375. Branch `phase-8/my-orders-and-addresses`. Lane O. Size M; if it grows, the addresses are the second pull request. Can start now.
 
 **Files:**
 - Create: `src/Services/Orders/Addresses/` (the entity, the endpoints), a migration `OrdersListAndAddresses`, `tests/Orders.Tests/MyOrdersTests.cs`, `AddressTests.cs`
@@ -192,7 +192,7 @@ Expected: the saga's tests pass unchanged. Commit: `feat(orders): a buyer's orde
 
 ### Task C3: Catalog writes visibility and obeys it everywhere
 
-Issue #ISSUE-C3. **Two pull requests.** Part 1, Catalog (`phase-8/visibility`, lane C, size M, `Refs`): after 8b's Catalog pull request (B3 part 2 with B4 part 3), and A10 merged or dropped; if it passes the bound, the studio's list fields are a pull request of their own. Part 2, Community (`phase-8/unlisted-videos`, lane M, size S, `Closes`): after part 1 and 8b's Community parts.
+Issue #376. **Two pull requests.** Part 1, Catalog (`phase-8/visibility`, lane C, size M, `Refs`): after 8b's Catalog pull request (B3 part 2 with B4 part 3), and A10 merged or dropped; if it passes the bound, the studio's list fields are a pull request of their own. Part 2, Community (`phase-8/unlisted-videos`, lane M, size S, `Closes`): after part 1 and 8b's Community parts.
 
 **Files, part 1:**
 - Create: `tests/Catalog.Tests/VisibilityTests.cs`; `docs/adr/NNNN-a-videos-visibility-and-removal.md` (the next free number on `main`)
@@ -235,7 +235,7 @@ Expected: `VideoTests`, `VideoIdsTests` and `ChannelTests` pass unchanged. Commi
 
 ### Task C4a: Catalog removes a video
 
-Issue #ISSUE-C4a. Branch `phase-8/video-removal`. Lane C. Size M. After C3 part 1. It does not close #19: V-5, the admin's removal in Phase 7, reuses this transition.
+Issue #377. Branch `phase-8/video-removal`. Lane C. Size M. After C3 part 1. It does not close #19: V-5, the admin's removal in Phase 7, reuses this transition.
 
 **Files:**
 - Create: `src/Services/Catalog/Videos/VideoRemoval.cs` (the one transition), a migration `VideoRemoval`, `tests/Catalog.Tests/VideoRemovalTests.cs`
@@ -262,7 +262,7 @@ Commit: `feat(catalog): a creator removes a video, for good`. The record gains w
 
 ### Task C4b: Inventory ends a removed video's sales
 
-Issue #ISSUE-C4b. Branch `phase-8/removed-video-sales`. Lane O. Size M. After C4a, by choice: its tests make their own snapshots. It does not close #19.
+Issue #378. Branch `phase-8/removed-video-sales`. Lane O. Size M. After C4a, by choice: its tests make their own snapshots. It does not close #19.
 
 **Files:**
 - Create: `src/Services/Inventory/Editions/VideoSnapshotHandler.cs`, a migration `InboxAndEditionsByVideo`, `tests/Inventory.Tests/VideoRemovedTests.cs`
@@ -297,7 +297,7 @@ First lines: Inventory's first consumer loop, with its consumer group (`Messagin
 
 ### Task C5: Images (can wait)
 
-Issue #ISSUE-C5. **Three pull requests:** part 1, Media (`phase-8/image-uploads`, lane O, `Refs`, last by choice: it needs nothing of Phase 8); part 2, Catalog (`phase-8/channel-and-video-images`, lane C, `Refs`, after part 1 and C4a); part 3, Community (`phase-8/profile-avatar`, lane M, `Closes`, after part 1, the rest of lane M and 8a's A2). Without it the web app's picture pickers say so, and nothing else changes.
+Issue #379. **Three pull requests:** part 1, Media (`phase-8/image-uploads`, lane O, `Refs`, last by choice: it needs nothing of Phase 8); part 2, Catalog (`phase-8/channel-and-video-images`, lane C, `Refs`, after part 1 and C4a); part 3, Community (`phase-8/profile-avatar`, lane M, `Closes`, after part 1, the rest of lane M and 8a's A2). Without it the web app's picture pickers say so, and nothing else changes.
 
 **Files, part 1:**
 - Create: `src/Services/Media/Images/` (the endpoint and its contracts), `tests/Media.Tests/ImageTests.cs`
@@ -337,7 +337,7 @@ Issue #ISSUE-C5. **Three pull requests:** part 1, Media (`phase-8/image-uploads`
 
 ### Task C6: The creator's analytics and the comments inbox
 
-Issue #ISSUE-C6. Lane M. **Two pull requests:** part 1, the numbers (`phase-8/analytics`, `Refs`), then part 2, the inbox (`phase-8/comments-inbox`, `Closes`). After C1. If part 1 passes the bound, it cuts here: copies sold and the summary | `GET /me/analytics/videos/{id}`, which moves to part 2.
+Issue #380. Lane M. **Two pull requests:** part 1, the numbers (`phase-8/analytics`, `Refs`), then part 2, the inbox (`phase-8/comments-inbox`, `Closes`). After C1. If part 1 passes the bound, it cuts here: copies sold and the summary | `GET /me/analytics/videos/{id}`, which moves to part 2.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Analytics/` (the endpoints and their queries), `tests/Community.Tests/AnalyticsTests.cs`, `CopiesSoldTests.cs`
@@ -379,7 +379,7 @@ Commit: `feat(community): a creator's numbers by day, with copies sold`. First l
 
 ### Task C7: Settings: notification types (can wait)
 
-Issue #ISSUE-C7. Branch `phase-8/notification-settings`. Lane M. Size M. After C6.
+Issue #381. Branch `phase-8/notification-settings`. Lane M. Size M. After C6.
 
 **Files:**
 - Create: a migration `NotificationSettings`, `tests/Community.Tests/NotificationSettingsTests.cs`
@@ -402,7 +402,7 @@ Expected: B6's fan-out tests pass unchanged. Commit: `feat(community): each kind
 
 ### Task C8: The gateway's routes of 8c, and the documents
 
-Issue #ISSUE-C8. Branch `phase-8/gateway-library`. Lane G. Size M. After C1 to C4b, C6 and 8b's B10; C5 and C7 merged or put off.
+Issue #382. Branch `phase-8/gateway-library`. Lane G. Size M. After C1 to C4b, C6 and 8b's B10; C5 and C7 merged or put off.
 
 **Files:**
 - Modify: `src/Gateway/Proxy/ProxyExtensions.cs:29-76`; `src/Gateway/RateLimiting/RateLimitingExtensions.cs:11-21`, `:40-45`, `src/Gateway/Auth/GatewayOptions.cs:48-70`, `:117-119` (the policy `image`; `social`'s comments); `tests/Gateway.Tests/ProxyTests.cs`, `RateLimitingTests.cs`; `docs/architecture.md` (Services, Cross-cutting's rate limits, Community); `README.md` ("Events between services", the short Services table); `docs/requirements.md` (V-7, the term "Visibility", the anti-goal "A private video leaks", L-3 to L-5); `docs/decisions.md` ("Decisions so far"); a dated note in `docs/adr/0025-rate-limits-live-in-the-gateway.md`
@@ -447,7 +447,7 @@ Read this plan's "What this plan decided" first. `docs/architecture.md`: the row
 
 ### Task WC1: The personal area and "continue watching"
 
-Issue #ISSUE-WC1. Lane W. **Five pull requests:** part 1, the watch page (`phase-8/web-continue-watching`, `Refs`); part 2, History, Watch later and Liked (`phase-8/web-library`, `Refs`); part 3, the overview and Orders (`phase-8/web-me-and-orders`, `Refs`); part 4, Settings (`phase-8/web-settings`, `Refs`); part 5, saved addresses at the checkout (`phase-8/web-saved-addresses`, `Closes`). After 8b's lane W: WB1 to WB3, and B8 part 2 and B9 part 2 merged or dropped. If part 1 passes the bound, it cuts here: continue watching | Save and Share, a pull request of their own. If part 2 passes the bound, it cuts here: History and Watch later | Liked, which moves to part 3.
+Issue #383. Lane W. **Five pull requests:** part 1, the watch page (`phase-8/web-continue-watching`, `Refs`); part 2, History, Watch later and Liked (`phase-8/web-library`, `Refs`); part 3, the overview and Orders (`phase-8/web-me-and-orders`, `Refs`); part 4, Settings (`phase-8/web-settings`, `Refs`); part 5, saved addresses at the checkout (`phase-8/web-saved-addresses`, `Closes`). After 8b's lane W: WB1 to WB3, and B8 part 2 and B9 part 2 merged or dropped. If part 1 passes the bound, it cuts here: continue watching | Save and Share, a pull request of their own. If part 2 passes the bound, it cuts here: History and Watch later | Liked, which moves to part 3.
 
 **Files:**
 - Part 1. Create: `web/src/pages/video/useWatchPosition.ts`, `SaveButton.tsx`, `ShareButton.tsx` and their tests. Modify: `web/src/pages/video/VideoPage.tsx`, `VideoPlayer.tsx` and their tests; `web/src/social/use-optimistic-write.ts:9-12` (`writeScope.watchLater(videoId)`)
@@ -508,7 +508,7 @@ Issue #ISSUE-WC1. Lane W. **Five pull requests:** part 1, the watch page (`phase
 
 ### Task WC2: The studio's summary and the Analytics page
 
-Issue #ISSUE-WC2. Lane W. **Two pull requests:** part 1, the strip (`phase-8/web-studio-summary`, `Refs`); part 2, the charts and the page (`phase-8/web-analytics`, `Closes`). After WC1.
+Issue #384. Lane W. **Two pull requests:** part 1, the strip (`phase-8/web-studio-summary`, `Refs`); part 2, the charts and the page (`phase-8/web-analytics`, `Closes`). After WC1.
 
 **Files:**
 - Part 1. Create: `web/src/studio/StudioNav.tsx`, `web/src/pages/studio/SummaryStrip.tsx` and their tests. Modify: `web/src/pages/studio/StudioPage.tsx` and its test
@@ -535,7 +535,7 @@ Issue #ISSUE-WC2. Lane W. **Two pull requests:** part 1, the strip (`phase-8/web
 
 ### Task WC3: The studio's table and a video's tabs
 
-Issue #ISSUE-WC3. Lane W. **Three pull requests:** part 1, the table (`phase-8/web-studio-table`, `Refs`); part 2, the tabs and Details (`phase-8/web-video-details`, `Refs`); part 3, a video's Analytics and Comments (`phase-8/web-video-analytics`, `Closes`). After WC2; part 1 also after C3 part 2.
+Issue #385. Lane W. **Three pull requests:** part 1, the table (`phase-8/web-studio-table`, `Refs`); part 2, the tabs and Details (`phase-8/web-video-details`, `Refs`); part 3, a video's Analytics and Comments (`phase-8/web-video-analytics`, `Closes`). After WC2; part 1 also after C3 part 2.
 
 **Files:**
 - Part 1. Modify: `web/src/pages/studio/StudioRow.tsx`, `StudioPage.tsx` and their tests
@@ -574,7 +574,7 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests:** part 1, the table (`phase-8/w
 
 ### Task WC4: The studio's Comments, Sales and Channel pages
 
-Issue #ISSUE-WC4. Lane W. **Three pull requests:** part 1, Comments (`phase-8/web-studio-comments`, `Refs`); part 2, Sales (`phase-8/web-studio-sales`, `Refs`, and `Refs #20`); part 3, Channel (`phase-8/web-studio-channel`, `Closes`). After WC3.
+Issue #386. Lane W. **Three pull requests:** part 1, Comments (`phase-8/web-studio-comments`, `Refs`); part 2, Sales (`phase-8/web-studio-sales`, `Refs`, and `Refs #20`); part 3, Channel (`phase-8/web-studio-channel`, `Closes`). After WC3.
 
 **Files:**
 - Part 1. Create: `web/src/pages/studio-comments/CommentsPage.tsx` and its test
@@ -609,7 +609,7 @@ Issue #ISSUE-WC4. Lane W. **Three pull requests:** part 1, Comments (`phase-8/we
 
 ### Task EC: The stage's proofs
 
-Issue #ISSUE-EC. Branch `phase-8/library-and-studio-proofs`. Lane E. Size M. After C8, WC1 to WC4, 8a's A2 and EA, and 8b's EB. Every proof runs in CI on this branch.
+Issue #387. Branch `phase-8/library-and-studio-proofs`. Lane E. Size M. After C8, WC1 to WC4, 8a's A2 and EA, and 8b's EB. Every proof runs in CI on this branch.
 
 **Files:**
 - Create: `tests/e2e/library.spec.ts`, `tests/e2e/studio.spec.ts`
