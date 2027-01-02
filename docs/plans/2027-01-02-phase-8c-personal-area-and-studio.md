@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. The `code-writer` agent builds each task and sees only that task's text and the Global Constraints, so every task carries the names its neighbours rely on.
 
-**Goal:** A signed-in viewer has a personal area (a history that continues where they stopped, Watch later, Liked, Orders, Settings), and a creator has a fuller studio (numbers by day, a comments inbox, sales, the channel's appearance, visibility and removal), with a private or removed video showing in no list, feed or history, and in no notification but its creator's.
+**Goal:** A signed-in viewer has a personal area (a history that continues where they stopped, Watch later, Liked, Orders, Settings), and a creator has a fuller studio (numbers by day, a comments inbox, sales, the channel's appearance, visibility and removal), with a private or removed video showing in no list, feed or history; a private video's notifications are its creator's alone, and a removed one's are nobody's.
 
 **Architecture:** No new service and no new topic. Community gains the library, the creator's analytics and the settings. Orders gains the buyer's list of orders and saved addresses. Catalog writes `visibility` and the new status `Removed` and obeys both in every list; its snapshot carries them to Community and, for the first time, to Inventory, which ends a removed video's sales. Media signs image uploads. Lists stay "ids from Community, cards from Catalog", so Catalog alone decides what a viewer may see.
 
@@ -196,7 +196,7 @@ Issue #ISSUE-C3. **Two pull requests.** Part 1, Catalog (`phase-8/visibility`, l
 
 **Files, part 1:**
 - Create: `tests/Catalog.Tests/VisibilityTests.cs`; `docs/adr/NNNN-a-videos-visibility-and-removal.md` (the next free number on `main`)
-- Modify: `src/Services/Catalog/Videos/VideoStatus.cs`, `VideoModels.cs:23-42`, `VideoQueries.cs:120-194`, `VideoEndpoints.cs:21-44`, `:136-237`; `Editions/EditionEndpoints.cs:13-19`; `Channels/ChannelEndpoints.cs:28-55`; `tests/Catalog.Tests/CachingTests.cs`; A10's related and suggest queries, if they are on `main` (if they answer from the cache, they get the channel page's check)
+- Modify: `src/Services/Catalog/Videos/VideoStatus.cs`, `VideoVisibility.cs` (its comments say the rule as decided), `VideoModels.cs:23-42`, `VideoQueries.cs:120-194`, `VideoEndpoints.cs:21-44`, `:136-237`; `Editions/EditionEndpoints.cs:13-19`; `Channels/ChannelEndpoints.cs:28-55`; `tests/Catalog.Tests/CachingTests.cs`; A10's related and suggest queries, if they are on `main` (if they answer from the cache, they get the channel page's check)
 
 **Files, part 2:**
 - Create: `tests/Community.Tests/UnlistedVideoTests.cs`
@@ -211,7 +211,7 @@ Issue #ISSUE-C3. **Two pull requests.** Part 1, Catalog (`phase-8/visibility`, l
 - **Produces, fields:** `GET /videos/{id}` gains `visibility`. `GET /me/videos` and `GET /me/videos/{id}` gain `visibility`; `GET /me/videos` also gains `views`, `likes` and `comments` from `video_stats`, zeros without a row.
 - **A channel's page** is cached for 60 s (`Caching/CacheExtensions.cs:13`, `Channels/ChannelEndpoints.cs:211-231`), and another copy's in-process entry outlives a dropped tag (`CachingTests.A_copy_that_already_holds_the_pages_serves_the_old_text_until_its_own_entries_expire`). So before it answers, the page checks its cards against the database by the listed rule, where it already reads their editions (`ChannelEndpoints.cs:53`), and drops a card that fails. `total` may be one high for up to 60 s.
 - **`VideoStatus.Removed`:** the member only. Nothing writes it; both rules treat it as neither listed nor reachable.
-- **Part 2, Community:** `Video.IsReachable`, written once beside `Video.IsPublic` (`Status` "Published", and `Visibility` "Public" or "Unlisted"), replaces it wherever part 2's **Files** name it. `Video.IsPublic` stays where a video is announced to someone who did not open it: the feed (`Subscriptions/FeedQuery.cs:25`) and B6's announcement with its fan-out, made once, when it is first public (`videos.announced_at`). B5's filter, one for the notification list and the unread count, becomes "the recipient can open the video": it is reachable, or the recipient is its creator (`CreatorId`).
+- **Part 2, Community:** `Video.IsReachable`, written once beside `Video.IsPublic` (`Status` "Published", and `Visibility` "Public" or "Unlisted"), replaces it wherever part 2's **Files** name it. `Video.IsPublic` stays where a video is announced to someone who did not open it: the feed (`Subscriptions/FeedQuery.cs:25`) and B6's announcement with its fan-out, made once, when it is first public (`videos.announced_at`). B5's filter, one for the notification list and the unread count, becomes "the recipient can open the video": it is reachable, or it is private and the recipient is its creator (`CreatorId`), who opens it in the studio; a removed video's are shown to nobody, its creator included, because no page of it is left. An item's `video` gains `reachable` (a boolean), so that the web knows where an entry can lead.
 
 - [ ] **Step 1 (part 1): Failing tests**
 
@@ -229,7 +229,7 @@ Expected: `VideoTests`, `VideoIdsTests` and `ChannelTests` pass unchanged. Commi
 
 - [ ] **Step 4 (part 2): Tests, implement, pull request**
 
-`UnlistedVideoTests`, on a snapshot with `Visibility` "Unlisted". Failing today: `An_unlisted_video_takes_a_like_a_comment_a_reply_and_a_review`; `Its_me_answer_and_its_comment_and_review_lists_are_200`; `Its_creators_and_a_commenters_notifications_are_listed_and_counted`; `A_private_or_removed_videos_notifications_are_listed_and_counted_for_its_creator_alone`; in `ViewFlushTests`, `A_view_of_an_unlisted_video_is_counted_in_its_day`. Guards: `An_unlisted_video_is_in_no_feed_and_announces_nothing`; `Once_public_it_is_announced_to_every_subscriber_once`; `A_draft_a_private_and_a_removed_video_are_refused_as_before` (a theory over the moved calls). Expected: in 8a's and 8b's tests only `Unlisted` among refused cases changes, and a creator among B5's left-out recipients. Commit: `feat(community): an unlisted video takes what a public one takes`. Walkthrough: a before-and-after flowchart of which call asks which rule. Interview question: "One rule became two. How do you find every place that must choose?"
+`UnlistedVideoTests`, on a snapshot with `Visibility` "Unlisted". Failing today: `An_unlisted_video_takes_a_like_a_comment_a_reply_and_a_review`; `Its_me_answer_and_its_comment_and_review_lists_are_200`; `Its_creators_and_a_commenters_notifications_are_listed_and_counted`; `A_private_videos_notifications_are_listed_and_counted_for_its_creator_alone_and_a_removed_ones_for_nobody`; `An_item_says_whether_its_video_is_reachable`; in `ViewFlushTests`, `A_view_of_an_unlisted_video_is_counted_in_its_day`. Guards: `An_unlisted_video_is_in_no_feed_and_announces_nothing`; `Once_public_it_is_announced_to_every_subscriber_once`; `A_draft_a_private_and_a_removed_video_are_refused_as_before` (a theory over the moved calls). Expected: in 8a's and 8b's tests only `Unlisted` among refused cases changes, and a creator among B5's left-out recipients. Commit: `feat(community): an unlisted video takes what a public one takes`. Walkthrough: a before-and-after flowchart of which call asks which rule. Interview question: "One rule became two. How do you find every place that must choose?"
 
 ---
 
@@ -405,7 +405,7 @@ Expected: B6's fan-out tests pass unchanged. Commit: `feat(community): each kind
 Issue #ISSUE-C8. Branch `phase-8/gateway-library`. Lane G. Size M. After C1 to C4b, C6 and 8b's B10; C5 and C7 merged or put off.
 
 **Files:**
-- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:29-76`; `src/Gateway/RateLimiting/RateLimitingExtensions.cs:11-21`, `:40-45`, `src/Gateway/Auth/GatewayOptions.cs:48-70`, `:117-119` (the policy `image`; `social`'s comments); `tests/Gateway.Tests/ProxyTests.cs`, `RateLimitingTests.cs`; `docs/architecture.md` (Services, Cross-cutting's rate limits, Community); `README.md` ("Events between services", the short Services table); `docs/requirements.md` (V-7, L-3 to L-5); `docs/decisions.md` ("Decisions so far"); a dated note in `docs/adr/0025-rate-limits-live-in-the-gateway.md`
+- Modify: `src/Gateway/Proxy/ProxyExtensions.cs:29-76`; `src/Gateway/RateLimiting/RateLimitingExtensions.cs:11-21`, `:40-45`, `src/Gateway/Auth/GatewayOptions.cs:48-70`, `:117-119` (the policy `image`; `social`'s comments); `tests/Gateway.Tests/ProxyTests.cs`, `RateLimitingTests.cs`; `docs/architecture.md` (Services, Cross-cutting's rate limits, Community); `README.md` ("Events between services", the short Services table); `docs/requirements.md` (V-7, the term "Visibility", the anti-goal "A private video leaks", L-3 to L-5); `docs/decisions.md` ("Decisions so far"); a dated note in `docs/adr/0025-rate-limits-live-in-the-gateway.md`
 
 **Interfaces:**
 - **Routes** (`Route(id, cluster, policy, method, path, limiter)`, `ProxyExtensions.cs:98-106`), all `Policies.SignedIn`:
@@ -441,7 +441,7 @@ Commit: `feat(gateway): the routes of the personal area and the studio`.
 
 - [ ] **Step 3: Documents, pull request**
 
-Read this plan's "What this plan decided" first. `docs/architecture.md`: the rows of the services 8c changed say what it built, the rate limits name the Watch later writes and `image`, and the Community section loses "planned" where it is built. The README: Inventory reads `catalog.snapshots` in the events diagram, and the short Services table names what Orders, Media and Community own now. `docs/requirements.md`: V-7 and the term "Visibility" say what "unlisted" and "private" mean (decisions 2 and 4), and L-5 names the copy (decision 10). `docs/decisions.md`: this plan's decisions that the owner confirmed by merging it, a line each. Name only what has merged. First lines: `social` now counts the two Watch later writes; the new policy `image`, 10 a minute (the ruling of 2027-01-02). Walkthrough: the route table by service as a flowchart. Interview questions: "Which of these routes would you rate-limit, and by what key?"; "Why does the gateway hold no rule about who may see a video?"
+Read this plan's "What this plan decided" first. `docs/architecture.md`: the rows of the services 8c changed say what it built, the rate limits name the Watch later writes and `image`, and the Community section loses "planned" where it is built. The README: Inventory reads `catalog.snapshots` in the events diagram, and the short Services table names what Orders, Media and Community own now. `docs/requirements.md`: V-7 and the term "Visibility" say what "unlisted" and "private" mean (decisions 2 and 4), the anti-goal "A private video leaks" says "to anyone but its creator", and L-5 names the copy (decision 10). `docs/decisions.md`: this plan's decisions that the owner confirmed by merging it, a line each. Name only what has merged. First lines: `social` now counts the two Watch later writes; the new policy `image`, 10 a minute (the ruling of 2027-01-02). Walkthrough: the route table by service as a flowchart. Interview questions: "Which of these routes would you rate-limit, and by what key?"; "Why does the gateway hold no rule about who may see a video?"
 
 ---
 
@@ -540,7 +540,7 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests:** part 1, the table (`phase-8/w
 **Files:**
 - Part 1. Modify: `web/src/pages/studio/StudioRow.tsx`, `StudioPage.tsx` and their tests
 - Part 2. Create: `web/src/pages/manage/ManageTabs.tsx`, `Details.tsx`, `RemoveVideoDialog.tsx` and their tests. Modify: `ManageVideoPage.tsx`, `VideoHeader.tsx` and their tests. Move, unchanged: the player (`web/src/pages/video/VideoPlayer.tsx`, its test and what it imports from its folder) to `web/src/player/`
-- Part 3. Create: `web/src/pages/manage/VideoAnalytics.tsx`, `VideoComments.tsx` and their tests. Move, unchanged: `web/src/pages/video/comments/` to `web/src/comments/`
+- Part 3. Create: `web/src/pages/manage/VideoAnalytics.tsx`, `VideoComments.tsx` and their tests. Move, unchanged: `web/src/pages/video/comments/` to `web/src/comments/`. Modify: `web/src/pages/notifications/NotificationItem.tsx` and its test, `web/src/api/models.ts` and the mock (`reachable`)
 
 **Interfaces:**
 - **Consumes (C3, C4a, C6):** `GET /api/me/videos` and `GET /api/me/videos/{id}` with `visibility: 'Public' | 'Unlisted' | 'Private'`, and the list with `views`, `likes`, `comments`. `PATCH /api/videos/{id}` with `{ visibility }`: 409 `video-not-published`. `DELETE /api/videos/{id}`: 204; 403 `not-your-video`. `GET /api/me/analytics/videos/{id}?days=`: `{ videoId; totals: { views; likes; dislikes; comments }; days: { day; views; likes; dislikes; comments; copiesSold }[] }`. The summary's `videos` for dislikes, and `allMyEditions()` for copies sold by video (WC2).
@@ -555,6 +555,7 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests:** part 1, the table (`phase-8/w
   - The tabs live in the address: none is Editions, as today, so every existing address and test of the page holds.
   - Details: the text (today's Edit dialog), the visibility, the thumbnail, and Remove. "View public page" stays for a public or unlisted video; a private one is played on Details instead, from `playbackUrl`, by the watch page's player.
   - The Comments tab lists the video's comments, newest first, with `CommentItem`; where an item's `canReply` is false it offers Delete only.
+  - A notification whose `video.reachable` is false leads to `/studio/videos/{id}?tab=comments`, not to the watch page, which is a 404 for a private video; only its creator can have such an entry.
   - Remove asks first and says what happens: the video's page stops working for everyone, the sale of its editions ends for good, and sold copies stay with their buyers. Afterwards the studio's list opens, without the video.
 
 - [ ] **Step 1 (part 1): Tests, implement, pull request**
@@ -567,7 +568,7 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests:** part 1, the table (`phase-8/w
 
 - [ ] **Step 3 (part 3): Tests, implement, pull request**
 
-`The_video_analytics_tab_shows_totals_with_dislikes_and_the_days`; `The_comments_tab_lists_this_videos_comments_with_the_creators_actions`; `A_comment_that_cannot_be_answered_offers_delete_only`; `Turning_comments_off_sends_the_patch`; `Community_down_shows_a_notice_in_both_tabs_and_keeps_the_page`. Commit: `feat(web): a video's analytics and comments in the studio`. Walkthrough: a state diagram of a video as its creator sees it (Draft, Public, Unlisted, Private, Removed) with what each action calls. Interview questions: "Which writes would you make optimistic, and which not?"; "A destructive action: what must the confirmation say?"
+`The_video_analytics_tab_shows_totals_with_dislikes_and_the_days`; `The_comments_tab_lists_this_videos_comments_with_the_creators_actions`; `A_comment_that_cannot_be_answered_offers_delete_only`; `A_notification_of_a_private_video_leads_to_the_studio`; `Turning_comments_off_sends_the_patch`; `Community_down_shows_a_notice_in_both_tabs_and_keeps_the_page`. Commit: `feat(web): a video's analytics and comments in the studio`. Walkthrough: a state diagram of a video as its creator sees it (Draft, Public, Unlisted, Private, Removed) with what each action calls. Interview questions: "Which writes would you make optimistic, and which not?"; "A destructive action: what must the confirmation say?"
 
 ---
 
@@ -638,14 +639,14 @@ Both workflows make `long.mp4` (name its 20 seconds in the pull request's first 
 
 - [ ] **Step 4: Documents, pull request**
 
-`docs/phases.md` and the README say 8c is built and waits for the owner's checks. S-4 in `docs/requirements.md` loses 8b's "from Phase 8c": the studio has the comments switch (WC3 part 3) and Settings the name (WC1 part 4). Walkthrough: this plan's dependency diagram with the proof that covers each task; the "private video" check as a table of where it looked (notifications: a private video's only to its creator), with a row for what it leaves out: the stream's and the thumbnail's addresses, which stay readable until Phase 6's task (Media denies or moves the prefix; signed addresses). Interview questions: "How do you prove that something appears nowhere?"; "Which of these checks belong in a browser test, and which lower down?"
+`docs/phases.md` and the README say 8c is built and waits for the owner's checks; 8c's row there ends "or notification but its creator's". S-4 in `docs/requirements.md` loses 8b's "from Phase 8c": the studio has the comments switch (WC3 part 3) and Settings the name (WC1 part 4). Walkthrough: this plan's dependency diagram with the proof that covers each task; the "private video" check as a table of where it looked (notifications: a private video's only to its creator, a removed one's to nobody), with a row for what it leaves out: the stream's and the thumbnail's addresses, which stay readable until Phase 6's task (Media denies or moves the prefix; signed addresses). Interview questions: "How do you prove that something appears nowhere?"; "Which of these checks belong in a browser test, and which lower down?"
 
 ---
 
 ## 8c is done when
 
 1. On `main`, CI is green with `library.spec.ts` and `studio.spec.ts` beside the earlier specs: a video watched in part continues where it stopped, the order shows in Orders, and the studio shows today's view and today's sale.
-2. A private video appears in no list, feed or history and in no notification but its creator's, and an unlisted one only in its viewers' own lists: `studio.spec.ts`'s second half, the tests of Review Focus 1 and 3, and C3's `UnlistedVideoTests`.
+2. A private video appears in no list, feed or history and in no notification but its creator's, a removed one in no notification at all, and an unlisted one only in its viewers' own lists: `studio.spec.ts`'s second half, the tests of Review Focus 1 and 3, and C3's `UnlistedVideoTests`.
 3. The numbers are in the pull requests: the last-copy test with Inventory's consumer (C4b) and `kind-e2e`'s minutes (EC).
 4. The owner has confirmed the new bounds by merging, has decided whether WC4's Sales page closes #20, and has merged or put off C5 and C7.
 5. The owner has made a video private and removed one by hand, has looked at their own history and orders, and has read the walkthroughs of C3 and C4b.
