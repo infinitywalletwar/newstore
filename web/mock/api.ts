@@ -340,6 +340,7 @@ function commentPage(world: World, comments: MockComment[], from: number, kind: 
 }
 
 const commentsOff = () => problem(409, 'comments-off', 'Comments are turned off for this video.');
+const notYours = () => problem(403, 'not-yours', 'This comment is not yours.');
 
 /** Community's rule for a comment's text: 1 to 2,000 characters once trimmed. The trimmed text, or the 400. */
 function commentText(body: unknown): string | MockResponse {
@@ -351,7 +352,7 @@ function commentText(body: unknown): string | MockResponse {
 }
 
 /**
- * A comment a call names by id, as Community finds it first: 404 when there is none or its video is not public, 409
+ * A comment a call names by id, as Community finds it first: 404 when it is deleted or its video is not public, 409
  * when the video's comments are off.
  */
 function commentOf(world: World, id: string): MockComment | MockResponse {
@@ -1031,6 +1032,50 @@ const ROUTES: [string, Handler][] = [
           return json(shown(world, comment), 201);
         }),
       ),
+    ),
+  ],
+  [
+    'PATCH /api/comments/:id',
+    signedIn(
+      community((request, [id = ''], world) => {
+        const text = commentText(request.body);
+        if (typeof text !== 'string') {
+          return text;
+        }
+        const comment = commentOf(world, id);
+        if (isRefusal(comment)) {
+          return comment;
+        }
+        if (comment.author.id !== MOCK_USER_ID) {
+          return notYours();
+        }
+        Object.assign(comment, { text, edited: true });
+        return json(shown(world, comment));
+      }),
+    ),
+  ],
+  // The author may delete their own whatever the video's state; anyone else gets the rule for an id first, then 403.
+  // A top comment takes its replies with it, and a second delete is a 204 that changes nothing.
+  [
+    'DELETE /api/comments/:id',
+    signedIn(
+      community((_request, [id = ''], world) => {
+        if (world.deletedComments.has(id)) {
+          return { status: 204 };
+        }
+        const comment = world.comments.find((c) => c.id === id);
+        if (!comment) {
+          return notFound('Comment not found.');
+        }
+        if (comment.author.id !== MOCK_USER_ID) {
+          const refused = commentOf(world, id);
+          return isRefusal(refused) ? refused : notYours();
+        }
+        const gone = world.comments.filter((c) => c.id === id || c.parentId === id);
+        world.comments = world.comments.filter((c) => !gone.includes(c));
+        gone.forEach((c) => world.deletedComments.add(c.id));
+        return { status: 204 };
+      }),
     ),
   ],
   // Anonymous allowed, always 202 with no body; a view of a video that is not public is dropped.

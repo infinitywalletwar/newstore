@@ -182,7 +182,7 @@ export interface FeedPage {
 }
 
 // --- Community (Phase 8b): comments. Anyone may read them; writing needs a session. Problems: `video-not-public` and
-// `not-found` (404), `comments-off` (409), a 400 with `errors.text`, the gateway's 429. ---
+// `not-found` (404), `not-yours` (403), `comments-off` (409), a 400 with `errors.text`, the gateway's 429. ---
 
 /** `POST /api/videos/{id}/comments`: a top comment, or with `parentId` a reply (one to a reply joins its top comment). */
 export interface NewComment {

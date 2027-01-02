@@ -143,6 +143,9 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
       </div>
       {write && <div className="mb-6">{write}</div>}
       <ul
+        // The focus comes here when a deleted comment took the control that had it (`CommentMenu`).
+        tabIndex={-1}
+        aria-label="Comments"
         aria-busy={comments.isPlaceholderData || undefined}
         className={cx(
           'flex flex-col gap-6 transition-opacity duration-(--duration-base)',

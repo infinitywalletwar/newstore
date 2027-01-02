@@ -4,7 +4,7 @@ import { replaceBrowserLocation } from '../../../api/browser-location';
 import type { Author, Comment, CommentsPage, RepliesPage } from '../../../api/models';
 import { queries } from '../../../api/queries';
 import { session } from '../../../auth/session';
-import { fakeApi, json, problem, type FakeApi } from '../../../test/fake-api';
+import { fakeApi, json, noContent, problem, type FakeApi } from '../../../test/fake-api';
 import { renderPage } from '../../../test/render';
 import { VideoTabs } from '../VideoTabs';
 
@@ -545,6 +545,7 @@ describe('comments tab', () => {
     await user.click(screen.getByTestId('comment-reply'));
     expect(location.href).toBe('/auth/login?returnUrl=%2Fvideos%2Fv1%3Fsort%3Dnewest');
     expect(screen.queryByTestId('reply-form')).toBeNull();
+    expect(screen.queryByTestId('comment-menu')).toBeNull();
     expect(api.calls(POST)).toHaveLength(0);
   });
 
@@ -611,6 +612,68 @@ describe('comments tab', () => {
     expect(error).toHaveTextContent('text must be 1 to 2000 characters.');
     expect(text).toHaveAttribute('aria-invalid', 'true');
     expect(text).toHaveAccessibleDescription('text must be 1 to 2000 characters.');
+  });
+
+  it('An_edited_comment_says_edited', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1', { author: ann, text: 'Teh crust' }), comment('c2')])));
+    api.on('PATCH /api/comments/c1', json(comment('c1', { author: ann, text: 'The crust', edited: true })));
+    const { user } = open();
+
+    const [mine, other] = (await screen.findAllByTestId('comment')) as [HTMLElement, HTMLElement];
+    // Only the viewer's own comment has the menu.
+    expect(within(other).queryByTestId('comment-menu')).toBeNull();
+    await user.click(within(mine).getByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-edit'));
+
+    // The text becomes a form in its place, with the focus in it.
+    const box = within(mine).getByRole('textbox', { name: 'Edit your comment' });
+    expect(box).toHaveValue('Teh crust');
+    await waitFor(() => expect(box).toHaveFocus());
+    await user.clear(box);
+    await user.type(box, 'The crust');
+    await user.click(within(mine).getByRole('button', { name: 'Save' }));
+
+    expect(await within(mine).findByTestId('comment-edited')).toHaveTextContent('(edited)');
+    expect(mine).toHaveTextContent('The crust');
+    expect(within(mine).queryByRole('textbox')).toBeNull();
+    expect(api.calls('PATCH /api/comments/c1').map((call) => call.body)).toEqual([{ text: 'The crust' }]);
+  });
+
+  it('A_deleted_comment_is_gone_at_once_and_stays_gone_when_the_list_is_read_again', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    const before = { ...page([comment('c1', { author: ann, replies: 2 }), comment('c2')]), total: 5 };
+    api.on(COMMENTS, json(before));
+    const { user, queryClient } = open();
+
+    const mine = (await screen.findAllByTestId('comment'))[0]!;
+    await user.click(within(mine).getByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-delete'));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this comment?' });
+    // The question starts on Cancel (`ConfirmDialog`), and the menu that opened it does not take the focus back.
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus());
+
+    // A read of the list that left before the delete arrived: its answer still has the comment.
+    const stale = api.hold(COMMENTS);
+    void queryClient.invalidateQueries({ queryKey: queries.comments('v1', 'top').queryKey });
+    await stale.request;
+    const deleting = api.hold('DELETE /api/comments/c1');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await deleting.request;
+    deleting.respond(noContent());
+
+    // Gone at once, with its two replies off the count.
+    await waitFor(() => expect(ids('comment')).toEqual(['c2']));
+    expect(count()).toHaveTextContent('2');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The menu that had the focus went with the comment: the focus is on the list it was in.
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Comments' })).toHaveFocus());
+    // The read that was on its way must not bring it back (the design's anti-goal).
+    stale.respond(json(before));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(ids('comment')).toEqual(['c2']);
   });
 
   it('Replies_answering_409_turn_the_tab_off', async () => {

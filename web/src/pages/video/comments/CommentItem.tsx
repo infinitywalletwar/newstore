@@ -1,5 +1,7 @@
-import type { ReactNode, Ref } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router';
+import { api } from '../../../api/endpoints';
 import type { Comment } from '../../../api/models';
 import { session, useSession } from '../../../auth/session';
 import { Avatar } from '../../../ui/Avatar';
@@ -7,6 +9,9 @@ import { Badge } from '../../../ui/Badge';
 import { Button } from '../../../ui/Button';
 import { formatCount, formatRelative } from '../../../ui/format';
 import { ThumbUpIcon } from '../icons';
+import { commentCache } from './comment-cache';
+import { CommentForm } from './CommentForm';
+import { CommentMenu } from './CommentMenu';
 
 /**
  * Every comment of `pages` once, at the place it was first seen, with what the latest page said of it. Pages by a
@@ -31,15 +36,19 @@ export interface CommentItemProps {
 
 /**
  * One comment: its pin, who wrote it (a channel's name leads to the channel), the creator's mark, when, "edited", the
- * text, the likes and Reply. A signed-out click on Reply starts the sign-in, which comes back to the page, as 8a's like
- * does.
+ * text, the likes and Reply. The viewer's own has a menu to edit it, in its place, or delete it. A signed-out click on
+ * Reply starts the sign-in, which comes back to the page, as 8a's like does.
  *
  * The text is a React child, so React puts it in the page as a text node: markup in it stays the characters the
  * author typed and never becomes an element. `whitespace-pre-line` keeps the author's line breaks.
  */
 export function CommentItem({ comment, kind, onReply, replyRef, children }: CommentItemProps) {
   const { author } = comment;
+  const client = useQueryClient();
   const { ready, user } = useSession();
+  // Community names an author by the user's id, the token's `sub` the session has too.
+  const own = user.isAuthenticated && user.sub === author.id;
+  const [editing, setEditing] = useState(false);
   return (
     <li data-testid={kind} data-comment-id={comment.id} className="flex gap-3">
       <Avatar name={author.name} size={kind === 'comment' ? 'md' : 'sm'} />
@@ -73,7 +82,23 @@ export function CommentItem({ comment, kind, onReply, replyRef, children }: Comm
             </span>
           )}
         </p>
-        <p className="mt-1 whitespace-pre-line text-ink wrap-break-word">{comment.text}</p>
+        {editing ? (
+          <CommentForm
+            kind="edit"
+            videoId={comment.videoId}
+            label="Edit your comment"
+            submitLabel="Save"
+            initialText={comment.text}
+            send={(text) => api.comments.update(comment.id, text)}
+            sent={async (edited) => {
+              await commentCache.edited(client, edited);
+              setEditing(false);
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <p className="mt-1 whitespace-pre-line text-ink wrap-break-word">{comment.text}</p>
+        )}
         <div className="mt-1 flex items-center gap-3">
           <p data-testid="comment-like" className="flex items-center gap-1.5 text-sm text-ink-muted">
             <ThumbUpIcon className="size-4" />
@@ -93,6 +118,7 @@ export function CommentItem({ comment, kind, onReply, replyRef, children }: Comm
               Reply
             </Button>
           )}
+          {own && <CommentMenu comment={comment} onEdit={() => setEditing(true)} />}
         </div>
         {children}
       </div>

@@ -243,8 +243,10 @@ export interface World {
   /** The signed-in visitor's like or dislike, by video id. */
   reactions: Map<string, Reaction>;
   // --- Community (Phase 8b) ---
-  /** Every comment and reply, of every video. */
+  /** Every comment and reply, of every video, but the deleted ones. */
   comments: MockComment[];
+  /** The ids of deleted comments and of the replies they took with them: a second delete is a 204 that does nothing. */
+  deletedComments: Set<string>;
   /** The videos whose creator turned their comments off. */
   commentsOff: Set<string>;
   /** When the visitor's last new comments passed the gateway, for its limit of 10 a minute. */
@@ -515,7 +517,7 @@ const ANSWERS = [
  * `v1`'s comments, all newer than the video: its creator's pinned comment with three replies, then 23 more top
  * comments, so "top" and "newest" differ and there is a second page (Community's is 20). "What flour do you use up
  * there?" (`cm-6`) has 23 answers, a second page of replies. `v2` has one by the visitor from before its comments were
- * turned off (`cm-v2`), so a reply to it and a read of its replies answer 409. Other videos have none.
+ * turned off (`cm-v2`), so a reply to it, its edit and its replies answer 409. Other videos have none.
  */
 function commentFixtures(now: number): MockComment[] {
   const minutesAgo = (minutes: number) => iso(now - minutes * 60_000);
@@ -598,6 +600,7 @@ export function createWorld(now: () => number = Date.now): World {
     following: new Set(FOLLOWING),
     reactions: new Map(),
     comments: commentFixtures(start),
+    deletedComments: new Set(),
     // `/videos/v2`: its creator turned the comments off.
     commentsOff: new Set(['v2']),
     commentTimes: [],

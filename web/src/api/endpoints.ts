@@ -111,6 +111,10 @@ export const api = {
       }),
     /** 201 with the comment as stored. 404 `video-not-public`, or `not-found` for a parent that is gone; 409 `comments-off`. */
     create: (videoId: string, comment: NewComment) => http.post<Comment>(`/api/videos/${videoId}/comments`, comment),
+    /** The author's own only (403 `not-yours`); 200 with the comment, `edited` true. 404 `not-found`; 409 `comments-off`. */
+    update: (commentId: string, text: string) => http.patch<Comment>(`/api/comments/${commentId}`, { text }),
+    /** 204, also for one already deleted. 403 `not-yours`; 404 `not-found` for an id that never was. */
+    delete: (commentId: string) => http.delete(`/api/comments/${commentId}`),
   },
   /** Inventory's writes to an edition. Its creator reads them in `me.editions`; a buyer in `videos.editions`, Catalog's copy. */
   editions: {

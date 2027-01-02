@@ -62,7 +62,7 @@ export function Replies({
           </div>
         )}
         {open && replies.data && (
-          <ul className="mt-3 flex flex-col gap-4">
+          <ul tabIndex={-1} aria-label="Replies" className="mt-3 flex flex-col gap-4">
             {uniqueById(replies.data.pages).map((reply) => (
               <CommentItem key={reply.id} comment={reply} kind="reply" />
             ))}
