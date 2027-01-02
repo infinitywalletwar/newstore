@@ -98,6 +98,8 @@ CI's `kind-smoke` runs the first four.
   table.
   - It first waits until every autoscaler is at its minimum: its probes share `newstore`'s quota with the
     autoscalers' extra copies (ADR 0035).
+  - The pods start in batches of 32 (512 MiB of requests), and each batch is read and deleted before the next: all
+    67 of `newstore`'s at once would not fit beside Community's copy (ADR 0039).
 - `deploy/kind/check-stop.sh <namespace> <deployment> [<pod>]`: deletes one of the workload's pods and proves it is
   gone within 15 s, with the host's shutdown line in its log, and that its replacement becomes ready. `kind-smoke`
   runs it for the courier and the worker.

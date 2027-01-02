@@ -473,6 +473,7 @@ jobs:
         # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
         # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
         # The probes start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
+        # They start in batches of 32, 512 MiB of requests, which fit beside Community's copy (ADR 0039).
         run: deploy/kind/check-policies.sh --values load
       - name: The courier and the worker stop cleanly
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
