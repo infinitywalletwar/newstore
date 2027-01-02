@@ -32,7 +32,11 @@ jobs:
         env:
           FFMPEG_ATTEMPT_SECONDS: "90 90 90"
         run: .github/scripts/install-ffmpeg.sh
-      - run: dotnet test --solution NewStore.slnx -c Release --no-build
+      - name: Test everything
+        # --output Detailed shows every test's result, a passed one's output too (docs/commands.md): so the log keeps what
+        # ReactionBurstTests (A5) writes on a passing run, its burst's wall time and slowest like, measured beside the other
+        # tests as the gate ran it.
+        run: dotnet test --solution NewStore.slnx -c Release --no-build --output Detailed
 
   web:
     runs-on: ubuntu-24.04
@@ -189,6 +193,12 @@ jobs:
           # ranged 2.3 to 5.6 s on the same code (#102), so it is looser than the steady load's, the rule.
           P99_MS: "3500"
           BURST_P99_MS: "8000"
+      - name: 1,000 users like the sample video and report a view at once, and a second pass changes neither
+        # The design's proof for 8a's counters (tests/load/social.js): 1,000 users made for this run like the seeded video and
+        # report a view at one moment, through the gateway; Catalog's card must show exactly 1,000 more likes and views within
+        # 60 s, and the same after the same users do both again. The burst's latency is printed (burst_like_duration,
+        # burst_view_duration), not gated. A failure here is the hot row's, not the runner's (the plan's EA).
+        run: docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080
       - name: Telemetry reached its stores, through Grafana
         # A trace, a log line and the histogram of orders, three healthy data sources and consumer lag (tests/smoke/telemetry.sh).
         run: tests/smoke/telemetry.sh http://localhost:3000
@@ -567,6 +577,15 @@ jobs:
         env:
           P99_MS: "3500"
           BURST_P99_MS: "8000"
+      - name: 250 users like the sample video and report a view at once through the front door, and a second pass changes neither
+        # tests/load/social.js with 250 users, as the last copy has 250 buyers on kind, from k6 on the runner through
+        # https://localhost:8443 like the step above: Envoy, the gateway and Community's one copy. Exactly 250 more likes and
+        # views, and the same after the second pass. No Job in the cluster: on GitHub's AWS-hosted runners the pod network
+        # between the gateway and the Job stalls in a burst (ADR 0036, #261). A failure that shows only here is the runner's,
+        # not the hot row's (the plan's EA). The script takes about 3 minutes (a 20 s wait for the sign-ins, a pass, up to
+        # 60 s for the counts, the second pass, 60 s of watching them); the limit leaves room for slow sign-ins and setup.
+        timeout-minutes: 8
+        run: deploy/kind/k6-front-door.sh social.js -e USERS=250
       - name: The last copy sells once with two copies of Orders and Inventory, from a pod
         # The same script, buyers and rate as the step above, with the Job's own 200 steady VUs (deploy/kind/k6-job.yaml),
         # inside the cluster: the Job's quota share and the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
