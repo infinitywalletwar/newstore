@@ -179,6 +179,16 @@ jobs:
           cat "$RUNNER_TEMP/check.txt"
           echo "check-dashboards.sh still fails after 60 attempts (about 2 minutes)" >&2
           exit 1
+      - name: With Community stopped, the four specs before Phase 8 pass
+        # The design's "done when" for 8a: watching and buying do not need Community (the plan's decision 13). A second pass of
+        # checkout, delivery, video and trace with its container stopped; social.spec.ts, which needs it, ran in the first.
+        # After the dashboards' check, which waits until Prometheus has community_reactions_total from the first pass's like;
+        # before the flood, which empties this address's token bucket. Nothing after this step needs Community, and the last
+        # step removes the stack.
+        run: |
+          docker compose -f compose.yaml -f compose.e2e.yaml stop community
+          cd tests/e2e
+          npx playwright test checkout.spec.ts delivery.spec.ts video.spec.ts trace.spec.ts
       - name: The gateway refuses a flood
         # 400 anonymous searches, 100 at a time, from one address: the token bucket (ADR 0025) lets 60 and the refill through and
         # answers the rest 429 (tests/smoke/flood.sh). This overlay leaves the limiter on; compose.load.yaml turns it off.
