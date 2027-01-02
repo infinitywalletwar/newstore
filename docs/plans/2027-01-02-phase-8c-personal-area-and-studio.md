@@ -10,7 +10,7 @@
 
 **Spec:** `.superpowers/sdd/phase-8-community/design.md` (a working file, ignored by git), approved by the owner on 2026-12-23. Removal and visibility continue `.superpowers/sdd/creator-admin/design.md`, section 2. This plan follows `docs/plans/2026-12-23-phase-8a-watch.md` and `docs/plans/2027-01-02-phase-8b-conversation.md` and was written against `main` at `9c5da47`. All paths are relative to the repository root, `example/newstore/`.
 
-**Stops for the owner:** none that always happens. Four steps stop only when a check fails: a gate of the last-copy test or Inventory's memory (C4b), the signed image URL (C5), the inbox query's plan (C6), `kind-e2e` past its 60 minutes (EC). C4b and EC also stop once each for a CI run of their branch, which the main session starts.
+**Stops for the owner:** none that always happens: the design leaves no decision of 8c to a measurement. Four steps stop only when a check fails: a gate of the last-copy test or Inventory's memory (C4b), the signed image URL (C5), the inbox query's plan (C6), `kind-e2e` past its 60 minutes (EC). C4b and EC also stop once each for a CI run of their branch, which the main session starts.
 
 ## What this plan decided where the design left a choice
 
@@ -112,7 +112,7 @@ Names of classes, files and indexes inside these folders, the SQL of the keyset 
 Issue #ISSUE-C1. Lane M. **Two pull requests:** part 1, history (`phase-8/history`, `Refs`), then part 2, Watch later and Liked (`phase-8/watch-later-and-liked`, `Closes`). After C3 part 2. If part 1 passes the bound, it cuts here: history and `/me` | the pause, which moves to part 2.
 
 **Files, part 1:**
-- Create: `src/Services/Community/Library/` (history; the three lists' cursor, a time and an id as `FeedCursor` holds), a migration `History`, `tests/Community.Tests/HistoryTests.cs`, `LibraryApi.cs`
+- Create: `src/Services/Community/Library/` (the history entity and endpoints; the three lists' cursor, a time and an id as `FeedCursor` holds), a migration `History`, `tests/Community.Tests/HistoryTests.cs`, `LibraryApi.cs`
 - Modify: `src/Services/Community/CommunityDbContext.cs`, `Program.cs`, `Reactions/ReactionEndpoints.cs:18`, `:63-83`; B1's `Profiles/Profile.cs` and `ProfileEndpoints.cs`
 
 **Files, part 2:**
@@ -171,7 +171,7 @@ Issue #ISSUE-C2. Branch `phase-8/my-orders-and-addresses`. Lane O. Size M; if it
 
   | Call | Answer |
   |---|---|
-  | `GET /me/orders?cursor=&limit=` | 200 `{"items":[…],"nextCursor":…}`: the caller's orders of every status, newest `created_at` first, then `id`. An item is `OrderResponse` with a new field `createdAt`. `limit` 1 to 50, default 20; a bad cursor or limit is a 400. The cursor is opaque |
+  | `GET /me/orders?cursor=&limit=` | 200 `{"items":[…],"nextCursor":…}`: the caller's orders of every status, newest `created_at` first, then `id`. An item is `OrderResponse` with a new field `createdAt`. `limit` 1 to 50, default 20; a bad cursor or limit is a 400. The cursor is opaque, and its encoding is the implementer's (`src/Services/Community/Subscriptions/FeedCursor.cs` is one way) |
   | `GET /me/addresses` | 200, an array of `{"id","address","latitude","longitude","createdAt"}`, newest first |
   | `POST /me/addresses` with `{"address","latitude","longitude"}` | 201 with the address. 400 by the delivery's rules, at `address`, `latitude`, `longitude`. 409 `address-limit` when the caller has 5 |
   | `DELETE /me/addresses/{id}` | 204, also for an unknown id and for another buyer's, which stays |
@@ -287,7 +287,7 @@ Commit: `feat(inventory): a removed video's sales end, from Catalog's snapshot`.
 
 - [ ] **Step 3: The money path's numbers**
 
-Commit, then **stop** with NEEDS_CONTEXT: "C4b needs the `compose-smoke` and `kind-smoke` runs of this branch". From the next dispatch, write into the pull request, beside `main`'s last three runs: the last-copy test's reserve p99 and burst p99 on each stack, and Inventory's memory (`compose-smoke`, "Every container's memory"), which there follows its first start and the read of the seed's snapshots. If a gate fails, a number is worse than all three of `main`'s, or a pod is OOM-killed, **stop** with the numbers: a limit, a bound and the consumer's shape are the owner's.
+Inventory decides the last copy and has never run a consumer. Commit, then **stop** with NEEDS_CONTEXT: "C4b needs the `compose-smoke` and `kind-smoke` runs of this branch". From the next dispatch, write into the pull request, beside `main`'s last three runs: the last-copy test's reserve p99 and burst p99 on each stack, and Inventory's memory (`compose-smoke`, "Every container's memory"), which there follows its first start and the read of the seed's snapshots. If a gate fails, a number is worse than all three of `main`'s, or a pod is OOM-killed, **stop** with the numbers: a limit, a bound and the consumer's shape are the owner's.
 
 - [ ] **Step 4: Pull request**
 
@@ -319,11 +319,11 @@ Issue #ISSUE-C5. **Three pull requests:** part 1, Media (`phase-8/image-uploads`
 
 - [ ] **Step 1 (part 1): The first test is the signed URL**
 
-`EmulatorContractTests.An_image_url_signed_with_a_length_and_a_type_takes_only_that_length_and_type`: a presigned `PUT` of a whole object (not a part) answers 200 for the exact body, and 403 for a body one byte shorter and for `Content-Type: text/html`. ADR 0018 measured the signed length for a part's URL only (`Signed_content_length_fixes_the_part_size`), and nothing about the type. If either is accepted, **stop** with the answers: the fallback, Media reading the object after the upload, needs a second call and a record, and is the owner's.
+`EmulatorContractTests.An_image_url_signed_with_a_length_and_a_type_takes_only_that_length_and_type`: a presigned `PUT` of a whole object (not a part) answers 200 for the exact body, and 403 for a body one byte shorter and for `Content-Type: text/html`. ADR 0018 measured the signed length for a part's URL only (`Signed_content_length_fixes_the_part_size`), and the SDK's page for `GetPreSignedUrlRequest` says nothing about the type. If either is accepted, **stop** with the answers: the fallback, Media reading the object after the upload, needs a second call and a record, and is the owner's.
 
 - [ ] **Step 2 (part 1): Tests, implement, pull request**
 
-`ImageTests`: `An_image_url_takes_the_file_and_anyone_can_read_its_path`; `The_path_is_under_the_callers_id`; `A_type_outside_jpeg_png_and_webp_is_a_validation_problem`; `A_size_of_0_or_over_2_MiB_is_a_validation_problem`; `An_image_needs_a_signed_in_user`. `EmulatorContractTests.Anonymous_reads_only_the_hls_prefix` (`:340`) becomes `Anonymous_reads_hls_and_images_and_nothing_else`. `MediaStartupTests.Seed_configures_the_bucket_and_can_run_twice` asserts the policy with both prefixes. Commit: `feat(media): a presigned upload for a picture of up to 2 MiB`. First lines: the bounds 2 MiB and three types (the design), 15 minutes (this plan), 10 uploads a minute per client (the gateway's `image` policy, which C8 adds), and the second public prefix. The note in ADR 0018 says the same, that an upload nothing refers to is never deleted in 8c (a sweep of unreferenced images is a later task), and that Phase 6's storage (Azure) must refuse a wrong size and type as well. Interview questions: "How do you limit the size of a file that never passes through your API?"; "What can go wrong when users upload files to a public bucket?"
+`ImageTests`: `An_image_url_takes_the_file_and_anyone_can_read_its_path`; `The_path_is_under_the_callers_id`; `A_type_outside_jpeg_png_and_webp_is_a_validation_problem`; `A_size_of_0_or_over_2_MiB_is_a_validation_problem`; `An_image_needs_a_signed_in_user`. `EmulatorContractTests.Anonymous_reads_only_the_hls_prefix` (`:340`) becomes `Anonymous_reads_hls_and_images_and_nothing_else`. `MediaStartupTests.Seed_configures_the_bucket_and_can_run_twice` asserts the policy with both prefixes. Commit: `feat(media): a presigned upload for a picture of up to 2 MiB`. First lines: the bounds 2 MiB and three types (the design), 15 minutes (this plan), 10 uploads a minute per client (the gateway's `image` policy, which C8 adds), and the second public prefix. The note in ADR 0018 says the same, that an upload nothing refers to is never deleted in 8c (a sweep of unreferenced images is a later task), and that Phase 6's storage (Azure, the owner's choice of 2026-12-27) must refuse a wrong size and type as well. Interview questions: "How do you limit the size of a file that never passes through your API?"; "What can go wrong when users upload files to a public bucket?"
 
 - [ ] **Step 3 (part 2): Tests, implement, pull request**
 
@@ -369,7 +369,7 @@ Commit: `feat(community): a creator's numbers by day, with copies sold`. First l
 
 - [ ] **Step 3 (part 2): The first test is the query's plan**
 
-`CommentInboxTests.The_inbox_query_uses_an_index_per_video` (the feed's shape, `Subscriptions/FeedQuery.cs:23-49`): 200 videos of one creator with 100,000 comments; `EXPLAIN` of one page shows no sequential scan of `comments` and no sort of all of them. If no index of B2's serves it, add one; if the plan still reads every comment, **stop** with both plans.
+`CommentInboxTests.The_inbox_query_uses_an_index_per_video` (the feed's shape, `Subscriptions/FeedQuery.cs:23-49`: per video of mine, walk an index of `comments` backwards from the cursor, then keep the newest page): 200 videos of one creator with 100,000 comments; `EXPLAIN` of one page shows no sequential scan of `comments` and no sort of all of them. If no index of B2's serves it, add one; if the plan still reads every comment, **stop** with both plans.
 
 - [ ] **Step 4 (part 2): Tests, implement, pull request**
 
@@ -482,7 +482,7 @@ Issue #ISSUE-WC1. Lane W. **Five pull requests:** part 1, the watch page (`phase
 
 - [ ] **Step 1 (part 1): The first test is the resume**
 
-`VideoPlayer.test.tsx`, `A_saved_position_is_where_the_video_starts`: with the test's hls.js double, a player given a start of 42 seconds begins there. hls.js documents `startPosition`: "if set to -1, playback will start from initialTime=0 for VoD … Otherwise, playback will start from predefined value" ([API](https://github.com/video-dev/hls.js/blob/master/docs/API.md)); a position that arrives after the source was attached is set on the element instead. Fallback, if neither holds in Chrome: set `currentTime` on the element's `loadedmetadata`.
+`VideoPlayer.test.tsx`, `A_saved_position_is_where_the_video_starts`: with the test's hls.js double, a player given a start of 42 seconds begins there. hls.js documents `startPosition`: "if set to -1, playback will start from initialTime=0 for VoD … Otherwise, playback will start from predefined value" ([API](https://github.com/video-dev/hls.js/blob/master/docs/API.md)); a position that arrives after the source was attached is set on the element instead. A real browser confirms it in EC. Fallback, if neither holds in Chrome: set `currentTime` on the element's `loadedmetadata`.
 
 - [ ] **Step 2 (part 1): Tests, implement, pull request**
 
@@ -552,7 +552,7 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests:** part 1, the table (`phase-8/w
 - **Rules:**
   - A row's numbers come from three reads: a number whose read failed is absent, and the row stays.
   - Changing visibility is a write with a busy state, not optimistic; a refusal shows the problem's title in `visibility-error` and the select goes back.
-  - The tabs live in the address: none is Editions, as today.
+  - The tabs live in the address: none is Editions, as today, so every existing address and test of the page holds.
   - Details: the text (today's Edit dialog), the visibility, the thumbnail, and Remove. "View public page" stays for a public or unlisted video; a private one is played on Details instead, from `playbackUrl`, by the watch page's player.
   - The Comments tab lists the video's comments, newest first, with `CommentItem`; where an item's `canReply` is false it offers Delete only.
   - Remove asks first and says what happens: the video's page stops working for everyone, the sale of its editions ends for good, and sold copies stay with their buyers. Afterwards the studio's list opens, without the video.
@@ -590,7 +590,7 @@ Issue #ISSUE-WC4. Lane W. **Three pull requests:** part 1, Comments (`phase-8/we
 - **Rules:**
   - Comments: every comment on my videos, newest first, each with its video's title as a link to that video's Comments tab, and the filter "unanswered" in the address as `?filter=`. Reply, Pin and Delete are 8b's, in place, and Delete alone where `canReply` is false; after a reply under "unanswered" the comment leaves the list.
   - Sales: three tiles for the channel (sold, test revenue, left), then each video with its editions, all from Inventory's one call, with the note that revenue is copies sold × price (ADR 0038). It reads again every 10 seconds while the page is visible.
-  - Channel: the name and the description with Catalog's limits (`CHANNEL_NAME_MAX`, `CHANNEL_DESCRIPTION_MAX`), and the two pictures. A user without a channel is offered to open one.
+  - Channel: the name and the description with Catalog's limits (`CHANNEL_NAME_MAX`, `CHANNEL_DESCRIPTION_MAX`), as Edit channel on the channel's page has them, and the two pictures. A user without a channel is offered to open one.
 
 - [ ] **Step 1 (part 1): Tests, implement, pull request**
 
