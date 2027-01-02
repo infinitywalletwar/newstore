@@ -84,7 +84,7 @@ export function ensureK6Client() {
 }
 
 // Adds an audience mapper for each audience of AUDIENCES the client's mappers (`models`, the admin API's list of them) lack.
-// A 409 is another run that added it first.
+// The admin API lists 201 Created and 409 Conflict for this call; a 409 is taken as the mapper being there already.
 function addMissingAudiences(models, headers) {
   const mappers = http.get(models, { headers, tags: { name: 'keycloak-client-mappers' } });
   expectStatus(mappers, 'keycloak-client-mappers', 200);
