@@ -4,7 +4,7 @@ import { replaceBrowserLocation } from '../../../api/browser-location';
 import type { Author, Comment, CommentsPage, RepliesPage } from '../../../api/models';
 import { queries } from '../../../api/queries';
 import { session } from '../../../auth/session';
-import { fakeApi, json, problem, type FakeApi } from '../../../test/fake-api';
+import { fakeApi, json, noContent, problem, type FakeApi } from '../../../test/fake-api';
 import { renderPage } from '../../../test/render';
 import { VideoTabs } from '../VideoTabs';
 
@@ -57,6 +57,14 @@ async function signIn(api: FakeApi, signedIn = true) {
 const ids = (testId: 'comment' | 'reply') => screen.queryAllByTestId(testId).map((item) => item.dataset['commentId']);
 const tab = (name: string) => screen.getAllByTestId('video-tab').find((t) => t.dataset['tab'] === name)!;
 const count = () => within(tab('comments')).getByTestId('comments-count');
+
+/** Chooses Delete in the menu of `item`, a comment or a reply of the viewer's, and confirms it. */
+async function remove(user: ReturnType<typeof open>['user'], item: HTMLElement) {
+  await user.click(within(item).getByTestId('comment-menu'));
+  await user.click(await screen.findByTestId('comment-delete'));
+  const dialog = await screen.findByRole('dialog', { name: 'Delete this comment?' });
+  await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+}
 
 describe('comments tab', () => {
   it('Comments_show_their_author_and_the_creator_pin_and_edited_marks', async () => {
@@ -545,6 +553,7 @@ describe('comments tab', () => {
     await user.click(screen.getByTestId('comment-reply'));
     expect(location.href).toBe('/auth/login?returnUrl=%2Fvideos%2Fv1%3Fsort%3Dnewest');
     expect(screen.queryByTestId('reply-form')).toBeNull();
+    expect(screen.queryByTestId('comment-menu')).toBeNull();
     expect(api.calls(POST)).toHaveLength(0);
   });
 
@@ -611,6 +620,186 @@ describe('comments tab', () => {
     expect(error).toHaveTextContent('text must be 1 to 2000 characters.');
     expect(text).toHaveAttribute('aria-invalid', 'true');
     expect(text).toHaveAccessibleDescription('text must be 1 to 2000 characters.');
+  });
+
+  it('An_edited_comment_says_edited', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1', { author: ann, text: 'Teh crust' }), comment('c2')])));
+    api.on('PATCH /api/comments/c1', json(comment('c1', { author: ann, text: 'The crust', edited: true })));
+    const { user } = open();
+
+    const [mine, other] = (await screen.findAllByTestId('comment')) as [HTMLElement, HTMLElement];
+    // Only the viewer's own comment has the menu.
+    expect(within(other).queryByTestId('comment-menu')).toBeNull();
+    await user.click(within(mine).getByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-edit'));
+
+    // The text becomes a form in its place, with the focus in it.
+    const box = within(mine).getByRole('textbox', { name: 'Edit your comment' });
+    expect(box).toHaveValue('Teh crust');
+    await waitFor(() => expect(box).toHaveFocus());
+    await user.clear(box);
+    await user.type(box, 'The crust');
+    await user.click(within(mine).getByRole('button', { name: 'Save' }));
+
+    expect(await within(mine).findByTestId('comment-edited')).toHaveTextContent('(edited)');
+    expect(mine).toHaveTextContent('The crust');
+    expect(within(mine).queryByRole('textbox')).toBeNull();
+    expect(api.calls('PATCH /api/comments/c1').map((call) => call.body)).toEqual([{ text: 'The crust' }]);
+  });
+
+  it('A_deleted_comment_is_gone_at_once_and_stays_gone_when_the_list_is_read_again', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    const before = { ...page([comment('c1', { author: ann, replies: 2 }), comment('c2')]), total: 5 };
+    api.on(COMMENTS, json(before));
+    const { user, queryClient } = open();
+
+    const mine = (await screen.findAllByTestId('comment'))[0]!;
+    await user.click(within(mine).getByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-delete'));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this comment?' });
+    // The question starts on Cancel (`ConfirmDialog`), and the menu that opened it does not take the focus back.
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus());
+
+    // A read of the list that left before the delete arrived: its answer still has the comment.
+    const stale = api.hold(COMMENTS);
+    void queryClient.invalidateQueries({ queryKey: queries.comments('v1', 'top').queryKey });
+    await stale.request;
+    const deleting = api.hold('DELETE /api/comments/c1');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await deleting.request;
+    deleting.respond(noContent());
+
+    // Gone at once, with its two replies off the count.
+    await waitFor(() => expect(ids('comment')).toEqual(['c2']));
+    expect(count()).toHaveTextContent('2');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The menu that had the focus went with the comment: the focus is on the list it was in.
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Comments' })).toHaveFocus());
+    // The read that was on its way must not bring it back (the design's anti-goal).
+    stale.respond(json(before));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(ids('comment')).toEqual(['c2']);
+  });
+
+  it('An_edit_waits_for_a_change_and_gives_the_focus_back_to_the_menu', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1', { author: ann, text: 'The crust' })])));
+    api.on('PATCH /api/comments/c1', json(comment('c1', { author: ann, text: 'The crumb', edited: true })));
+    const { user } = open();
+    const menu = await screen.findByTestId('comment-menu');
+    const edit = async () => {
+      await user.click(menu);
+      await user.click(await screen.findByTestId('comment-edit'));
+      return screen.getByRole('textbox', { name: 'Edit your comment' });
+    };
+
+    // Save waits for a change: the same text, spaces around it or not, would only mark the comment "(edited)".
+    const box = await edit();
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    await user.type(box, '  ');
+    expect(save).toBeDisabled();
+
+    // Cancel takes the form, and the focus with it, away: the menu's button has the focus again.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('textbox', { name: 'Edit your comment' })).toBeNull();
+    expect(menu).toHaveFocus();
+
+    // So does Save.
+    await user.clear(await edit());
+    await user.type(screen.getByRole('textbox', { name: 'Edit your comment' }), 'The crumb');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('The crumb')).toBeInTheDocument();
+    expect(menu).toHaveFocus();
+    expect(api.calls('PATCH /api/comments/c1').map((call) => call.body)).toEqual([{ text: 'The crumb' }]);
+  });
+
+  it('Deleting_the_last_comment_puts_the_focus_on_no_comments_yet', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1', { author: ann })])));
+    api.on('DELETE /api/comments/c1', noContent());
+    const { user } = open();
+
+    await remove(user, await screen.findByTestId('comment'));
+
+    // The list went with its last comment: the focus is on what took its place.
+    const empty = await screen.findByTestId('comments-empty');
+    await waitFor(() => expect(empty).toHaveFocus());
+  });
+
+  it('A_reply_of_yours_is_edited_in_its_thread', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json({ ...page([comment('c1', { replies: 1 })]), total: 2 }));
+    const mine = comment('r1', { parentId: 'c1', author: ann, text: 'Teh crust' });
+    api.on(REPLIES, json({ items: [mine], nextCursor: null }));
+    api.on('PATCH /api/comments/r1', json({ ...mine, text: 'The crust', edited: true }));
+    const { user } = open();
+    await user.click(await screen.findByTestId('replies-toggle'));
+
+    const reply = await screen.findByTestId('reply');
+    await user.click(within(reply).getByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-edit'));
+    const box = within(reply).getByRole('textbox', { name: 'Edit your comment' });
+    await user.clear(box);
+    await user.type(box, 'The crust');
+    await user.click(within(reply).getByRole('button', { name: 'Save' }));
+
+    // The 200's body in the reply's place, in its thread.
+    expect(await within(reply).findByTestId('comment-edited')).toBeInTheDocument();
+    expect(reply).toHaveTextContent('The crust');
+    expect(within(reply).getByTestId('comment-menu')).toHaveFocus();
+  });
+
+  it('Deleting_a_reply_takes_it_out_of_its_thread_and_the_counts', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json({ ...page([comment('c1', { replies: 2 })]), total: 3 }));
+    const reply = (id: string) => comment(id, { parentId: 'c1', author: ann, text: `Reply ${id}` });
+    api.on(REPLIES, json({ items: [reply('r1'), reply('r2')], nextCursor: null }));
+    api.on('DELETE /api/comments/r1', noContent());
+    api.on('DELETE /api/comments/r2', noContent());
+    const { user } = open();
+    const parent = await screen.findByTestId('comment');
+    await user.click(within(parent).getByTestId('replies-toggle'));
+
+    // Out of the thread, one reply fewer under its comment and on the tab; the focus on the replies.
+    await remove(user, (await screen.findAllByTestId('reply'))[0]!);
+    await waitFor(() => expect(ids('reply')).toEqual(['r2']));
+    expect(within(parent).getByTestId('replies-toggle')).toHaveAccessibleName('1 reply');
+    expect(count()).toHaveTextContent('2');
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Replies' })).toHaveFocus());
+
+    // The last reply takes the thread's replies with it: the focus goes to the comment's Reply.
+    await remove(user, screen.getByTestId('reply'));
+    await waitFor(() => expect(screen.queryByTestId('reply')).toBeNull());
+    expect(within(parent).queryByTestId('replies-toggle')).toBeNull();
+    expect(count()).toHaveTextContent('1');
+    await waitFor(() => expect(within(parent).getByTestId('comment-reply')).toHaveFocus());
+  });
+
+  it('A_401_at_the_edit_form_closes_it', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1', { author: ann, text: 'The crust' })])));
+    api.on('PATCH /api/comments/c1', problem(401));
+    const { user } = open();
+    await user.click(await screen.findByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-edit'));
+    await user.type(screen.getByRole('textbox', { name: 'Edit your comment' }), '!');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    // As at the other forms: no message, and no form left to press again. The comment is as it was, with no menu.
+    expect(await screen.findByTestId('sign-in-to-comment')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Edit your comment' })).toBeNull();
+    expect(screen.getByTestId('comment')).toHaveTextContent('The crust');
+    expect(screen.queryByTestId('comment-menu')).toBeNull();
+    expect(screen.queryByTestId('comment-form-error')).toBeNull();
   });
 
   it('Replies_answering_409_turn_the_tab_off', async () => {

@@ -1035,10 +1035,39 @@ describe('mock api', () => {
     // Those were ten calls: a minute passes before the next, so the gateway's limit (below) refuses none of them.
     wait(60_000);
 
-    // v2's comments were turned off after Ada wrote one: a reply to it and a read of its replies are 409.
+    // An edit: the author's own, 200 with `edited`; anyone else's is 403.
+    const edited = call(`PATCH /api/comments/${mine.id}`, { body: { text: ' Hello again ' } });
+    expect(edited).toMatchObject({ status: 200, body: { id: mine.id, text: 'Hello again', edited: true } });
+    expect(newest().items.find((c) => c.id === mine.id)).toMatchObject({ text: 'Hello again', edited: true });
+    expect(call(`PATCH /api/comments/${mine.id}`, { body: { text: '' } }).status).toBe(400);
+    expect(problemOf(call('PATCH /api/comments/cm-1', { body: { text: 'Mine now' } }))).toEqual({
+      status: 403,
+      type: 'not-yours',
+    });
+
+    // v2's comments were turned off after Ada wrote one: a reply to it, its edit and a read of its replies are 409;
+    // she can still delete it.
     const off = { status: 409, type: 'comments-off' };
     expect(problemOf(call('POST /api/videos/v2/comments', { body: { text: 'Hi', parentId: 'cm-v2' } }))).toEqual(off);
+    expect(problemOf(call('PATCH /api/comments/cm-v2', { body: { text: 'Hi' } }))).toEqual(off);
     expect(problemOf(call('GET /api/comments/cm-v2/replies'))).toEqual(off);
+    expect(call('DELETE /api/comments/cm-v2').status).toBe(204);
+
+    // A delete: 204, and twice; the comment and its replies leave the list and the count. Someone else's is 403, an
+    // id that never was is 404.
+    const countBefore = newest().total;
+    expect(problemOf(call('DELETE /api/comments/cm-1'))).toEqual({ status: 403, type: 'not-yours' });
+    expect(call(`DELETE /api/comments/${mine.id}`).status).toBe(204);
+    expect(call(`DELETE /api/comments/${mine.id}`).status).toBe(204);
+    expect(call(`DELETE /api/comments/${reply.id}`).status).toBe(204);
+    expect(newest().items.some((c) => c.id === mine.id)).toBe(false);
+    expect(newest().total).toBe(countBefore - 3);
+    expect(problemOf(call(`GET /api/comments/${mine.id}/replies`))).toEqual({ status: 404, type: 'not-found' });
+    expect(problemOf(call(`PATCH /api/comments/${mine.id}`, { body: { text: 'Back' } }))).toEqual({
+      status: 404,
+      type: 'not-found',
+    });
+    expect(problemOf(call('DELETE /api/comments/nope'))).toEqual({ status: 404, type: 'not-found' });
 
     // The gateway's limit: 10 comments a minute per user, then 429 until the minute has passed. It counts every call it
     // lets through, whatever Community answers.
@@ -1054,9 +1083,10 @@ describe('mock api', () => {
     expect(call('POST /api/videos/v1/comments', { body: { text: 'Later' } }).status).toBe(201);
 
     // Writing needs a session; Community down answers 503.
-    const post = (flags: Flag[]) => call('POST /api/videos/v1/comments', { flags, body: { text: 'Hi' } }).status;
-    expect(post(['signed-out'])).toBe(401);
-    expect(post(['community-down'])).toBe(503);
+    for (const route of ['POST /api/videos/v1/comments', 'PATCH /api/comments/cm-1', 'DELETE /api/comments/cm-1']) {
+      expect(call(route, { flags: ['signed-out'], body: { text: 'Hi' } }).status, route).toBe(401);
+      expect(call(route, { flags: ['community-down'], body: { text: 'Hi' } }).status, route).toBe(503);
+    }
   });
 
   // --- Catalog as A9 built it (src/Services/Catalog/Videos/) ---

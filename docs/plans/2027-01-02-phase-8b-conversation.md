@@ -641,7 +641,7 @@ Issue #367. Lane W. **Three pull requests**, one after another: part 1 (`phase-8
 
 Commit: `feat(web): the watch page's tabs and the list of comments`.
 
-- [ ] **Step 2 (part 2): Failing tests, then writing**
+- [x] **Step 2 (part 2): Failing tests, then writing**
 
 `A_posted_comment_shows_first_and_the_count_grows`; `A_reply_shows_under_its_parent`; `A_signed_out_click_starts_the_sign_in_and_comes_back`; `A_409_turns_the_tab_off_and_a_429_shows_at_the_form`; `An_edited_comment_says_edited`; `A_deleted_comment_is_gone_at_once_and_stays_gone_when_the_list_is_read_again` (the design's anti-goal).
 
