@@ -39,6 +39,27 @@ public sealed class ProxyTests(GatewayKeycloak keycloak)
         Assert.False(forwarded.Headers.Contains("Cookie"), "The session cookie must stop at the gateway.");
     }
 
+    /// <summary>
+    /// Community's default display name is the access token's <c>preferred_username</c> (Phase 8b, B1). The realm names no client
+    /// scopes, so this asks the real Keycloak whether its defaults put the claim in the token the gateway forwards.
+    /// </summary>
+    [Fact]
+    public async Task The_forwarded_token_carries_the_users_preferred_username()
+    {
+        await using var gateway = await GatewayHarness.StartAsync(keycloak);
+        gateway.Stub.On(HttpMethod.Get, "/editions/{id}", _ => Json("{}"));
+        await gateway.Browser.SignInAsync(Users.OrbitalKitchen);
+
+        var response = await gateway.Browser.GetAsync($"/api/editions/{EditionId}", csrf: true);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var forwarded = Assert.Single(gateway.Stub.Requests);
+        var token = new JsonWebTokenHandler().ReadJsonWebToken(forwarded.Headers.Authorization!.Parameter);
+        // TryGetPayloadValue, not GetClaim: GetClaim throws on a missing claim, and a missing claim is the failure to read here.
+        token.TryGetPayloadValue<string>("preferred_username", out var username);
+        Assert.Equal(Users.OrbitalKitchen, username);
+    }
+
     [Fact]
     public async Task Signed_in_user_who_fails_the_routes_policy_gets_403_and_not_a_redirect()
     {
