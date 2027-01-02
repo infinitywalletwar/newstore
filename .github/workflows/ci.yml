@@ -257,6 +257,14 @@ jobs:
       - uses: ./.github/actions/kind-up
         with:
           values: load
+      - name: Show the nodes' memory at rest
+        # Right after up.sh, before any check or load, the same node readings as the end's "Show the nodes' memory": the
+        # placement the later steps meet (Phase 8a, A2). It waits up to 60 s for metrics-server to answer for newstore's
+        # pods, and it never fails.
+        run: |
+          . deploy/kind/lib.sh
+          for _ in $(seq 12); do k -n newstore top pods > /dev/null 2>&1 && break; sleep 5; done
+          show_nodes_memory
       - name: The cluster refuses what it should
         # Three Ready nodes, each node's allocatable at its share, and newstore's LimitRange, quota, pod security and
         # default-deny policy, each proved by what it refuses.
@@ -686,15 +694,14 @@ jobs:
         run: df -h /
       - name: Show the nodes' memory
         # Whatever happened before, unlike "Show the cluster", which runs only on a failure: each node's memory in use and
-        # every pod's (metrics-server), and the memory requests and limits the scheduler has placed on each node, against
-        # its allocatable share (the fence, ADR 0028). The Mac's cluster never reached the services with Community in it
-        # (Phase 8a, A2), so this is where that reading comes from.
+        # every pod's (metrics-server), the memory requests and limits the scheduler has placed on each node against its
+        # allocatable share (the fence, ADR 0028), and Postgres's client connections by role. The Mac's cluster never
+        # reached the services with Community in it (Phase 8a, A2), so this is where those readings come from.
         if: always()
         run: |
-          kubectl top nodes || true
-          kubectl top pods -A --sort-by=memory || true
-          kubectl describe nodes | awk '/^Name:/ { print } /^Allocated resources:/ { shown = 1 }
-            shown && /^[^ ]/ && !/^Allocated resources:/ { shown = 0 } shown { print }' || true
+          . deploy/kind/lib.sh
+          show_nodes_memory
+          show_connections_by_role
       - name: Show the cluster
         if: failure()
         run: |
@@ -800,15 +807,14 @@ jobs:
         run: df -h /
       - name: Show the nodes' memory
         # Whatever happened before, unlike "Show the cluster", which runs only on a failure: each node's memory in use and
-        # every pod's (metrics-server), and the memory requests and limits the scheduler has placed on each node, against
-        # its allocatable share (the fence, ADR 0028). The Mac's cluster never reached the services with Community in it
-        # (Phase 8a, A2), so this is where that reading comes from.
+        # every pod's (metrics-server), the memory requests and limits the scheduler has placed on each node against its
+        # allocatable share (the fence, ADR 0028), and Postgres's client connections by role. The Mac's cluster never
+        # reached the services with Community in it (Phase 8a, A2), so this is where those readings come from.
         if: always()
         run: |
-          kubectl top nodes || true
-          kubectl top pods -A --sort-by=memory || true
-          kubectl describe nodes | awk '/^Name:/ { print } /^Allocated resources:/ { shown = 1 }
-            shown && /^[^ ]/ && !/^Allocated resources:/ { shown = 0 } shown { print }' || true
+          . deploy/kind/lib.sh
+          show_nodes_memory
+          show_connections_by_role
       - name: Show the cluster
         # A copy of kind-smoke's: both clusters come from the same kind-up with the same values, so the same things fail.
         if: failure()
