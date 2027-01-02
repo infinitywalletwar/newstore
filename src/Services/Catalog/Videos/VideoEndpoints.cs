@@ -43,11 +43,12 @@ public static class VideoEndpoints
             return Results.Ok(video);
         });
 
-        // "Up next" and the search box's suggestions (README, V-6): public, not cached, bare JSON arrays. The :guid constraint
-        // gives a malformed id the answer GET /videos/{id} gives it: no route matches.
-        app.MapGet("/videos/{id:guid}/related", async (
-            CatalogDbContext db, IOptions<CatalogOptions> options, Guid id, CancellationToken ct) =>
-            await VideoQueries.RelatedAsync(db, options.Value.MediaBaseUrl, id, ct) is { } cards
+        // "Up next" and the search box's suggestions (docs/requirements.md, V-6): public, not cached, bare JSON arrays. No :guid
+        // constraint, as on /me/videos/{id}: a malformed id gets the same typed 404 as an unknown one, not routing's bare one.
+        app.MapGet("/videos/{id}/related", async (
+            string id, CatalogDbContext db, IOptions<CatalogOptions> options, CancellationToken ct) =>
+            Guid.TryParse(id, out var videoId)
+            && await VideoQueries.RelatedAsync(db, options.Value.MediaBaseUrl, videoId, ct) is { } cards
                 ? Results.Ok(cards)
                 : Problems.NotFound("Video"));
         app.MapGet("/search/suggest", async (CatalogDbContext db, string? q, CancellationToken ct) =>

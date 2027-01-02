@@ -5,8 +5,8 @@ using NewStore.Catalog.Videos;
 namespace NewStore.Catalog.Tests;
 
 /// <summary>
-/// "Up next", <c>GET /videos/{id}/related</c> (README, V-6). The class shares one empty database, and the category part reads
-/// the whole catalogue, so each test puts its videos in categories no other test here uses.
+/// "Up next", <c>GET /videos/{id}/related</c> (docs/requirements.md, V-6). The class shares one empty database, and the
+/// category part reads the whole catalogue, so each test puts its videos in categories no other test here uses.
 /// </summary>
 public sealed class RelatedTests(EmptyCatalogAppFactory factory) : IClassFixture<EmptyCatalogAppFactory>
 {
@@ -113,21 +113,14 @@ public sealed class RelatedTests(EmptyCatalogAppFactory factory) : IClassFixture
         var draft = await CatalogRows.DraftAsync(factory, await ChannelAsync(), "Not out yet");
         using var client = factory.CreateClient();
 
-        foreach (var id in new[] { Guid.NewGuid(), draft })
+        // An unknown id, a draft and a malformed id: the same typed problem for all three.
+        foreach (var id in new[] { Guid.NewGuid().ToString(), draft.ToString(), "not-a-guid" })
         {
             var response = await client.GetAsync($"/videos/{id}/related", Ct);
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
             var problem = await response.Content.ReadFromJsonAsync<ProblemReply>(Ct);
-            Assert.Equal("urn:newstore:problem:not-found", problem?.Type);
+            Assert.Equal(("urn:newstore:problem:not-found", "Video not found."), (problem?.Type, problem?.Title));
         }
-
-        // A malformed id gets the answer the video's own page gives it.
-        var page = await client.GetAsync("/videos/not-a-guid", Ct);
-        var related = await client.GetAsync("/videos/not-a-guid/related", Ct);
-        Assert.Equal(HttpStatusCode.NotFound, related.StatusCode);
-        Assert.Equal(page.StatusCode, related.StatusCode);
-        Assert.Equal(
-            await page.Content.ReadFromJsonAsync<ProblemReply>(Ct), await related.Content.ReadFromJsonAsync<ProblemReply>(Ct));
     }
 
     private Task<Guid> ChannelAsync() => CatalogRows.ChannelAsync(factory);

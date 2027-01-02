@@ -11,10 +11,10 @@ namespace NewStore.Catalog.Videos;
 /// <summary>The database reads behind the video and channel endpoints.</summary>
 public static class VideoQueries
 {
-    /// <summary>The most cards "Up next" shows (README, V-6).</summary>
+    /// <summary>The most cards "Up next" shows (docs/requirements.md, V-6).</summary>
     public const int RelatedLimit = 12;
 
-    /// <summary>The most titles the search box suggests (README, V-6).</summary>
+    /// <summary>The most titles the search box suggests (docs/requirements.md, V-6).</summary>
     public const int SuggestLimit = 8;
 
     /// <summary>The fewest characters, after trimming, that get suggestions.</summary>
@@ -47,7 +47,8 @@ public static class VideoQueries
         if (search is not null)
         {
             var pattern = $"%{EscapeLike(search)}%";
-            rows = rows.Where(r => r.Video.SearchVector.Matches(EF.Functions.WebSearchToTsQuery("simple", search)) || EF.Functions.ILike(r.Channel.Name, pattern));
+            rows = rows.Where(r => r.Video.SearchVector.Matches(EF.Functions.WebSearchToTsQuery("simple", search))
+                || EF.Functions.ILike(r.Channel.Name, pattern, "\\"));
         }
 
         if (filter.Category is { } category)
@@ -195,7 +196,8 @@ public static class VideoQueries
     /// <summary>
     /// Up to <see cref="SuggestLimit"/> distinct titles of published videos that start with <paramref name="q"/>, trimmed,
     /// ignoring case; in the order of the lower-cased title, then of the title, so two titles that differ only in case are two.
-    /// None for fewer than <see cref="SuggestMinLength"/> characters, or for more than a title holds, which starts no title.
+    /// None for fewer than <see cref="SuggestMinLength"/> characters, or for more than a title holds, which starts no title,
+    /// and none for a text with a NUL character, which no title holds.
     /// </summary>
     [SuppressMessage("Globalization", "CA1304:Specify CultureInfo", Justification = LowerInSql)]
     [SuppressMessage("Globalization", "CA1311:Specify a culture or use an invariant version", Justification = LowerInSql)]
@@ -205,6 +207,13 @@ public static class VideoQueries
         var text = q?.Trim() ?? "";
         var length = text.EnumerateRunes().Count();
         if (length < SuggestMinLength || length > Video.TitleMaxLength)
+        {
+            return [];
+        }
+
+        // PostgreSQL's text cannot store the character with code zero, so no title starts with one; sent as a parameter, it would
+        // fail the statement and answer a 500 to whoever typed %00.
+        if (text.Contains('\0', StringComparison.Ordinal))
         {
             return [];
         }
@@ -344,8 +353,8 @@ public static class VideoQueries
         return new PagedResult<VideoSummary>(items, page, pageSize, total);
     }
 
-    // LIKE and ILIKE treat % and _ as wildcards and, with ESCAPE '\', \ as the escape character; escape all three so "50%"
-    // searches for the text "50%".
+    // LIKE and ILIKE treat % and _ as wildcards. Both callers name \ as the escape character: without one, Npgsql sends
+    // ESCAPE '', and the backslashes added here would be text. Escape all three so "50%" searches for the text "50%".
     private static string EscapeLike(string text) =>
         text.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("%", "\\%", StringComparison.Ordinal)

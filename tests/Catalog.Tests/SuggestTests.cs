@@ -1,10 +1,15 @@
 using System.Net.Http.Json;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+using NewStore.Catalog.Videos;
+
 namespace NewStore.Catalog.Tests;
 
 /// <summary>
-/// The search box's suggestions, <c>GET /search/suggest?q=</c> (README, V-6). The class shares one empty database, so each test's
-/// titles start with a word no other test here uses.
+/// The search box's suggestions, <c>GET /search/suggest?q=</c> (docs/requirements.md, V-6). The class shares one empty
+/// database, so each test's titles start with a word no other test here uses.
 /// </summary>
 public sealed class SuggestTests(EmptyCatalogAppFactory factory) : IClassFixture<EmptyCatalogAppFactory>
 {
@@ -53,7 +58,7 @@ public sealed class SuggestTests(EmptyCatalogAppFactory factory) : IClassFixture
     {
         await PublishAsync("50% off", "500 reasons", "5_0 things", "5x0 ways");
 
-        // As the list's search treats it (VideoQueries.EscapeLike): % and _ are the characters typed, not wildcards.
+        // As the list's search treats them (both escape with VideoQueries.EscapeLike): % and _ are the characters typed, not wildcards.
         Assert.Equal(["50% off"], await SuggestAsync("50%"));
         Assert.Equal(["5_0 things"], await SuggestAsync("5_0"));
     }
@@ -78,6 +83,32 @@ public sealed class SuggestTests(EmptyCatalogAppFactory factory) : IClassFixture
         Assert.Empty(await SuggestAsync(longest + "q"));
     }
 
+    [Fact]
+    public async Task Text_too_short_or_too_long_asks_the_database_nothing()
+    {
+        // CommandRecorder (QueryPlans.cs, shared with the plan tests) keeps every query this context sends.
+        var recorder = new CommandRecorder();
+        await using var db = await RecordingContextAsync(recorder);
+
+        Assert.Empty(await VideoQueries.SuggestAsync(db, "q", Ct));
+        Assert.Empty(await VideoQueries.SuggestAsync(db, new string('q', 121), Ct));
+        Assert.Empty(recorder.Commands);
+
+        // A text that may start a title does reach the database, so the recorder would have seen the two above.
+        await VideoQueries.SuggestAsync(db, "qq", Ct);
+        Assert.Single(recorder.Commands);
+    }
+
+    [Fact]
+    public async Task A_NUL_character_suggests_nothing()
+    {
+        await PublishAsync("Null island");
+
+        // Trim leaves U+0000 alone, so "%00%00" is two characters; PostgreSQL's text cannot hold one, so no title starts with it.
+        Assert.Empty(await SuggestAsync("\0\0"));
+        Assert.Empty(await SuggestAsync("Nu\0"));
+    }
+
     private async Task PublishAsync(params string[] titles)
     {
         var channelId = await CatalogRows.ChannelAsync(factory);
@@ -85,6 +116,18 @@ public sealed class SuggestTests(EmptyCatalogAppFactory factory) : IClassFixture
         {
             await CatalogRows.PublishedAsync(factory, channelId, title);
         }
+    }
+
+    /// <summary>A context on the app's database that records its queries; the app has migrated the database when it started.</summary>
+    private async Task<CatalogDbContext> RecordingContextAsync(CommandRecorder recorder)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var connectionString = scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.GetConnectionString();
+        return new CatalogDbContext(new DbContextOptionsBuilder<CatalogDbContext>()
+            .UseNpgsql(connectionString)
+            .UseSnakeCaseNamingConvention()
+            .AddInterceptors(recorder)
+            .Options);
     }
 
     private async Task<List<string>> SuggestAsync(string q)
