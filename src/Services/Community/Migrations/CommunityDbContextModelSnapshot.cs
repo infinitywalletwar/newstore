@@ -22,6 +22,35 @@ namespace NewStore.Community.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("NewStore.Community.Profiles.Profile", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("AvatarPath")
+                        .HasColumnType("text")
+                        .HasColumnName("avatar_path");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("display_name");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_profiles");
+
+                    b.ToTable("profiles", (string)null);
+                });
+
             modelBuilder.Entity("NewStore.Community.Reactions.Reaction", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -278,6 +307,9 @@ namespace NewStore.Community.Migrations
 
                     b.HasKey("ChannelId")
                         .HasName("pk_channels");
+
+                    b.HasIndex("OwnerId")
+                        .HasDatabaseName("ix_channels_owner_id");
 
                     b.ToTable("channels", (string)null);
                 });
