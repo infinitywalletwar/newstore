@@ -121,10 +121,12 @@ public sealed class SuggestTests(EmptyCatalogAppFactory factory) : IClassFixture
     /// <summary>A context on the app's database that records its queries; the app has migrated the database when it started.</summary>
     private async Task<CatalogDbContext> RecordingContextAsync(CommandRecorder recorder)
     {
+        // Asking the app for a context starts it, and starting it migrates the database. The connection string is the
+        // factory's own setting: the one a context gives back has no password (Npgsql's Persist Security Info is off).
         await using var scope = factory.Services.CreateAsyncScope();
-        var connectionString = scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.GetConnectionString();
+        _ = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
         return new CatalogDbContext(new DbContextOptionsBuilder<CatalogDbContext>()
-            .UseNpgsql(connectionString)
+            .UseNpgsql(factory.Settings["ConnectionStrings:Catalog"])
             .UseSnakeCaseNamingConvention()
             .AddInterceptors(recorder)
             .Options);
