@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Author, Comment, CommentsPage, RepliesPage } from '../../../api/models';
-import { fakeApi, json } from '../../../test/fake-api';
+import { fakeApi, json, problem } from '../../../test/fake-api';
 import { renderPage } from '../../../test/render';
 import { VideoTabs } from '../VideoTabs';
 
@@ -134,6 +134,28 @@ describe('comments tab', () => {
     expect(screen.queryByTestId('load-more')).toBeNull();
   });
 
+  it('A_next_page_that_fails_keeps_the_comments_and_offers_try_again', async () => {
+    const api = fakeApi();
+    const first = page([comment('c1')], 'after-c1');
+    api.on(COMMENTS, (request) => (request.search.get('cursor') === 'after-c1' ? problem(503) : json(first)));
+    const { user } = open();
+
+    await user.click(await screen.findByTestId('load-more'));
+
+    // The notice takes Load more's place, and the comments already read stay.
+    const notice = await screen.findByTestId('comments-error');
+    expect(notice).toHaveTextContent('Could not load more comments.');
+    expect(ids('comment')).toEqual(['c1']);
+    expect(screen.queryByTestId('load-more')).toBeNull();
+
+    api.on(COMMENTS, (request) => json(request.search.get('cursor') === 'after-c1' ? page([comment('c2')]) : first));
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(ids('comment')).toEqual(['c1', 'c2']));
+    expect(screen.queryByTestId('comments-error')).toBeNull();
+    // Try again asked for the page that failed, not for the list from the start.
+    expect(api.calls(COMMENTS).at(-1)!.search.get('cursor')).toBe('after-c1');
+  });
+
   it('Replies_open_and_load_more', async () => {
     const api = fakeApi();
     api.on(COMMENTS, json(page([comment('c1', { replies: 3 })])));
@@ -164,6 +186,38 @@ describe('comments tab', () => {
     await user.click(toggle);
     expect(ids('reply')).toEqual([]);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('Replies_that_fail_show_a_notice_with_try_again', async () => {
+    const api = fakeApi();
+    api.on(COMMENTS, json(page([comment('c1', { replies: 3 })])));
+    api.on(REPLIES, problem(503));
+    const reply = (id: string) => comment(id, { parentId: 'c1', text: `Reply ${id}` });
+    const first: RepliesPage = { items: [reply('r1'), reply('r2')], nextCursor: 'after-r2' };
+    const { user } = open();
+
+    // The first page fails: a notice under the toggle, and Try again reads it again.
+    await user.click(await screen.findByTestId('replies-toggle'));
+    const failed = await screen.findByRole('alert');
+    expect(failed).toHaveTextContent('Could not load the replies.');
+    expect(screen.queryByTestId('replies-more')).toBeNull();
+    api.on(REPLIES, (request) => (request.search.get('cursor') === 'after-r2' ? problem(503) : json(first)));
+    await user.click(within(failed).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(ids('reply')).toEqual(['r1', 'r2']));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // A later page fails: the replies read so far stay, the notice takes More replies' place, and Try again asks for
+    // the page that failed.
+    await user.click(screen.getByTestId('replies-more'));
+    const later = await screen.findByRole('alert');
+    expect(later).toHaveTextContent('Could not load the replies.');
+    expect(ids('reply')).toEqual(['r1', 'r2']);
+    expect(screen.queryByTestId('replies-more')).toBeNull();
+    const last: RepliesPage = { items: [reply('r3')], nextCursor: null };
+    api.on(REPLIES, (request) => json(request.search.get('cursor') === 'after-r2' ? last : first));
+    await user.click(within(later).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(ids('reply')).toEqual(['r1', 'r2', 'r3']));
+    expect(api.calls(REPLIES).at(-1)!.search.get('cursor')).toBe('after-r2');
   });
 
   it('A_comment_with_markup_is_shown_as_text', async () => {
