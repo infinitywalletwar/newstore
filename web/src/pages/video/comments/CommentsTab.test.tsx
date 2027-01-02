@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { replaceBrowserLocation } from '../../../api/browser-location';
 import type { Author, Comment, CommentsPage, RepliesPage } from '../../../api/models';
 import { queries } from '../../../api/queries';
@@ -287,6 +287,21 @@ describe('comments tab', () => {
     expect(await screen.findByTestId('comment-sort')).toHaveValue('newest');
     expect(router.state.location.search).toBe('?sort=newest');
     expect(api.calls(COMMENTS).every((call) => call.search.get('sort') === 'newest')).toBe(true);
+  });
+
+  it('The_tab_links_keep_the_sort_in_a_browser_without_URLSearchParams_size', async () => {
+    // `size` came in Chrome 113 and Safari 17; Vite's default build target reaches back to Chrome 111 and Safari 16.4.
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size')!;
+    Reflect.deleteProperty(URLSearchParams.prototype, 'size');
+    onTestFinished(() => {
+      Object.defineProperty(URLSearchParams.prototype, 'size', size);
+    });
+    fakeApi().on(COMMENTS, json(page([comment('fresh')])));
+    open('/videos/v1?sort=newest');
+
+    expect(await screen.findByText('Comment fresh')).toBeInTheDocument();
+    expect(tab('reviews')).toHaveAttribute('href', '/videos/v1?sort=newest&tab=reviews');
+    expect(tab('comments')).toHaveAttribute('href', '/videos/v1?sort=newest');
   });
 
   it('A_posted_comment_shows_first_and_the_count_grows', async () => {

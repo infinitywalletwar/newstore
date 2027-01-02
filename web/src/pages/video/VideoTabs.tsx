@@ -40,7 +40,10 @@ export function VideoTabs({
   // The latest page has Community's latest count. With comments off there is nothing to count.
   const latest = comments.data?.pages.at(-1);
   const total = latest?.commentsEnabled ? latest.total : undefined;
-  /** The address of a tab: this one's `tab`, and whatever else the address holds (`sort`). */
+  /**
+   * The address of a tab: this one's `tab`, and whatever else the address holds (`sort`). Not `search.size`: the
+   * browsers of the build's target include some without it.
+   */
   const addressOf = (tab: (typeof TABS)[number]['id']) => {
     const search = new URLSearchParams(params);
     if (tab === 'comments') {
@@ -48,7 +51,8 @@ export function VideoTabs({
     } else {
       search.set('tab', tab);
     }
-    return search.size > 0 ? `/videos/${videoId}?${search}` : `/videos/${videoId}`;
+    const query = search.toString();
+    return query ? `/videos/${videoId}?${query}` : `/videos/${videoId}`;
   };
 
   return (
