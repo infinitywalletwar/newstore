@@ -17,7 +17,8 @@
 #      with every autoscaler at its maximum are printed, not checked);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      that can surge there: a Job, or a Deployment that rolls; a Recreate Deployment and an operator's pods are
-#      replaced, not surged) and, in newstore, the k6 Job;
+#      replaced, not surged; the largest for requests and the largest for limits, which need not be one pod) and, in
+#      newstore, the k6 Job;
 #   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
 #      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for;
 #   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none;
@@ -184,11 +185,14 @@ jq -r \
         | ([$here[] | select(.hook | not) | .rest * .requests] | add // 0) as $r
         | ([$here[] | select(.hook | not) | .rest * .limits] | add // 0) as $l
         | ([$here[] | select(.hook | not) | .most * .requests] | add // 0) as $rm
-        | ($here | map(select(.surges)) | max_by(.requests) // {name: "none", requests: 0, limits: 0}) as $surge
+        # The largest surge pod for requests and for limits: not the same pod when one has a low request and a high limit.
+        | ($here | map(select(.surges))) as $surges
+        | ($surges | max_by(.requests) // {name: "none", requests: 0, limits: 0}) as $surge_r
+        | ($surges | max_by(.limits) // $surge_r | if .limits > $surge_r.limits then . else $surge_r end) as $surge_l
         | (if $ns == "newstore" then [$k6_requests, $k6_limits] else [0, 0] end) as $k6
-        | ($r + $surge.requests + $k6[0]) as $r_need
-        | ($l + $surge.limits + $k6[1]) as $l_need
-        | "\($ns): at rest \($r) / \($l) MiB; with one surge pod (\($surge.name))\(if $ns == "newstore" then " and the k6 Job" else "" end) \($r_need) / \($l_need)",
+        | ($r + $surge_r.requests + $k6[0]) as $r_need
+        | ($l + $surge_l.limits + $k6[1]) as $l_need
+        | "\($ns): at rest \($r) / \($l) MiB; with one surge pod (\(if $surge_r.name == $surge_l.name then $surge_r.name else "\($surge_r.name) for requests, \($surge_l.name) for limits" end))\(if $ns == "newstore" then " and the k6 Job" else "" end) \($r_need) / \($l_need)",
           (if $quotas[$ns] == null then "  \($ns) has no quota in the rendered charts"
            else
              "  quota \($quotas[$ns].requests) / \($quotas[$ns].limits) MiB",
