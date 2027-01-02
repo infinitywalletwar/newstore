@@ -103,9 +103,12 @@ public sealed class ProfileTests(CommunityAppFactory factory) : IClassFixture<Co
         var viewer = ProfileApi.NamedViewer("buyer-7");
         using var client = factory.CreateClient();
 
-        // U+202E turns the text after it right to left, so "Ada\u202EreyuB" shows as "AdaBuyer"; U+2066 starts an isolate. A tab is
-        // a control character.
-        string?[] refused = ["   ", new string('a', 51), "Ada\u202EreyuB", "Ada\u2066Buyer", "Ada\tBuyer", null];
+        // U+202E turns the text after it right to left, so "Ada\u202EreyuB" shows as "AdaBuyer". Both ends of each range are sent:
+        // U+202A and U+202E for the embeddings and overrides, U+2066 and U+2069 for the isolates. A tab is a control character.
+        string?[] refused =
+        [
+            "   ", new string('a', 51), "Ada\u202ABuyer", "Ada\u202EreyuB", "Ada\u2066Buyer", "Ada\u2069Buyer", "Ada\tBuyer", null,
+        ];
         foreach (var name in refused)
         {
             using var response = await client.PatchProfileAsync(viewer, name);
@@ -181,6 +184,20 @@ public sealed class ProfileTests(CommunityAppFactory factory) : IClassFixture<Co
         Assert.Equal(new Author(creator, "Orbital Kitchen", "channels/orbital.png", await factory.SlugAsync(channel)), authors[creator]);
         Assert.Equal(new Author(named, "buyer-5", null, null), authors[named]);
         Assert.Equal(new Author(unknown, $"user-{unknown.ToString()[..8]}", null, null), authors[unknown]);
+    }
+
+    [Fact]
+    public async Task A_creator_without_a_profile_row_is_their_channel_and_a_repeated_id_resolves_once()
+    {
+        var creator = Guid.NewGuid();
+        var channel = await factory.ChannelAsync(creator, name: "Orbital Kitchen", avatarPath: "channels/orbital.png");
+
+        // A page that names one author twice. The creator has written nothing yet, so they have no profile row.
+        var authors = await factory.AuthorsAsync(creator, creator);
+
+        var expected = new Author(creator, "Orbital Kitchen", "channels/orbital.png", await factory.SlugAsync(channel));
+        Assert.Equal(KeyValuePair.Create(creator, expected), Assert.Single(authors));
+        Assert.Null(await factory.ProfileRowAsync(creator));
     }
 
     /// <summary>An insert of one user's <c>profiles</c> row in a transaction the test holds open, then rolls back.</summary>
