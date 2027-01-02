@@ -15,8 +15,9 @@
 # (paths.txt's header). Each pod also carries newstore/check=policies, which no policy reads, and a readiness probe
 # that always fails: a pod that is never ready receives no traffic from a Service that selects its labels.
 #
-# All the pods start at once, once every autoscaler of newstore is at its minimum (they share its quota, below), then
-# each is read; the script prints the table and removes its pods, also when it fails.
+# The pods start in batches of 32, once every autoscaler of newstore is at its minimum (they share its quota, below).
+# Each pod of a batch is read and the batch's pods are removed before the next batch starts; the script prints one
+# table and removes its pods, also when it fails.
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -107,35 +108,44 @@ while read -r caller callee verdict; do
     echo "check-path-$n ${caller%%/*} $labels $callee $verdict $caller" >> "$work/lines.txt"
 done < "$kind_dir/paths.txt"
 
-# The probes in newstore ask up to 16 MiB each of the quota's headroom, about 960 MiB when all of them run at once, and an
-# autoscaler's extra copy takes 256 or 320 MiB of the same headroom: with orders at 3 the quota refused a probe (run
-# 50868801686). An HPA can add a copy for a service's start alone, with no load, and keeps it for its 300 s window. So the
-# probes start only when every autoscaler is back at its minimum, as k6.sh's Job does (ADR 0035).
+# Each probe asks 16 MiB of requests. All 67 of newstore's at once asked 1,072 MiB: at rest newstore's quota keeps 1,024
+# free (5,280 less 4,256, check-budget.sh), so it refuses the 65th; by arithmetic the workers, with Community's copy,
+# are also 119 short (953 MiB left, ADR 0039's note of 2027-01-02). So they start in batches of at most 32 (512 MiB):
+# every line is still probed, and a batch's pods are deleted before the next starts. An autoscaler's extra copy takes
+# 256 or 320 MiB of the same headroom: with orders at 3 the quota refused a probe (run 50868801686). An HPA can add a
+# copy for a service's start alone, with no load, and keeps it for its 300 s window. So the probes start only when every
+# autoscaler is back at its minimum, as k6.sh's Job does (ADR 0035).
+batch_size=32
 wait_for_autoscalers_at_minimum 420 \
     || { echo "the probes need room in newstore's quota, which the autoscalers' extra copies still hold" >&2; exit 1; }
 
-while read -r pod ns labels callee verdict caller; do
-    [ "$pod" = skip ] && continue
-    start_probe "$pod" "$ns" "$labels" "${callee%:*}" "${callee##*:}"
-done < "$work/lines.txt"
-
+# batch-aa, batch-ab, … in the order of paths.txt; a skipped line takes a place in a batch but starts no pod.
+split -l "$batch_size" "$work/lines.txt" "$work/batch-"
 failures=0
 printf '%-44s %-36s %-6s %s\n' CALLER CALLEE WANTED GOT
-while read -r pod ns labels callee verdict caller; do
-    if [ "$pod" = skip ]; then
-        printf '%-44s %-36s %-6s %s\n' "$caller" "$callee" "$verdict" "skipped: the Job k6 runs only with --values load"
-        continue
-    fi
-    answer="NO ANSWER"
-    if k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=120s > /dev/null 2>&1; then
-        answer="$(k -n "$ns" logs "$pod" | tail -n 1)"
-    fi
-    case "$verdict:$answer" in
-        allow:CONNECTED | deny:REFUSED) result="$answer" ;;
-        *) result="$answer  <- FAIL"; failures=$((failures + 1)) ;;
-    esac
-    printf '%-44s %-36s %-6s %s\n' "$caller" "$callee" "$verdict" "$result"
-done < "$work/lines.txt"
+for batch in "$work"/batch-*; do
+    while read -r pod ns labels callee verdict caller; do
+        [ "$pod" = skip ] && continue
+        start_probe "$pod" "$ns" "$labels" "${callee%:*}" "${callee##*:}"
+    done < "$batch"
+    while read -r pod ns labels callee verdict caller; do
+        if [ "$pod" = skip ]; then
+            printf '%-44s %-36s %-6s %s\n' "$caller" "$callee" "$verdict" "skipped: the Job k6 runs only with --values load"
+            continue
+        fi
+        answer="NO ANSWER"
+        if k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=120s > /dev/null 2>&1; then
+            answer="$(k -n "$ns" logs "$pod" | tail -n 1)"
+        fi
+        case "$verdict:$answer" in
+            allow:CONNECTED | deny:REFUSED) result="$answer" ;;
+            *) result="$answer  <- FAIL"; failures=$((failures + 1)) ;;
+        esac
+        printf '%-44s %-36s %-6s %s\n' "$caller" "$callee" "$verdict" "$result"
+    done < "$batch"
+    # The batch's requests go back to the quota and the workers before the next batch starts.
+    k delete pods -A -l "$marker" --ignore-not-found --wait=true > /dev/null
+done
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures path(s) did not behave as paths.txt says" >&2

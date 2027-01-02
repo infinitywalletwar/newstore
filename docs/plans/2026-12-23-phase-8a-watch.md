@@ -47,7 +47,7 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 `AGENTS.md` binds every step. From the design's Constraints, word for word where a value is named:
 
 - A service reads and writes only its own database; every event goes through the outbox; every consumer is idempotent through the inbox; a stream needs its own decision record; a new gateway route for a costly action names a rate limiter policy; metric tags are small fixed sets.
-- Compose and the cluster never run at the same time. Compose stays within about 12 GB. On the cluster the `newstore` namespace has a requests quota of 5,120 MiB with 4,000 MiB used at rest. **A quota, a bound or a threshold changes only with a measurement and the owner's word.**
+- Compose and the cluster never run at the same time. Compose stays within about 12 GB. On the cluster the `newstore` namespace has a requests quota of 5,280 MiB with 4,256 MiB used at rest since Task A2 put Community's one copy there (5,120 with 4,000 before). **A quota, a bound or a threshold changes only with a measurement and the owner's word.**
 - The four existing browser specs pass unchanged, and existing `data-testid`s stay (`web/ARCHITECTURE.md`, "The data-testid inventory").
 - The web app's first load stays under 500 kB; every new page is a lazy chunk.
 - Contracts only grow: a new field is never `required`; an enum member ships before the code that writes it; a new event type on a shared topic lands with its `AddIgnoredType` lines.
@@ -168,19 +168,19 @@ Issue #275. Branch `phase-8/community-chart`. Lane K. Size M. **Owns the Mac's c
 - **The gateway's address only.** `Services__Community` is a setting the gateway ignores until A11 adds the cluster entry in code (`src/Gateway/Proxy/ProxyExtensions.cs:61-68`); it must be there first, because a cluster entry without an address stops the gateway (`:120-127`).
 - **The numbers this plan read** (`origin/phase-5/autoscaling`): `quotas.list.newstore` requests 5,120 MiB and limits 7,616 MiB; `postgres.maxConnections` 250 with 246 budgeted (`deploy/helm/tests/check-budget.sh`, the connection rule: pool size plus 2 per pod, at the most pods plus one surge pod); Catalog's pod 256 MiB with pool 5; `kind-smoke`'s limit 60 minutes.
 
-- [ ] **Step 1: The first test is the budget, and it must fail (design, "not proven" row 2)**
+- [x] **Step 1: The first test is the budget, and it must fail (design, "not proven" row 2)**
 
 Add the chart with `replicas: 2`, `resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }` and a `postgres.roles` row `{ name: community, workloads: [{ name: community, poolSize: 5 }] }`. Run `deploy/helm/tests/check-budget.sh`. Expected: it fails, and its output is the measurement: which of its rules refuse (the quota at rest plus its headroom; the connection sum against 250) and by how much. Copy the output into the pull request. Do not change a quota, a ceiling or `maxConnections` to make it pass.
 
-- [ ] **Step 2: Chart assertions**
+- [x] **Step 2: Chart assertions**
 
 `community.assert.jq`, one line per fact, as `catalog.assert.jq` has them: the Deployment's probes, `preStop` sleep and rollout strategy from the library; the NetworkPolicy admits the gateway's pods and nobody else; the pod carries the three client labels; the migration hook Job runs `migrate`; no `HorizontalPodAutoscaler` and no `ScaledObject`; requests equal limits. In `gateway.assert.jq`: the ConfigMap has `Services__Community`. Run `deploy/helm/tests/check-charts.sh`. Expected: lint, kubeconform and every assertion pass. Commit: `feat(deploy): Community's chart, its database role and its network paths`.
 
-- [ ] **Step 3: Measure on the cluster**
+- [x] **Step 3: Measure on the cluster**
 
 The cluster needs the owner's Compose stack stopped. If the project `newstore` is running, **stop** with NEEDS_CONTEXT and go on only when a later dispatch says the owner has stopped it. Then `deploy/kind/up.sh --values load` from this branch with the quota **as it is**. Record: whether both Community pods are admitted and scheduled (`kubectl -n newstore get pods,events`); `kubectl top pods -n newstore` at rest; each worker's allocated memory (`kubectl describe node`) against the fence's 5,120 MiB; the connections in use per role (`pg_stat_activity`); the time `up.sh` printed for its services step, before and after. Then `deploy/kind/check-policies.sh --values load` (expected: the new `allow` and `deny` lines hold) and `deploy/kind/check-cluster.sh`.
 
-- [ ] **Step 4: Propose, stop for the owner**
+- [x] **Step 4: Propose, stop for the owner**
 
 Write into the pull request the measurements and these options, each with its arithmetic from `check-budget.sh`:
 1. **Two replicas:** the new requests quota and limits quota for `newstore`, the pool size, and either a new `maxConnections` or the named pools that shrink to stay inside 250.
@@ -189,11 +189,11 @@ Write into the pull request the measurements and these options, each with its ar
 
 **Stop:** reply NEEDS_CONTEXT with the measurements and the options, and change no quota, pool or count before a later dispatch brings the owner's choice. Then set the chosen numbers in `values.yaml` and `platform/values.yaml`, and the budget table wherever the Phase 5 plan's Global Constraints are quoted (`.claude/rules/cluster.md`, "The memory rule", and the Constraints in `docs/requirements.md`) in the same pull request. Expected afterwards: `check-budget.sh` and `check-charts.sh` pass.
 
-- [ ] **Step 5: CI**
+- [x] **Step 5: CI**
 
 Add to `kind-smoke`, after "Catalog runs on the cluster", a step that waits for Community's Deployment to be Available with the chosen copies and reads `/health/ready` through `kubectl port-forward`. Commit, then **stop** with NEEDS_CONTEXT: "A2 needs the `charts` and `kind-smoke` runs of this branch". Expected, from the next dispatch: both green. Write `kind-smoke`'s duration on `main` and on this branch into the pull request; if it no longer fits its 60 minutes, **stop** and reply NEEDS_CONTEXT with the two durations: the limit is the owner's.
 
-- [ ] **Step 6: Docs, pull request**
+- [x] **Step 6: Docs, pull request**
 
 Walkthrough: a flowchart of the namespace `newstore` with the new pods and each allowed path into and out of them; the budget arithmetic as a table. Interview questions: "A new service needs memory and connections your cluster does not have. What are your options, in order?"; "What does a ResourceQuota protect you from that a limit does not?"
 

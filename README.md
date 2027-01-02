@@ -242,7 +242,7 @@ You need Docker, the .NET 10 SDK and Node 26 on the Mac; the table under "1. Che
 docker compose up -d --wait            # the whole stack, with sample data; then open https://localhost:8443
 dotnet test --solution NewStore.slnx   # every test; Docker must be running, for Testcontainers
 docker compose down                    # stop the stack
-deploy/kind/up.sh                      # the same system on a kind cluster (without Community until Task A2), with Compose stopped first
+deploy/kind/up.sh                      # the same system on a kind cluster, with Compose stopped first
 ```
 
 The browser warns once about the stack's self-signed certificate. Every other command is in [`docs/commands.md`](docs/commands.md), and the local stack's ports and credentials are in [`docs/local-stack.md`](docs/local-stack.md).

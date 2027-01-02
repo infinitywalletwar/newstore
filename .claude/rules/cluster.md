@@ -26,10 +26,11 @@ scripts, its charts and the CI jobs that run them.
 
 ## The memory rule
 
-- The sum of memory requests plus Kubernetes itself stays under 12 GiB, and the sum of limits under 15,053 MiB
-  (about 14.70 GiB).
+- The sum of memory requests plus Kubernetes itself stays under 12 GiB, and the sum of limits under 15,308 MiB
+  (about 14.95 GiB).
 - The limit was 14,541 until the Envoy Gateway controller got its second copy (ADR 0032), then 14,797 until catalog
-  got 256 MiB and 14,925 until Tempo got 512 MiB (ADR 0035).
+  got 256 MiB and 14,925 until Tempo got 512 MiB (ADR 0035), and 15,053 until Community came to the cluster as one
+  copy (the owner, 2027-01-02; ADR 0039).
 - `deploy/helm/tests/check-budget.sh` adds them up and fails CI above either, so a new pod needs room made for it
   first.
 - A .NET pod's memory request equals its limit, and it has a CPU request and no CPU limit.
