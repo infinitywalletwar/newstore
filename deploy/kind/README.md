@@ -189,3 +189,5 @@ up with `--values load`. CI's `kind-smoke` runs all three on every pull request,
     (ADR 0034, the note of 2027-01-02).
   - `kind-smoke` runs it right after `check-policies.sh`, which waits for the same minimum before its probes, and
     before the stops, so there the wait is over at once.
+  - When the rollback does not finish within `rollout status`'s 180 s, it prints the samples so far, catalog's pods
+    with their nodes and `newstore`'s last 40 events before its FAIL line.
