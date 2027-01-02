@@ -282,11 +282,12 @@ public static class VideoQueries
                              v.DurationSeconds,
                              ThumbnailUrl = v.ThumbnailPath == null ? null : mediaBaseUrl + "/" + v.ThumbnailPath,
                              PlaybackUrl = v.PlaylistPath == null ? null : mediaBaseUrl + "/" + v.PlaylistPath,
+                             v.CommentsEnabled,
                          }).FirstOrDefaultAsync(ct);
         return row is null
             ? null
             : new MyVideoDetails(row.Id, row.Title, row.Description, row.Status.ToString(), row.CreatedAt, row.PublishedAt,
-                row.DurationSeconds, row.ThumbnailUrl, row.PlaybackUrl);
+                row.DurationSeconds, row.ThumbnailUrl, row.PlaybackUrl, row.CommentsEnabled);
     }
 
     /// <summary>

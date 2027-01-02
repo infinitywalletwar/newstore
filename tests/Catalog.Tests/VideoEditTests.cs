@@ -23,7 +23,7 @@ public class VideoEditTests(SeededCatalogAppFactory factory) : IClassFixture<See
 
         var mine = (await studio.Client.GetFromJsonAsync<MyVideoDetails>($"/me/videos/{draft.Id}", Ct))!;
 
-        Assert.Equal(new MyVideoDetails(draft.Id, "Rough cut", "Not ready yet.", "Draft", draft.CreatedAt, null, 0, null, null), mine);
+        Assert.Equal(new MyVideoDetails(draft.Id, "Rough cut", "Not ready yet.", "Draft", draft.CreatedAt, null, 0, null, null, true), mine);
         Assert.Equal(HttpStatusCode.NotFound, (await studio.Client.GetAsync($"/videos/{draft.Id}", Ct)).StatusCode);
     }
 
@@ -144,6 +144,58 @@ public class VideoEditTests(SeededCatalogAppFactory factory) : IClassFixture<See
             Assert.Equal("urn:newstore:problem:not-your-video", (await response.Content.ReadFromJsonAsync<ProblemReply>(Ct))!.Type);
             var mine = (await owner.Client.GetFromJsonAsync<MyVideoDetails>($"/me/videos/{id}", Ct))!;
             Assert.NotEqual("Hijacked", mine.Title);
+        }
+    }
+
+    [Fact]
+    public async Task Turning_comments_off_is_a_valid_edit_on_its_own()
+    {
+        var studio = await Studio.OpenAsync(factory);
+        var video = await studio.AddVideoAsync("Quiet please", "No talking.");
+        await Studio.PublishAsync(factory, video.Id);
+
+        var response = await PatchAsync(studio.Client, video.Id, new { commentsEnabled = false });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var edited = (await response.Content.ReadFromJsonAsync<MyVideoDetails>(Ct))!;
+        Assert.Equal(("Quiet please", "No talking.", "Published", false), (edited.Title, edited.Description, edited.Status, edited.CommentsEnabled));
+        Assert.Equal(edited, await studio.Client.GetFromJsonAsync<MyVideoDetails>($"/me/videos/{video.Id}", Ct));
+    }
+
+    [Fact]
+    public async Task My_video_says_whether_comments_are_on()
+    {
+        var studio = await Studio.OpenAsync(factory);
+        var draft = await studio.AddVideoAsync("Talk to me");
+        var states = new List<bool>();
+
+        states.Add((await studio.Client.GetFromJsonAsync<MyVideoDetails>($"/me/videos/{draft.Id}", Ct))!.CommentsEnabled);
+        foreach (var commentsEnabled in new[] { false, true })
+        {
+            (await PatchAsync(studio.Client, draft.Id, new { commentsEnabled })).EnsureSuccessStatusCode();
+            states.Add((await studio.Client.GetFromJsonAsync<MyVideoDetails>($"/me/videos/{draft.Id}", Ct))!.CommentsEnabled);
+        }
+
+        // On for a new video, then off, then on again: each answer is the row as the last edit left it.
+        Assert.Equal([true, false, true], states);
+    }
+
+    [Fact]
+    public async Task Another_creator_cannot_turn_my_comments_off()
+    {
+        var owner = await Studio.OpenAsync(factory);
+        var video = await owner.AddVideoAsync("Owner's talk");
+        await Studio.PublishAsync(factory, video.Id);
+        var other = await Studio.OpenAsync(factory);
+        using var withoutChannel = factory.CreateClient().WithBearer(TestTokens.User(Guid.NewGuid(), "catalog"));
+
+        foreach (var client in new[] { other.Client, withoutChannel })
+        {
+            var response = await PatchAsync(client, video.Id, new { commentsEnabled = false });
+
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal("urn:newstore:problem:not-your-video", (await response.Content.ReadFromJsonAsync<ProblemReply>(Ct))!.Type);
+            Assert.True((await owner.Client.GetFromJsonAsync<MyVideoDetails>($"/me/videos/{video.Id}", Ct))!.CommentsEnabled);
         }
     }
 

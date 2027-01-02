@@ -32,14 +32,20 @@ public sealed record CreateVideoRequest(string Title, string? Description, strin
 public sealed record MyVideo(
     Guid Id, string Title, string Status, DateTimeOffset CreatedAt, DateTimeOffset? PublishedAt, string? ThumbnailUrl);
 
-/// <summary>One of the caller's videos in any status, with what the studio shows and edits (<c>GET /me/videos/{id}</c>).</summary>
+/// <summary>
+/// One of the caller's videos in any status, with what the studio shows and edits (<c>GET /me/videos/{id}</c>).
+/// <paramref name="CommentsEnabled"/> is Catalog's switch; Community enforces the copy its snapshot carries.
+/// </summary>
 public sealed record MyVideoDetails(
     Guid Id, string Title, string Description, string Status, DateTimeOffset CreatedAt, DateTimeOffset? PublishedAt,
-    int DurationSeconds, string? ThumbnailUrl, string? PlaybackUrl);
+    int DurationSeconds, string? ThumbnailUrl, string? PlaybackUrl, bool CommentsEnabled);
 
-/// <summary>A change to a video (<c>PATCH /videos/{id}</c>). A null field stays as it is; an empty tag list removes the tags.</summary>
+/// <summary>
+/// A change to a video (<c>PATCH /videos/{id}</c>). A null field stays as it is; an empty tag list removes the tags.
+/// <paramref name="CommentsEnabled"/> turns the video's comments on or off.
+/// </summary>
 public sealed record UpdateVideoRequest(
-    string? Title, string? Description, string? Category = null, IReadOnlyList<string>? Tags = null);
+    string? Title, string? Description, string? Category = null, IReadOnlyList<string>? Tags = null, bool? CommentsEnabled = null);
 
 /// <summary>
 /// Who owns a video: the creator of its channel, and the video's status. Inventory asks before it lets a creator sell

@@ -195,6 +195,12 @@ public static class VideoEndpoints
                 {
                     set.SetProperty(v => v.Tags, tags);
                 }
+
+                // Community enforces the switch from the snapshot this edit enqueues below, so it is a field like the others.
+                if (request.CommentsEnabled is { } commentsEnabled)
+                {
+                    set.SetProperty(v => v.CommentsEnabled, commentsEnabled);
+                }
             }, ct);
         if (channel is null || changed == 0)
         {
@@ -231,9 +237,9 @@ public static class VideoEndpoints
     private static Dictionary<string, string[]> Validate(UpdateVideoRequest request)
     {
         var errors = new Dictionary<string, string[]>();
-        if (request is { Title: null, Description: null, Category: null, Tags: null })
+        if (request is { Title: null, Description: null, Category: null, Tags: null, CommentsEnabled: null })
         {
-            errors["request"] = ["title, description, category or tags is required."];
+            errors["request"] = ["title, description, category, tags or commentsEnabled is required."];
         }
 
         if (request.Title is not null)

@@ -57,6 +57,22 @@ public sealed class SnapshotTests(OwnKafkaCatalogAppFactory factory) : IClassFix
     }
 
     [Fact]
+    public async Task Turning_comments_off_enqueues_the_next_version_that_says_so()
+    {
+        var studio = await Studio.OpenAsync(factory);
+        var video = await studio.AddVideoAsync("Comments soon off");
+
+        var response = await studio.Client.PatchAsJsonAsync($"/videos/{video.Id}", new { commentsEnabled = false }, Ct);
+
+        response.EnsureSuccessStatusCode();
+        var snapshots = await VideoSnapshotsAsync(video.Id);
+        Assert.Equal([(1L, true), (2L, false)], snapshots.Select(s => (s.Version, s.CommentsEnabled)));
+        Assert.All(snapshots, s => Assert.Equal("Comments soon off", s.Title));
+        Assert.Equal(snapshots, (await FromTopicAsync<VideoSnapshot>(video.Id, 2)).OrderBy(s => s.Version));
+        Assert.Equal((2L, 2L), await VersionsAsync(video.Id));
+    }
+
+    [Fact]
     public async Task Publishing_a_video_enqueues_a_published_snapshot()
     {
         var studio = await Studio.OpenAsync(factory);
