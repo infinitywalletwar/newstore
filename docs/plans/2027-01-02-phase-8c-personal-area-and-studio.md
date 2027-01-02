@@ -447,7 +447,7 @@ Read this plan's "What this plan decided" first. `docs/architecture.md`: the row
 
 ### Task WC1: The personal area and "continue watching"
 
-Issue #ISSUE-WC1. Lane W. **Five pull requests:** part 1, the watch page (`phase-8/web-continue-watching`, `Refs`); part 2, History, Watch later and Liked (`phase-8/web-library`, `Refs`); part 3, the overview and Orders (`phase-8/web-me-and-orders`, `Refs`); part 4, Settings (`phase-8/web-settings`, `Refs`); part 5, saved addresses at the checkout (`phase-8/web-saved-addresses`, `Closes`). After 8b's lane W: WB1 to WB3, and B8 part 2 and B9 part 2 merged or dropped. If part 2 passes the bound, it cuts here: History and Watch later | Liked, which moves to part 3.
+Issue #ISSUE-WC1. Lane W. **Five pull requests:** part 1, the watch page (`phase-8/web-continue-watching`, `Refs`); part 2, History, Watch later and Liked (`phase-8/web-library`, `Refs`); part 3, the overview and Orders (`phase-8/web-me-and-orders`, `Refs`); part 4, Settings (`phase-8/web-settings`, `Refs`); part 5, saved addresses at the checkout (`phase-8/web-saved-addresses`, `Closes`). After 8b's lane W: WB1 to WB3, and B8 part 2 and B9 part 2 merged or dropped. If part 1 passes the bound, it cuts here: continue watching | Save and Share, a pull request of their own. If part 2 passes the bound, it cuts here: History and Watch later | Liked, which moves to part 3.
 
 **Files:**
 - Part 1. Create: `web/src/pages/video/useWatchPosition.ts`, `SaveButton.tsx`, `ShareButton.tsx` and their tests. Modify: `web/src/pages/video/VideoPage.tsx`, `VideoPlayer.tsx` and their tests; `web/src/social/use-optimistic-write.ts:9-12` (`writeScope.watchLater(videoId)`)
