@@ -5,8 +5,11 @@
 #   - the new pod never becomes ready, and the two old pods stay ready the whole time (maxUnavailable 0);
 #   - the upgrade fails when its wait runs out, and Helm puts the previous revision back by itself;
 #   - k6 loses nothing.
+# It starts only when every autoscaler of newstore is at its minimum, and waits up to 7 minutes for that (below).
+# Then it prints the nodes' memory, so the log shows the room catalog's migration Job and its new pod start from.
 #
-# Usage: deploy/kind/check-rollback.sh   (the cluster up with --values load; CI's kind-smoke runs it)
+# Usage: deploy/kind/check-rollback.sh   (the cluster up with --values load; CI's kind-smoke runs it right after
+#        check-policies.sh, which waits for the same minimum before its probes, so there this wait is over at once)
 set -eEuo pipefail
 # A command that fails outside a check still says so: no failure ends the script without a FAIL: line.
 trap 'echo "FAIL: line $LINENO: \"$BASH_COMMAND\" exited with $?" >&2' ERR
@@ -25,6 +28,16 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
+
+# Catalog's migration Job (a pre-upgrade hook) and then its new pod each ask 256 MiB of requests on one worker and in
+# newstore's quota, the room the autoscalers' extra copies take and keep for their 300 s window. After another proof's
+# load the third copies of catalog and the gateway left the Job no worker (ADR 0034, the note of 2027-01-02). So the
+# proof starts from every autoscaler's minimum, as k6.sh and check-policies.sh do (ADR 0035).
+wait_for_autoscalers_at_minimum 420 \
+    || fail "catalog's migration Job and its new pod need the room that the autoscalers' extra copies still hold"
+echo "== the nodes' memory before the load and the upgrade"
+show_nodes_memory
+
 before="$(h -n newstore history catalog -o json | jq 'last.revision')"
 echo "catalog is at revision $before"
 

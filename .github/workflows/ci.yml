@@ -240,9 +240,10 @@ jobs:
     # The whole system on a kind cluster, installed with the load test's values (ADR 0028). The order is Phase 5 Task
     # 12's, but for the autoscalers' proof, which moved to kind-autoscale, a cluster of its own, on 2026-12-25 (the
     # owner), leaving the wait for the autoscalers' minimum in its place: what the cluster refuses, the data layer, the
-    # front door, routing and the seed, Keycloak, the policies, the stops and the rollback, the last copy, telemetry and
-    # the dashboards, then the wait for the autoscalers' minimum and the rollout proof, which replaces pods, and last the
-    # check that every Deployment is Available and nothing restarted.
+    # front door, routing and the seed, Keycloak, the policies, the rollback (while every autoscaler is still at its
+    # minimum, since 2027-01-02), the stops, the last copy, telemetry and the dashboards, then the wait for the
+    # autoscalers' minimum and the rollout proof, which replaces pods, and last the check that every Deployment is
+    # Available and nothing restarted.
     runs-on: ubuntu-24.04
     # Measured 39 minutes for the steps on GitHub's runner (Task 11: the load test waits for the autoscalers' minimum,
     # and the autoscalers' proof waits out their 300 s window), so 40 was too tight.
@@ -509,6 +510,15 @@ jobs:
         # They start in batches of 32, 512 MiB of requests: all 67 of newstore's at once, the quota would refuse the 65th
         # (ADR 0039).
         run: deploy/kind/check-policies.sh --values load
+      - name: A release whose pod never becomes ready rolls itself back
+        # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
+        # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
+        # Right after the policies, whose probes start from every autoscaler's minimum and add no load, and before the
+        # stops: catalog's migration Job needs 256 MiB on one worker, and after the consumer stops' load the third copies
+        # of catalog and the gateway left it none in four of six runs on 2027-01-02 (ADR 0034's note of that date). The
+        # script waits for the minimum itself too (here it is over at once) and prints the nodes' memory before it
+        # upgrades.
+        run: deploy/kind/check-rollback.sh
       - name: The courier and the worker stop cleanly
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
         # replacement ready. A takeover in the middle of work is proved by Delivery.Tests and Media.Tests.
@@ -523,10 +533,6 @@ jobs:
         # and Kafka lists none of its consumers 5 s later, so they closed rather than timed out; Delivery's other copy
         # keeps consuming positions. Meanwhile k6 sends 50 searches a second through the front door and loses none.
         run: deploy/kind/check-consumer-stop.sh
-      - name: A release whose pod never becomes ready rolls itself back
-        # helm upgrade --wait --rollback-on-failure with a readiness path that answers 404: the new pod never becomes
-        # ready, the two old ones stay ready (maxUnavailable 0), Helm returns to the previous revision, and k6 loses nothing.
-        run: deploy/kind/check-rollback.sh
       - name: The last copy within CI's bounds, through the front door
         # kind's latency gate (ADR 0036, the owner, 2026-12-21): tests/load/last-copy.js with kind's lighter load (250 buyers
         # for the 10 copies since 2026-12-23, 100 buys a second, from deploy/kind/k6-job.yaml) and CI's steady bound
