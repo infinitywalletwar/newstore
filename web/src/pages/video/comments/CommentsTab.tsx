@@ -48,6 +48,10 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
   const { ready, isSignedIn } = useSession();
   const latest = comments.data?.pages.at(-1);
   const items = uniqueById(comments.data?.pages);
+  const list = useRef<HTMLUListElement>(null);
+  const empty = useRef<HTMLDivElement>(null);
+  /** After a delete took a comment and its menu: the list, or "No comments yet." when it was the last. */
+  const focusAfterDelete = () => list.current ?? empty.current;
 
   // The default is not written. A sort replaces the address, as the studio's does: Back leaves the page.
   const choose = (next: CommentSort) => {
@@ -116,7 +120,7 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
     return (
       <>
         {write && <div className="mb-6">{write}</div>}
-        <div data-testid="comments-empty">
+        <div ref={empty} data-testid="comments-empty" tabIndex={-1}>
           <EmptyState title="No comments yet." description="When viewers comment on this video, it shows here." />
         </div>
       </>
@@ -143,7 +147,8 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
       </div>
       {write && <div className="mb-6">{write}</div>}
       <ul
-        // The focus comes here when a deleted comment took the control that had it (`CommentMenu`).
+        ref={list}
+        // The focus comes here when a deleted comment took the control that had it (`focusAfterDelete`).
         tabIndex={-1}
         aria-label="Comments"
         aria-busy={comments.isPlaceholderData || undefined}
@@ -153,7 +158,7 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
         )}
       >
         {items.map((comment) => (
-          <Thread key={comment.id} comment={comment} />
+          <Thread key={comment.id} comment={comment} focusAfterDelete={focusAfterDelete} />
         ))}
       </ul>
       {comments.isFetchNextPageError ? (
@@ -197,7 +202,7 @@ export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTa
  * The form closes after a post or Cancel with the focus in it, so Reply, which opened it, takes the focus back. A
  * session that ended (a 401) closes it too, and Reply then starts the sign-in.
  */
-function Thread({ comment }: { comment: Comment }) {
+function Thread({ comment, focusAfterDelete }: { comment: Comment; focusAfterDelete: () => HTMLElement | null }) {
   const client = useQueryClient();
   const { isSignedIn } = useSession();
   const [replying, setReplying] = useState(false);
@@ -212,6 +217,7 @@ function Thread({ comment }: { comment: Comment }) {
       comment={comment}
       kind="comment"
       replyRef={reply}
+      focusAfterDelete={focusAfterDelete}
       onReply={() => {
         setReplying(true);
         setOpen(true);
@@ -231,7 +237,9 @@ function Thread({ comment }: { comment: Comment }) {
           onCancel={close}
         />
       )}
-      {comment.replies > 0 && <Replies comment={comment} open={open} setOpen={setOpen} />}
+      {comment.replies > 0 && (
+        <Replies comment={comment} open={open} setOpen={setOpen} focusAfterLast={() => reply.current} />
+      )}
     </CommentItem>
   );
 }

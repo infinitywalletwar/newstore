@@ -29,8 +29,9 @@ export interface CommentFormProps {
 /**
  * A comment's text and its button: a new comment over the list, a reply under its top comment, an edit in the
  * comment's place. Plain text up to Community's 2,000 characters, which `maxLength` counts as Community does. The button
- * waits for something that is not only spaces and is busy while the write is on its way. A failure shows at the form,
- * and the draft stays, to be sent again.
+ * waits for something that is not only spaces, and an edit's for a change: the same text sent again (Community trims
+ * it) would come back marked edited, as the mock marks it. It is busy while the write is on its way. A failure shows at
+ * the form, and the draft stays, to be sent again.
  */
 export function CommentForm({
   kind,
@@ -45,6 +46,7 @@ export function CommentForm({
   const [text, setText] = useState(initialText);
   const errorId = useId();
   const ids = TEST_IDS[kind];
+  const unsendable = text.trim() === '' || text.trim() === initialText.trim();
   const { write, failure, textRefused } = useCommentWrite(videoId, send, async (comment: Comment) => {
     await sent(comment);
     setText('');
@@ -83,7 +85,7 @@ export function CommentForm({
             Cancel
           </Button>
         )}
-        <Button type="submit" data-testid={ids.submit} loading={write.isPending} disabled={text.trim() === ''}>
+        <Button type="submit" data-testid={ids.submit} loading={write.isPending} disabled={unsendable}>
           {submitLabel}
         </Button>
       </div>

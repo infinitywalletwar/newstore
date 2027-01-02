@@ -1,21 +1,28 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { api } from '../../../api/endpoints';
 import type { Comment } from '../../../api/models';
 import { ConfirmDialog } from '../../../ui/ConfirmDialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../../ui/Menu';
 import { commentCache, useCommentWrite } from './comment-cache';
 
+export interface CommentMenuProps {
+  comment: Comment;
+  /** The menu's button. The comment's edit form gives the focus back to it when it closes. */
+  trigger: RefObject<HTMLButtonElement | null>;
+  onEdit: () => void;
+  /** Where the focus goes once a delete has taken the comment, and this menu with it, off the page. */
+  focusAfterDelete: () => HTMLElement | null;
+}
+
 /**
  * What the viewer may do to a comment of their own: edit it, in its place, or delete it after a question, since a
  * deleted comment cannot come back. A deleted one leaves the page at once (`commentCache.deleted`), and the menu with
- * it, so the focus then goes to the list it was in.
+ * it, so the focus then goes where the list it was in says (`focusAfterDelete`).
  */
-export function CommentMenu({ comment, onEdit }: { comment: Comment; onEdit: () => void }) {
+export function CommentMenu({ comment, trigger, onEdit, focusAfterDelete }: CommentMenuProps) {
   const client = useQueryClient();
   const [asking, setAsking] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLElement | null>(null);
   /**
    * Edit was chosen. The form opens once the menu has closed, so its box can take the focus: while open, the menu keeps
    * the focus inside it, and as it closes it would take the focus back to its button.
@@ -65,7 +72,6 @@ export function CommentMenu({ comment, onEdit }: { comment: Comment; onEdit: () 
           <MenuItem
             data-testid="comment-delete"
             onSelect={() => {
-              list.current = trigger.current?.closest('ul') ?? null;
               write.reset();
               setAsking(true);
             }}
@@ -83,7 +89,7 @@ export function CommentMenu({ comment, onEdit }: { comment: Comment; onEdit: () 
         onConfirm={() => write.mutate(undefined)}
         loading={write.isPending}
         error={failure}
-        fallbackFocus={() => (trigger.current?.isConnected ? trigger.current : list.current)}
+        fallbackFocus={() => (trigger.current?.isConnected ? trigger.current : focusAfterDelete())}
       />
     </>
   );

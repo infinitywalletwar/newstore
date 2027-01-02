@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState, type ReactNode, type Ref } from 'react';
+import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../../api/endpoints';
 import type { Comment } from '../../../api/models';
@@ -30,6 +30,8 @@ export interface CommentItemProps {
   onReply?: () => void;
   /** Reply's button, which takes the focus back when the form closes. */
   replyRef?: Ref<HTMLButtonElement>;
+  /** Where the focus goes after the viewer deleted this comment: the list it was in says (`CommentMenu`). */
+  focusAfterDelete: () => HTMLElement | null;
   /** What goes under it: a top comment's reply form and replies. */
   children?: ReactNode;
 }
@@ -42,13 +44,19 @@ export interface CommentItemProps {
  * The text is a React child, so React puts it in the page as a text node: markup in it stays the characters the
  * author typed and never becomes an element. `whitespace-pre-line` keeps the author's line breaks.
  */
-export function CommentItem({ comment, kind, onReply, replyRef, children }: CommentItemProps) {
+export function CommentItem({ comment, kind, onReply, replyRef, focusAfterDelete, children }: CommentItemProps) {
   const { author } = comment;
   const client = useQueryClient();
   const { ready, user } = useSession();
   // Community names an author by the user's id, the token's `sub` the session has too.
   const own = user.isAuthenticated && user.sub === author.id;
   const [editing, setEditing] = useState(false);
+  const menu = useRef<HTMLButtonElement>(null);
+  // The edit form goes with the focus in it: the menu's button, which opened it, takes the focus back.
+  const stopEditing = () => {
+    setEditing(false);
+    menu.current?.focus();
+  };
   return (
     <li data-testid={kind} data-comment-id={comment.id} className="flex gap-3">
       <Avatar name={author.name} size={kind === 'comment' ? 'md' : 'sm'} />
@@ -92,9 +100,9 @@ export function CommentItem({ comment, kind, onReply, replyRef, children }: Comm
             send={(text) => api.comments.update(comment.id, text)}
             sent={async (edited) => {
               await commentCache.edited(client, edited);
-              setEditing(false);
+              stopEditing();
             }}
-            onCancel={() => setEditing(false)}
+            onCancel={stopEditing}
           />
         ) : (
           <p className="mt-1 whitespace-pre-line text-ink wrap-break-word">{comment.text}</p>
@@ -118,7 +126,14 @@ export function CommentItem({ comment, kind, onReply, replyRef, children }: Comm
               Reply
             </Button>
           )}
-          {own && <CommentMenu comment={comment} onEdit={() => setEditing(true)} />}
+          {own && (
+            <CommentMenu
+              comment={comment}
+              trigger={menu}
+              onEdit={() => setEditing(true)}
+              focusAfterDelete={focusAfterDelete}
+            />
+          )}
         </div>
         {children}
       </div>

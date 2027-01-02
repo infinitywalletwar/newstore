@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { Comment } from '../../../api/models';
 import { isProblem } from '../../../api/problem';
 import { queries } from '../../../api/queries';
@@ -24,13 +24,17 @@ export function Replies({
   comment,
   open,
   setOpen,
+  focusAfterLast,
 }: {
   comment: Comment;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Where the focus goes after the viewer deleted the last reply, which takes these replies off the page. */
+  focusAfterLast: () => HTMLElement | null;
 }) {
   const client = useQueryClient();
   const boxId = useId();
+  const list = useRef<HTMLUListElement>(null);
   const replies = useInfiniteQuery({ ...queries.replies(comment.id), enabled: open });
   const count = comment.replies;
   // Comments turned off since the list was read: the plan's B2 answers the replies with 409, and the tab says so.
@@ -62,9 +66,14 @@ export function Replies({
           </div>
         )}
         {open && replies.data && (
-          <ul tabIndex={-1} aria-label="Replies" className="mt-3 flex flex-col gap-4">
+          <ul ref={list} tabIndex={-1} aria-label="Replies" className="mt-3 flex flex-col gap-4">
             {uniqueById(replies.data.pages).map((reply) => (
-              <CommentItem key={reply.id} comment={reply} kind="reply" />
+              <CommentItem
+                key={reply.id}
+                comment={reply}
+                kind="reply"
+                focusAfterDelete={() => list.current ?? focusAfterLast()}
+              />
             ))}
           </ul>
         )}
