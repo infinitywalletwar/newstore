@@ -180,7 +180,7 @@ Add the chart with `replicas: 2`, `resources: { requests: { cpu: 100m, memory: 2
 
 The cluster needs the owner's Compose stack stopped. If the project `newstore` is running, **stop** with NEEDS_CONTEXT and go on only when a later dispatch says the owner has stopped it. Then `deploy/kind/up.sh --values load` from this branch with the quota **as it is**. Record: whether both Community pods are admitted and scheduled (`kubectl -n newstore get pods,events`); `kubectl top pods -n newstore` at rest; each worker's allocated memory (`kubectl describe node`) against the fence's 5,120 MiB; the connections in use per role (`pg_stat_activity`); the time `up.sh` printed for its services step, before and after. Then `deploy/kind/check-policies.sh --values load` (expected: the new `allow` and `deny` lines hold) and `deploy/kind/check-cluster.sh`.
 
-- [ ] **Step 4: Propose, stop for the owner**
+- [x] **Step 4: Propose, stop for the owner**
 
 Write into the pull request the measurements and these options, each with its arithmetic from `check-budget.sh`:
 1. **Two replicas:** the new requests quota and limits quota for `newstore`, the pool size, and either a new `maxConnections` or the named pools that shrink to stay inside 250.

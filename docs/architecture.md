@@ -41,7 +41,7 @@ flowchart TB
     subgraph nsApp["newstore"]
         Web["web: Nginx, files only x2"]
         BFF["gateway: YARP BFF x2"]
-        Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2;<br/>media-worker and delivery-courier, which have no port"]
+        Svc["catalog x2, inventory x2, orders x2, payments, media, delivery x2, community;<br/>media-worker and delivery-courier, which have no port"]
     end
     subgraph nsData["data"]
         PG[("Postgres: CloudNativePG")]
@@ -63,7 +63,7 @@ flowchart TB
     nsApp -.-> Obs
 ```
 
-Not drawn: the gateway and the services get keys and tokens from Keycloak, Payments calls FakePay, and Media and its worker use Floci's S3 (`deploy/kind/paths.txt`). Community is not on the cluster yet: its chart is Phase 8a's Task A2.
+Not drawn: the gateway and the services get keys and tokens from Keycloak, Payments calls FakePay, and Media and its worker use Floci's S3 (`deploy/kind/paths.txt`). Community runs as one copy on kind, where two did not fit the memory and connection budgets; two are planned for the cloud in Phase 6 (ADR 0039).
 
 The browser reaches the app through one thing in the cluster, the Envoy proxy. Floci's S3 and FakePay's page, which stand in for outside services, have ports of their own on the Mac, as do Grafana and Prometheus. Each namespace is a trust zone, and a network policy says who may call whom.
 
@@ -78,7 +78,7 @@ The browser reaches the app through one thing in the cluster, the Envoy proxy. F
 
 ## Community (from Phase 8)
 
-Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable through the gateway's routes; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and so is Catalog's copy of the counts, on its cards and pages and in `sort=popular`.
+Phase 8 adds one service, Community, for everything a viewer does besides watching and buying. Community is partly built so far: its container (256 MiB in Compose, which takes the stack's limits to 12,096 MiB, and one copy of 256 MiB on the kind cluster; ADR 0039), its database with the outbox, the inbox and a copy of Catalog's videos and channels kept from Catalog's snapshots (ADR 0042), likes and dislikes, subscriptions with their feed, and views through a buffer in Redis (ADR 0041), each with its counters, reachable through the gateway's routes; and the stats pass, which publishes the counters that changed at most once a second (ADR 0040). The rest of this section describes the plan; Catalog's snapshots, Community's copy of them, its likes, subscriptions and views, and the publishing of its counts are built, and so is Catalog's copy of the counts, on its cards and pages and in `sort=popular`.
 
 ```mermaid
 flowchart TB
