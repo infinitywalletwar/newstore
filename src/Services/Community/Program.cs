@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using NewStore.Community;
+using NewStore.Community.Profiles;
 using NewStore.Community.Reactions;
 using NewStore.Community.Redis;
 using NewStore.Community.Stats;
@@ -37,6 +38,8 @@ builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ReactionWriter>();
 builder.Services.AddSingleton<ReactionMetrics>();
 builder.Services.AddScoped<SubscriptionWriter>();
+// Profiles: the name a user without a channel shows under, written by the first write that shows them or when they choose one.
+builder.Services.AddScoped<ProfileWriter>();
 // Views: each viewer's 30-minute memory and the pending counts live in Redis, and a pass on every copy moves the counts into
 // PostgreSQL every Community:Views:FlushInterval, once (ADR 0041).
 builder.Services.AddOptions<ViewOptions>()
@@ -78,6 +81,7 @@ app.UseAuthorization();
 app.MapReactionEndpoints();
 app.MapSubscriptionEndpoints();
 app.MapViewEndpoints();
+app.MapProfileEndpoints();
 
 app.Run();
 return 0;
