@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type {
   ChannelPage,
+  Comment,
+  CommentsPage,
   CreatorEdition,
   Edition,
   EditionCopy,
@@ -10,6 +12,7 @@ import type {
   MyVideo,
   Order,
   PagedResult,
+  RepliesPage,
   ShipmentDetails,
   UploadState,
   VideoSummary,
@@ -883,6 +886,93 @@ describe('mock api', () => {
       'GET /api/me/copies',
     ]) {
       expect(down(route).status, route).toBe(200);
+    }
+  });
+
+  it('The_mock_lists_comments_in_both_orders_and_their_replies', () => {
+    const { call } = setup();
+    const read = (route: string, flags: Flag[] = []) => call(route, { flags }).body as CommentsPage;
+    /** Every page of v1's top comments in `sort`, by the cursor. */
+    const all = (sort: string) => {
+      const items: Comment[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: CommentsPage = read(`GET /api/videos/v1/comments?sort=${sort}${cursor ? `&cursor=${cursor}` : ''}`);
+        expect(page.items.length).toBeLessThanOrEqual(20);
+        items.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return items;
+    };
+
+    // v1: its creator's pinned comment first under top, with three replies, and a second page.
+    const first = read('GET /api/videos/v1/comments?sort=top');
+    expect(first.commentsEnabled).toBe(true);
+    expect(first.items).toHaveLength(20);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    const pinned = first.items[0]!;
+    expect(pinned).toMatchObject({
+      parentId: null,
+      pinned: true,
+      byCreator: true,
+      replies: 3,
+      likedByMe: false,
+      author: { name: 'Orbital Kitchen', channelSlug: 'orbital-kitchen' },
+    });
+    // Top: the pin, then likes, then newest. Newest: by date. Both hold every top comment once.
+    const top = all('top');
+    const rest = top.slice(1);
+    expect(rest.some((c) => c.pinned)).toBe(false);
+    const byLikes = [...rest].sort((a, b) => b.likes - a.likes || b.createdAt.localeCompare(a.createdAt));
+    expect(rest.map((c) => c.id)).toEqual(byLikes.map((c) => c.id));
+    const newest = all('newest');
+    const dates = newest.map((c) => c.createdAt);
+    expect(dates).toEqual([...dates].sort().reverse());
+    expect(newest.map((c) => c.id).sort()).toEqual(top.map((c) => c.id).sort());
+    expect(new Set(top.map((c) => c.id)).size).toBe(top.length);
+    // The total is Community's count of the visible comments, replies included.
+    expect(first.total).toBe(top.reduce((sum, c) => sum + c.replies, top.length));
+    // Without a sort Community answers newest. An unknown sort, and a cursor of the other sort, are refused.
+    expect(read('GET /api/videos/v1/comments').items).toEqual(newest.slice(0, 20));
+    expect(call('GET /api/videos/v1/comments?sort=oldest').status).toBe(400);
+    expect(call(`GET /api/videos/v1/comments?sort=newest&cursor=${first.nextCursor}`).status).toBe(400);
+
+    // The pinned comment's replies, oldest first, on one page.
+    const replies = call(`GET /api/comments/${pinned.id}/replies`).body as RepliesPage;
+    expect(replies.items).toHaveLength(3);
+    expect(replies.nextCursor).toBeNull();
+    expect(replies.items.every((r) => r.parentId === pinned.id)).toBe(true);
+    expect(replies.items.map((r) => r.createdAt)).toEqual(replies.items.map((r) => r.createdAt).sort());
+    // Another comment has more answers than a page holds (20): the second page follows its cursor, oldest first.
+    const asked = top.find((c) => c.replies > 20)!;
+    const page1 = call(`GET /api/comments/${asked.id}/replies`).body as RepliesPage;
+    expect(page1.items).toHaveLength(20);
+    const page2 = call(`GET /api/comments/${asked.id}/replies?cursor=${page1.nextCursor}`).body as RepliesPage;
+    expect(page2.nextCursor).toBeNull();
+    const answers = [...page1.items, ...page2.items];
+    expect(answers).toHaveLength(asked.replies);
+    expect(answers.every((r) => r.parentId === asked.id && r.createdAt > asked.createdAt)).toBe(true);
+    expect(answers.map((r) => r.createdAt)).toEqual(answers.map((r) => r.createdAt).sort());
+    expect(call(`GET /api/comments/${asked.id}/replies?cursor=top-20`).status).toBe(400);
+
+    // v2's comments are off; another public video has none yet; `?mock=empty` empties v1's.
+    const none = { commentsEnabled: true, total: 0, items: [], nextCursor: null };
+    expect(read('GET /api/videos/v2/comments?sort=top')).toEqual({ ...none, commentsEnabled: false });
+    expect(read('GET /api/videos/v3/comments?sort=top')).toEqual(none);
+    expect(read('GET /api/videos/v1/comments?sort=top', ['empty'])).toEqual(none);
+    // Anyone may read; a video that is not public and an unknown comment are 404s; Community down is a 503.
+    expect(call('GET /api/videos/v1/comments?sort=top', { flags: ['signed-out'] }).status).toBe(200);
+    expect(call(`GET /api/comments/${pinned.id}/replies`, { flags: ['signed-out'] }).status).toBe(200);
+    expect(call('GET /api/videos/s-draft/comments?sort=top').body).toMatchObject({
+      status: 404,
+      type: 'urn:newstore:problem:video-not-public',
+    });
+    expect(call('GET /api/comments/nope/replies').body).toMatchObject({
+      status: 404,
+      type: 'urn:newstore:problem:not-found',
+    });
+    for (const route of ['GET /api/videos/v1/comments?sort=top', `GET /api/comments/${pinned.id}/replies`]) {
+      expect(call(route, { flags: ['community-down'] }).status, route).toBe(503);
     }
   });
 

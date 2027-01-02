@@ -1,5 +1,7 @@
 import type {
+  Author,
   Channel,
+  Comment,
   CreatorEdition,
   Edition,
   EditionCopy,
@@ -240,7 +242,15 @@ export interface World {
   following: Set<string>;
   /** The signed-in visitor's like or dislike, by video id. */
   reactions: Map<string, Reaction>;
+  // --- Community (Phase 8b) ---
+  /** Every comment and reply, of every video. */
+  comments: MockComment[];
+  /** The videos whose creator turned their comments off. */
+  commentsOff: Set<string>;
 }
+
+/** A comment as Community keeps it: the count of its replies and the viewer's like are worked out when it is read. */
+export type MockComment = Omit<Comment, 'replies' | 'likedByMe'>;
 
 const iso = (time: number) => new Date(time).toISOString();
 
@@ -481,6 +491,82 @@ function inventoryFixtures(now: number): Map<string, MockEdition> {
   );
 }
 
+const COMMENT_TEXTS = [
+  'The light at 3:10 is unreal.',
+  'Does the starter survive the launch?\nAsking for a friend, who is also a starter.',
+  // Markup a viewer typed is text: the page shows these characters as they are.
+  'Is it <b>really</b> zero gravity? Asking for <script>science</script>.',
+  'Ordered the DVD. Numbered copies are such a good idea.',
+  'Watched it twice. The quiet part in the middle is the best.',
+  'What flour do you use up there?',
+];
+const VIEWERS = ['Mira', 'Theo', 'Ana', 'Jonas', 'Lea'];
+
+const ANSWERS = [
+  'Rye, mostly.',
+  'Whatever is left in the jar.',
+  'Spelt: the bag is on screen at 7:40.',
+  'Same question.',
+];
+
+/**
+ * `v1`'s comments, all newer than the video: its creator's pinned comment with three replies, then 23 more top
+ * comments, so "top" and "newest" differ and there is a second page (Community's is 20). "What flour do you use up
+ * there?" (`cm-6`) has 23 answers, a second page of replies. Other videos have none.
+ */
+function commentFixtures(now: number): MockComment[] {
+  const minutesAgo = (minutes: number) => iso(now - minutes * 60_000);
+  const viewer = (name: string): Author => ({ id: `u-${name}`, name, avatarPath: null, channelSlug: null });
+  const channel = ({ id, name, slug }: Channel): Author => ({
+    id: `u-${id}`,
+    name,
+    avatarPath: null,
+    channelSlug: slug,
+  });
+  const plain = { videoId: 'v1', byCreator: false, likes: 0, pinned: false, edited: false };
+  const pinned: MockComment = {
+    ...plain,
+    id: 'cm-pinned',
+    parentId: null,
+    text: 'Thanks for watching! The DVDs ship this week.',
+    author: channel(CHANNELS[0]!),
+    byCreator: true,
+    likes: 14,
+    pinned: true,
+    createdAt: minutesAgo(270),
+  };
+  const replies = ['Mira', 'Theo', 'Ana'].map((name, i): MockComment => ({
+    ...plain,
+    id: `cm-reply-${i + 1}`,
+    parentId: pinned.id,
+    text: ['Can’t wait for mine.', 'Is there a USB run too?', 'Copy 12 here!'][i]!,
+    author: viewer(name),
+    likes: 2 - i,
+    createdAt: minutesAgo(240 - i * 40),
+  }));
+  const others = Array.from({ length: 23 }, (_, i): MockComment => ({
+    ...plain,
+    id: `cm-${i + 1}`,
+    parentId: null,
+    text: COMMENT_TEXTS[i % COMMENT_TEXTS.length]!,
+    // Every sixth by a viewer who has a channel: their name leads to it.
+    author: i % 6 === 5 ? channel(CHANNELS[1]!) : viewer(VIEWERS[i % VIEWERS.length]!),
+    likes: (i * 7) % 11,
+    edited: i === 1,
+    createdAt: minutesAgo(3 + i * 11),
+  }));
+  // `cm-6` was written 58 minutes ago; its answers came after it.
+  const answers = Array.from({ length: 23 }, (_, i): MockComment => ({
+    ...plain,
+    id: `cm-6-reply-${i + 1}`,
+    parentId: 'cm-6',
+    text: ANSWERS[i % ANSWERS.length]!,
+    author: viewer(VIEWERS[i % VIEWERS.length]!),
+    createdAt: minutesAgo(56 - i * 2),
+  }));
+  return [pinned, ...replies, ...others, ...answers];
+}
+
 export function createWorld(now: () => number = Date.now): World {
   const start = now();
   const videos = videoFixtures(start);
@@ -499,6 +585,9 @@ export function createWorld(now: () => number = Date.now): World {
     subscribers: new Map(Object.entries(SUBSCRIBERS)),
     following: new Set(FOLLOWING),
     reactions: new Map(),
+    comments: commentFixtures(start),
+    // `/videos/v2`: its creator turned the comments off.
+    commentsOff: new Set(['v2']),
   };
 }
 

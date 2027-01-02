@@ -635,7 +635,7 @@ Issue #367. Lane W. **Three pull requests**, one after another: part 1 (`phase-8
 - **Ids of the actions (part 3):** `comment-like` works, with `aria-pressed`; for the video's creator (`queries.myChannel()` is the video's channel) the menu has `comment-delete` on every comment and `comment-pin` on every top comment.
 - **Rules (the design, sections 4 and 8):** the list is read signed in or not; its failure shows `comments-error` in the tab and nothing else. Text is shown as text, line breaks kept. A posted comment, the 201's body, goes first in the cached list and the count grows; a deleted one leaves the cache at once. A 409 `comments-off` from any call turns the tab to `comments-off`. The like is optimistic through `useOptimisticWrite` with `writeScope.commentLike(id)`, so one comment's calls go out one at a time. A comment never shows twice: under `top` one whose likes moved can come again.
 
-- [ ] **Step 1 (part 1): Failing tests, then the tabs and the list**
+- [x] **Step 1 (part 1): Failing tests, then the tabs and the list**
 
 `Tabs_switch_and_live_in_the_address`; `Comments_show_their_author_and_the_creator_pin_and_edited_marks`; `The_first_call_asks_for_sort_top`; `Sort_asks_for_the_other_order_and_lives_in_the_address`; `Load_more_follows_the_cursor_and_drops_a_repeat`; `Replies_open_and_load_more`; `A_comment_with_markup_is_shown_as_text`; `Comments_off_shows_the_note_and_no_list`; `Community_down_shows_a_notice_in_the_tab_and_keeps_the_page`; `A_signed_out_reader_sees_the_comments`; in `mock/api.test.ts`, `The_mock_lists_comments_in_both_orders_and_their_replies`.
 
