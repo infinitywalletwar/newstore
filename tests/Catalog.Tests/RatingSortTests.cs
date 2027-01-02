@@ -91,14 +91,14 @@ public sealed class RatingSortTests(PostgresServer postgres)
         output?.WriteLine($"The count behind Total, {count.ExecutionMs:F3} ms:\n{recorder.Commands[0].Sql}\n{count.Text}");
 
         // The plan must not sort the reviewed stats rows to answer one page: no Sort node at all, and the stats are read in order
-        // and only as far as the page needs. A scan's "Actual Rows" counts only the rows its filter kept, so the rows it removed
-        // are added: a scan of every row that keeps the 60,000 reviewed ones read 100,000.
+        // and only as far as the page needs, so fewer than the 60,000 reviewed rows. A scan's "Actual Rows" counts only the rows
+        // its filter kept, so the rows it removed are added: a scan of every row that keeps the reviewed ones read 100,000.
         var nodes = QueryPlans.Nodes(pageQuery.Plan).ToList();
         Assert.DoesNotContain(nodes, n => n.GetProperty("Node Type").GetString() is "Sort" or "Incremental Sort");
         var stats = Assert.Single(nodes, n => n.TryGetProperty("Relation Name", out var relation) && relation.GetString() == "video_stats");
         var removed = stats.TryGetProperty("Rows Removed by Filter", out var filtered) ? filtered.GetDouble() : 0;
         Assert.True(
-            (stats.GetProperty("Actual Rows").GetDouble() + removed) * stats.GetProperty("Actual Loops").GetDouble() < Videos,
-            $"The page read every stats row: {stats}");
+            (stats.GetProperty("Actual Rows").GetDouble() + removed) * stats.GetProperty("Actual Loops").GetDouble() < Reviewed,
+            $"The page read every reviewed stats row: {stats}");
     }
 }

@@ -93,12 +93,14 @@ public class VideoEditTests(SeededCatalogAppFactory factory) : IClassFixture<See
     {
         var studio = await Studio.OpenAsync(factory);
         var draft = await studio.AddVideoAsync("Kept title", "Old text.");
+        (await PatchAsync(studio.Client, draft.Id, new { commentsEnabled = false })).EnsureSuccessStatusCode();
 
         var onlyDescription = (await (await PatchAsync(studio.Client, draft.Id, new { description = "" })).Content.ReadFromJsonAsync<MyVideoDetails>(Ct))!;
         var onlyTitle = (await (await PatchAsync(studio.Client, draft.Id, new { title = "New title" })).Content.ReadFromJsonAsync<MyVideoDetails>(Ct))!;
 
-        Assert.Equal(("Kept title", ""), (onlyDescription.Title, onlyDescription.Description));
-        Assert.Equal(("New title", ""), (onlyTitle.Title, onlyTitle.Description));
+        // A left-out commentsEnabled binds as null, not false, and null writes nothing: the comments stay off through both edits.
+        Assert.Equal(("Kept title", "", false), (onlyDescription.Title, onlyDescription.Description, onlyDescription.CommentsEnabled));
+        Assert.Equal(("New title", "", false), (onlyTitle.Title, onlyTitle.Description, onlyTitle.CommentsEnabled));
     }
 
     [Fact]
