@@ -743,7 +743,7 @@ Issue #289. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to
 - **The k6 client:** `ensureK6Client` creates `k6` with the audiences `orders` and `inventory` and only when the realm has none (`tests/load/keycloak.js:49-72`). It must also give an existing client the audience `community`. Community accepts it with `Auth__UserClients__1: k6` in `compose.load.yaml` (as Orders does, `:24`) and in `values-load.yaml` (as `deploy/helm/services/orders/values-load.yaml` does). The load overlay already turns the gateway's limiter off (`compose.load.yaml:30`).
 - **The design's "done when" for 8a,** word for word: a signed-in viewer likes a video, subscribes, and finds the video in Subscriptions; 1,000 users like one video and report a view at the same moment, the video shows exactly 1,000 likes and 1,000 views, and a second pass by the same users changes neither; with Community stopped, the four existing browser specs pass.
 
-- [ ] **Step 1: `social.spec.ts`**
+- [x] **Step 1: `social.spec.ts`**
 
 A new viewer (`registerBuyer`) searches "sourdough", opens the video, and: the `quality` menu offers Auto, 360p and 720p (row 6, in a real browser); `like` becomes pressed and stays pressed after a reload; `subscribe` becomes pressed; `nav-subscriptions` opens the feed and a `video-card` with that title is in `feed`; within 30 s `GET /api/videos?ids=` shows `likes` of at least 1. Expected: `npx tsc --noEmit` passes on the Mac; the spec passes in CI's browser job with the other four untouched.
 
@@ -751,7 +751,7 @@ A new viewer (`registerBuyer`) searches "sourdough", opens the video, and: the `
 
 The number of users is `USERS`, 1,000 unless `-e USERS=` says otherwise (as `BUYERS` is in `last-copy.js`). `setup()`: the client; that many users made for this run (`k6-social-<run>-<n>`, so the 30-minute view memory of an earlier run cannot hide a view); the baseline `likes` and `views` of the video. Scenario `burst`: one VU per user, one iteration each (`per-vu-iterations`, as `last-copy.js:73`), each signs in, waits for a shared start time, then sends the like and the view call. Scenario `again`: the same users send both once more. `teardown()` polls `GET /api/videos?ids=` up to 60 s after each pass. Thresholds: every like 204 and every view 202 (`http_req_failed` 0 for those tags); `likes == baseline + USERS` and `views == baseline + USERS` after the first pass; both unchanged after the second. The burst's p99 is recorded, not a threshold.
 
-- [ ] **Step 3: The gate**
+- [x] **Step 3: The gate**
 
 The test is a step of two CI jobs; nothing runs on the Mac.
 - **`compose-smoke`, the design's proof, with 1,000 users:** after the last-copy test, `docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080`. Exactly 1,000 likes and 1,000 views, and no change on the second pass.
