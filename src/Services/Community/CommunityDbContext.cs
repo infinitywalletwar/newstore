@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
+using NewStore.Community.Profiles;
 using NewStore.Community.Reactions;
 using NewStore.Community.Stats;
 using NewStore.Community.Subscriptions;
@@ -11,7 +12,7 @@ namespace NewStore.Community;
 
 /// <summary>
 /// Community's own database: the outbox, the inbox, the copy of Catalog's videos and channels, the reactions, the subscriptions,
-/// their counters, the applied view flushes and the stats pass's day so far; each feature adds its tables.
+/// their counters, the applied view flushes, the stats pass's day so far and the users' profiles; each feature adds its tables.
 /// </summary>
 public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
@@ -35,6 +36,8 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
 
     public DbSet<StatsWindow> StatsWindows => Set<StatsWindow>();
 
+    public DbSet<Profile> Profiles => Set<Profile>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.AddOutbox();
@@ -47,7 +50,12 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
             video.HasIndex(v => new { v.ChannelId, v.PublishedAt, v.VideoId });
         });
 
-        modelBuilder.Entity<Channel>(channel => channel.Property(c => c.ChannelId).ValueGeneratedNever());
+        modelBuilder.Entity<Channel>(channel =>
+        {
+            channel.Property(c => c.ChannelId).ValueGeneratedNever();
+            // Whose name shows (AuthorResolver) and GET /me/profile find a user's channel by its owner.
+            channel.HasIndex(c => c.OwnerId);
+        });
 
         modelBuilder.Entity<Reaction>(reaction =>
         {
@@ -112,5 +120,12 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
 
         // One row, written by the stats pass under its advisory lock.
         modelBuilder.Entity<StatsWindow>(window => window.Property(w => w.Id).ValueGeneratedNever());
+
+        // One row per user, keyed by the token's sub, so the database makes no id.
+        modelBuilder.Entity<Profile>(profile =>
+        {
+            profile.HasKey(p => p.UserId);
+            profile.Property(p => p.UserId).ValueGeneratedNever();
+        });
     }
 }
