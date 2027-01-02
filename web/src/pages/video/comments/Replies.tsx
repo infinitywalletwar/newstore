@@ -1,6 +1,7 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId } from 'react';
 import type { Comment } from '../../../api/models';
+import { isProblem } from '../../../api/problem';
 import { queries } from '../../../api/queries';
 import { Button } from '../../../ui/Button';
 import { cx } from '../../../ui/cx';
@@ -8,6 +9,7 @@ import { formatCount } from '../../../ui/format';
 import { ChevronDownIcon } from '../../../ui/icons';
 import { Notice } from '../../../ui/Notice';
 import { Skeleton } from '../../../ui/Skeleton';
+import { commentCache } from './comment-cache';
 import { CommentItem, uniqueById } from './CommentItem';
 
 /**
@@ -16,13 +18,27 @@ import { CommentItem, uniqueById } from './CommentItem';
  * under what did load, with Try again.
  *
  * The toggle is a disclosure: its name stays the count, `aria-expanded` says whether the replies show, and
- * `aria-controls` names the box they show in.
+ * `aria-controls` names the box they show in. The thread opens it too, when the viewer starts a reply.
  */
-export function Replies({ comment }: { comment: Comment }) {
-  const [open, setOpen] = useState(false);
+export function Replies({
+  comment,
+  open,
+  setOpen,
+}: {
+  comment: Comment;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const client = useQueryClient();
   const boxId = useId();
   const replies = useInfiniteQuery({ ...queries.replies(comment.id), enabled: open });
   const count = comment.replies;
+  // Comments turned off since the list was read: the plan's B2 answers the replies with 409, and the tab says so.
+  useEffect(() => {
+    if (isProblem(replies.error, 'comments-off')) {
+      void commentCache.turnedOff(client, comment.videoId);
+    }
+  }, [client, comment.videoId, replies.error]);
 
   return (
     <div className="mt-1">

@@ -976,6 +976,89 @@ describe('mock api', () => {
     }
   });
 
+  it('The_mock_writes_comments_as_Community_will', () => {
+    const { call, wait } = setup();
+    const newest = () => call('GET /api/videos/v1/comments?sort=newest').body as CommentsPage;
+    const problemOf = (answer: MockResponse) => ({
+      status: answer.status,
+      type: (answer.body as { type?: string }).type?.replace('urn:newstore:problem:', ''),
+    });
+    const totalBefore = newest().total;
+
+    // A comment: 201 with the comment as stored, trimmed, under the visitor's channel; first under newest, counted.
+    const posted = call('POST /api/videos/v1/comments', { body: { text: '  Hello there  ' } });
+    expect(posted.status).toBe(201);
+    const mine = posted.body as Comment;
+    expect(mine).toMatchObject({
+      videoId: 'v1',
+      parentId: null,
+      text: 'Hello there',
+      author: { id: 'mock-user', name: 'Ada’s Workshop', channelSlug: 'ada-workshop' },
+      byCreator: false,
+      likes: 0,
+      replies: 0,
+      edited: false,
+      likedByMe: false,
+    });
+    expect(newest().items[0]?.id).toBe(mine.id);
+    expect(newest().total).toBe(totalBefore + 1);
+
+    // A reply goes under its top comment, and so does a reply to that reply.
+    const reply = call('POST /api/videos/v1/comments', { body: { text: 'Me too', parentId: mine.id } }).body as Comment;
+    expect(reply.parentId).toBe(mine.id);
+    const deeper = call('POST /api/videos/v1/comments', { body: { text: 'And me', parentId: reply.id } })
+      .body as Comment;
+    expect(deeper.parentId).toBe(mine.id);
+    expect(newest().items[0]).toMatchObject({ id: mine.id, replies: 2 });
+    expect(newest().total).toBe(totalBefore + 3);
+
+    // The text is 1 to 2,000 characters once trimmed.
+    for (const text of ['   ', 'x'.repeat(2001), 42]) {
+      const refused = call('POST /api/videos/v1/comments', { body: { text } });
+      expect(refused.status, String(text)).toBe(400);
+      expect((refused.body as { errors: Record<string, string[]> }).errors).toHaveProperty('text');
+    }
+    expect(call('POST /api/videos/v1/comments', { body: { text: 'x'.repeat(2000) } }).status).toBe(201);
+    // Not public, a parent that is not there, comments off.
+    expect(problemOf(call('POST /api/videos/s-draft/comments', { body: { text: 'Hi' } }))).toEqual({
+      status: 404,
+      type: 'video-not-public',
+    });
+    expect(problemOf(call('POST /api/videos/v1/comments', { body: { text: 'Hi', parentId: 'nope' } }))).toEqual({
+      status: 404,
+      type: 'not-found',
+    });
+    expect(problemOf(call('POST /api/videos/v2/comments', { body: { text: 'Hi' } }))).toEqual({
+      status: 409,
+      type: 'comments-off',
+    });
+    // Those were ten calls: a minute passes before the next, so the gateway's limit (below) refuses none of them.
+    wait(60_000);
+
+    // v2's comments were turned off after Ada wrote one: a reply to it and a read of its replies are 409.
+    const off = { status: 409, type: 'comments-off' };
+    expect(problemOf(call('POST /api/videos/v2/comments', { body: { text: 'Hi', parentId: 'cm-v2' } }))).toEqual(off);
+    expect(problemOf(call('GET /api/comments/cm-v2/replies'))).toEqual(off);
+
+    // The gateway's limit: 10 comments a minute per user, then 429 until the minute has passed. It counts every call it
+    // lets through, whatever Community answers.
+    wait(60_000);
+    for (let i = 0; i < 10; i++) {
+      expect(call('POST /api/videos/v1/comments', { body: { text: `No. ${i}` } }).status).toBe(201);
+    }
+    expect(problemOf(call('POST /api/videos/v1/comments', { body: { text: 'Eleventh' } }))).toEqual({
+      status: 429,
+      type: 'too-many-requests',
+    });
+    wait(60_000);
+    expect(call('POST /api/videos/v1/comments', { body: { text: 'Later' } }).status).toBe(201);
+
+    // Writing needs a session; Community down answers 503.
+    const post = (flags: Flag[]) => call('POST /api/videos/v1/comments', { flags, body: { text: 'Hi' } }).status;
+    expect(post(['signed-out'])).toBe(401);
+    expect(post(['community-down'])).toBe(503);
+  });
+
   // --- Catalog as A9 built it (src/Services/Catalog/Videos/) ---
 
   it('A_card_carries_its_cheapest_and_its_scarcest_edition_and_a_videos_details_neither', () => {

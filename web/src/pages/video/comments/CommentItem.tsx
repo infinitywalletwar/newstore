@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Link } from 'react-router';
 import type { Comment } from '../../../api/models';
+import { session, useSession } from '../../../auth/session';
 import { Avatar } from '../../../ui/Avatar';
 import { Badge } from '../../../ui/Badge';
+import { Button } from '../../../ui/Button';
 import { formatCount, formatRelative } from '../../../ui/format';
 import { ThumbUpIcon } from '../icons';
 
@@ -19,19 +21,25 @@ export interface CommentItemProps {
   comment: Comment;
   /** A top comment or a reply: its `data-testid`, and the size of its avatar. */
   kind: 'comment' | 'reply';
-  /** What goes under it: a top comment's replies. */
+  /** Opens the thread's reply form: top comments have Reply. */
+  onReply?: () => void;
+  /** Reply's button, which takes the focus back when the form closes. */
+  replyRef?: Ref<HTMLButtonElement>;
+  /** What goes under it: a top comment's reply form and replies. */
   children?: ReactNode;
 }
 
 /**
  * One comment: its pin, who wrote it (a channel's name leads to the channel), the creator's mark, when, "edited", the
- * text and the likes.
+ * text, the likes and Reply. A signed-out click on Reply starts the sign-in, which comes back to the page, as 8a's like
+ * does.
  *
  * The text is a React child, so React puts it in the page as a text node: markup in it stays the characters the
  * author typed and never becomes an element. `whitespace-pre-line` keeps the author's line breaks.
  */
-export function CommentItem({ comment, kind, children }: CommentItemProps) {
+export function CommentItem({ comment, kind, onReply, replyRef, children }: CommentItemProps) {
   const { author } = comment;
+  const { ready, user } = useSession();
   return (
     <li data-testid={kind} data-comment-id={comment.id} className="flex gap-3">
       <Avatar name={author.name} size={kind === 'comment' ? 'md' : 'sm'} />
@@ -66,13 +74,26 @@ export function CommentItem({ comment, kind, children }: CommentItemProps) {
           )}
         </p>
         <p className="mt-1 whitespace-pre-line text-ink wrap-break-word">{comment.text}</p>
-        <p data-testid="comment-like" className="mt-2 flex items-center gap-1.5 text-sm text-ink-muted">
-          <ThumbUpIcon className="size-4" />
-          <span className="sr-only">Likes</span>
-          <span data-testid="comment-like-count" className="tabular">
-            {formatCount(comment.likes)}
-          </span>
-        </p>
+        <div className="mt-1 flex items-center gap-3">
+          <p data-testid="comment-like" className="flex items-center gap-1.5 text-sm text-ink-muted">
+            <ThumbUpIcon className="size-4" />
+            <span className="sr-only">Likes</span>
+            <span data-testid="comment-like-count" className="tabular">
+              {formatCount(comment.likes)}
+            </span>
+          </p>
+          {/* Until the session has answered, neither a signed-in nor a signed-out control. */}
+          {ready && onReply && (
+            <Button
+              ref={replyRef}
+              variant="ghost"
+              data-testid="comment-reply"
+              onClick={() => (user.isAuthenticated ? onReply() : session.signIn())}
+            >
+              Reply
+            </Button>
+          )}
+        </div>
         {children}
       </div>
     </li>

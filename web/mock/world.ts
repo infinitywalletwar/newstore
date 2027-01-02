@@ -247,6 +247,8 @@ export interface World {
   comments: MockComment[];
   /** The videos whose creator turned their comments off. */
   commentsOff: Set<string>;
+  /** When the visitor's last new comments passed the gateway, for its limit of 10 a minute. */
+  commentTimes: number[];
 }
 
 /** A comment as Community keeps it: the count of its replies and the viewer's like are worked out when it is read. */
@@ -512,7 +514,8 @@ const ANSWERS = [
 /**
  * `v1`'s comments, all newer than the video: its creator's pinned comment with three replies, then 23 more top
  * comments, so "top" and "newest" differ and there is a second page (Community's is 20). "What flour do you use up
- * there?" (`cm-6`) has 23 answers, a second page of replies. Other videos have none.
+ * there?" (`cm-6`) has 23 answers, a second page of replies. `v2` has one by the visitor from before its comments were
+ * turned off (`cm-v2`), so a reply to it and a read of its replies answer 409. Other videos have none.
  */
 function commentFixtures(now: number): MockComment[] {
   const minutesAgo = (minutes: number) => iso(now - minutes * 60_000);
@@ -564,7 +567,16 @@ function commentFixtures(now: number): MockComment[] {
     author: viewer(VIEWERS[i % VIEWERS.length]!),
     createdAt: minutesAgo(56 - i * 2),
   }));
-  return [pinned, ...replies, ...others, ...answers];
+  const beforeOff: MockComment = {
+    ...plain,
+    id: 'cm-v2',
+    videoId: 'v2',
+    parentId: null,
+    text: 'Is the last DVD still there?',
+    author: { ...channel(OWN_CHANNEL), id: MOCK_USER_ID },
+    createdAt: minutesAgo(30),
+  };
+  return [pinned, ...replies, ...others, ...answers, beforeOff];
 }
 
 export function createWorld(now: () => number = Date.now): World {
@@ -588,6 +600,7 @@ export function createWorld(now: () => number = Date.now): World {
     comments: commentFixtures(start),
     // `/videos/v2`: its creator turned the comments off.
     commentsOff: new Set(['v2']),
+    commentTimes: [],
   };
 }
 

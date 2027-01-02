@@ -181,8 +181,18 @@ export interface FeedPage {
   nextCursor: string | null;
 }
 
-// --- Community (Phase 8b): comments. Anyone may read them. Problems: `video-not-public` and `not-found` (404),
-// `comments-off` (409). ---
+// --- Community (Phase 8b): comments. Anyone may read them; writing needs a session. Problems: `video-not-public` and
+// `not-found` (404), `comments-off` (409), a 400 with `errors.text`, the gateway's 429. ---
+
+/** `POST /api/videos/{id}/comments`: a top comment, or with `parentId` a reply (one to a reply joins its top comment). */
+export interface NewComment {
+  /** 1 to 2,000 characters once trimmed: `COMMENT_MAX_LENGTH`. Community stores it trimmed. */
+  text: string;
+  parentId?: string;
+}
+
+/** Community's longest comment, counted in UTF-16 units: .NET's `string.Length`, and what `maxLength` counts. */
+export const COMMENT_MAX_LENGTH = 2000;
 
 /** Who wrote a comment: a channel's name when they have one (`channelSlug` leads to it), else their profile's name. */
 export interface Author {
