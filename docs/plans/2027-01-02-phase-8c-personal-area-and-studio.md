@@ -76,8 +76,9 @@ What binds every task here:
 - **Community's conventions** (lane M), as 8a built them and 8b's plan states them. A path is the service's, without `/api`. An id in a path is bound as text, so a malformed one gets the typed 404 (`Reactions/ReactionEndpoints.cs:24`). "Public" is `Video.IsPublic` and is never repeated in SQL (`Videos/Video.cs:12-22`). No foreign key to `videos` or `channels`. Locks are taken in one order: the row written, `video_stats`, `video_daily_stats`, `channel_stats`, then `notifications`. One migration per part, named in it.
 - **Tests** (`.claude/rules/dotnet.md`). Real PostgreSQL, Kafka and Redis through Testcontainers; `NewStore.TestSupport`, never a copied factory. A new handler in a service that runs as two copies gets a test with two hosts on one database (`tests/Shared/NewStore.TestSupport/TwoHosts.cs`).
 - **8c adds no background loop, no Redis key, no metric, no pod, no database role and no realm client.** So no stack needs fresh volumes. A task that finds it needs a loop stops: a loop comes with its liveness check and a test with two hosts on one database. Community stays at 256 MiB in Compose; PostgreSQL stays at 250 connections with 246 budgeted; the limiter policies stay `checkout` (10 a minute), `view` (30), `social` (60) and 8b's `comment` and `report` (10 each).
+- **Web** (`.claude/rules/web.md`). Every web pull request passes the four commands in `web/`, `npm run lint && npm run format:check && npm test && npm run build`, and `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` with no spec edited; the earlier specs pass in its browser job. It may edit the web's shared files for its own calls, routes and ids: `web/src/api/models.ts`, `endpoints.ts`, `queries.ts`; `web/mock/api.ts`, `world.ts`, `api.test.ts`; `web/src/app/routes.tsx`, `routes.test.ts`; `web/ARCHITECTURE.md` (the routing table, the inventory); `web/README.md` (the mock's addresses).
 - **Service endpoints merge dark.** Only C8 edits `src/Gateway/Proxy/ProxyExtensions.cs`.
-- **Shared documents.** A service task changes no shared document: it explains itself in its pull request and, where one is named, its decision record. C8 and EC bring the documents up to date (decision 19). `.github/workflows/ci.yml` belongs to EC.
+- **Shared documents.** A service task changes no shared document: it explains itself in its pull request and, where one is named, its decision record. C8 and EC bring the documents up to date. `.github/workflows/ci.yml` belongs to EC.
 - **The Mac** (`AGENTS.md`, "On the Mac" and "The owner's standing rules"). No browser. An implementer never starts, stops or restarts the owner's Compose stack. No task of 8c uses the Mac's cluster: a chart change is checked with `deploy/helm/tests/check-charts.sh` and CI.
 - **Stopping.** An implementer cannot reach the owner and does not push. Wherever a step says **stop**: write the measurement and the options into the report, reply NEEDS_CONTEXT, and touch nothing further until a later dispatch answers. Where a step needs a CI run of the task's branch, stop and name the run; the main session pushes and hands the numbers back.
 
@@ -146,7 +147,7 @@ Issue #ISSUE-C1. Lane M. **Two pull requests**, each within M: part 1, history (
 
 - [ ] **Step 1 (part 1): Failing tests for history**
 
-`HistoryTests`: `A_position_is_saved_and_replaced`; `The_video_page_carries_my_position_and_not_another_users`; `A_position_for_a_video_that_is_not_public_is_404` (unknown, draft, unlisted, private, removed); `A_position_outside_0_to_86400_is_a_validation_problem` (-1, 86,401, 1.5, text) and `Two_saves_at_once_leave_one_entry`, 50 rounds (Review Focus 5); `History_is_newest_watched_first_and_pages_do_not_repeat_or_skip` (45 entries: 20, 20, 5); `Watching_again_moves_the_video_to_the_top_once`; `A_video_that_went_private_leaves_my_history` and comes back with its position when public again (Review Focus 3); `Removing_one_entry_and_clearing_all_leave_other_users_alone`; `Paused_history_stores_nothing_and_answers_204`; `Pausing_keeps_what_is_there_and_unpausing_stores_again`; `A_user_without_a_profile_row_can_pause`; `A_cursor_that_is_not_ours_is_a_validation_problem`; `The_history_query_uses_its_index` (one user with 50,000 entries: `EXPLAIN` shows no sequential scan of `history` and no sort of all the user's rows, as `FeedTests.The_feed_query_uses_the_index` checks its plan); `History_needs_a_signed_in_user`.
+`HistoryTests`: `A_position_is_saved_and_replaced`; `The_video_page_carries_my_position_and_not_another_users`; `A_position_for_a_video_that_is_not_public_is_404` (unknown, draft, unlisted, private, removed); `A_position_outside_0_to_86400_is_a_validation_problem` (-1, 86,401, 1.5, text) and `Two_saves_at_once_leave_one_entry`, 50 rounds (Review Focus 5); `History_is_newest_watched_first_and_pages_do_not_repeat_or_skip` (45 entries: 20, 20, 5); `Watching_again_moves_the_video_to_the_top_once`; `A_video_that_went_private_leaves_my_history` and comes back with its position when public again (Review Focus 3); `Removing_one_entry_and_clearing_all_leave_other_users_alone`; `Paused_history_stores_nothing_and_answers_204`; `Pausing_keeps_what_is_there_and_unpausing_stores_again`; `A_user_without_a_profile_row_can_pause`; `A_cursor_that_is_not_ours_is_a_validation_problem`; `The_history_query_uses_its_index` (one user with 50,000 entries: `EXPLAIN` shows no sequential scan of `history` and no sort of all the user's rows); `History_needs_a_signed_in_user`.
 
 Run `dotnet test --project tests/Community.Tests --filter-class "*HistoryTests"`. Expected: fail to compile, then fail.
 
@@ -237,7 +238,7 @@ Issue #ISSUE-C4a. Branch `phase-8/video-removal`. Lane C. Size M. After C3. It d
 
 **Files:**
 - Create: `src/Services/Catalog/Videos/VideoRemoval.cs` (the one transition), a migration `VideoRemoval`, `tests/Catalog.Tests/VideoRemovalTests.cs`
-- Modify: `src/Services/Catalog/Videos/Video.cs`, `VideoEndpoints.cs`, `VideoQueries.cs:138-182`, `Editions/EditionEndpoints.cs:13-19`, `Problems.cs`; C3's decision record
+- Modify: `src/Services/Catalog/Videos/Video.cs`, `VideoEndpoints.cs`, `VideoQueries.cs:138-182`, `Editions/EditionEndpoints.cs:13-19`, `Problems.cs`; the decision record "A video's visibility and removal" (C3's)
 
 **Interfaces:**
 - **Consumes (C3):** `VideoStatus.Removed`; the listed and reachable rules, which already leave it out.
@@ -313,7 +314,7 @@ Issue #ISSUE-C5. **Three pull requests**, each within M: part 1, Media (`phase-8
 - **Part 1 produces** `POST /images`, `Policies.SignedIn`, body `{"contentType","sizeBytes"}`: 201 `{"path","uploadUrl","expiresAt"}`. `contentType` is `image/jpeg`, `image/png` or `image/webp`; `sizeBytes` is 1 to 2,097,152 (the design's 2 MB, read as 2 MiB like V-1's 2 GB, `src/Services/Media/MediaOptions.cs:17`); otherwise 400. `path` is `images/{the caller's sub}/{a new id}.jpg`, `.png` or `.webp`. `uploadUrl` takes one `PUT` of exactly that size and type for 15 minutes, signed for the browser's host as a part's URL is (`Storage/MediaStorage.cs:40-54`, ADR 0018). Media stores no row.
 - **The bucket:** anyone may read `hls/*` and `images/*` and nothing else; the browser's `PUT` is already allowed by CORS (`StorageSetup.cs:46-64`).
 - **Part 2 produces:** `channels.avatar_path`, `channels.banner_path`, `videos.own_thumbnail_path`, all nullable. `PATCH /me/channel` accepts `avatarPath` and `bannerPath`, `PATCH /videos/{id}` accepts `thumbnailPath`: a path, or `""` to clear. A path must start with `images/{the caller's sub}/` and end in one of the three extensions, else 400 at its field. `GET /me/channel` and `GET /channels/{slug}` gain `avatarUrl` and `bannerUrl`; a card's and a video page's `channel` gains `avatarUrl`; every `thumbnailUrl` is the own thumbnail when there is one. `ChannelSnapshot.AvatarPath` carries the avatar and `VideoSnapshot.ThumbnailPath` the thumbnail in use.
-- **Part 3 produces:** `PATCH /me/profile` accepts `avatarPath` by the same rule, into `profiles.avatar_path`. A new setting `Community:MediaBaseUrl`, checked at start as Catalog's is (`src/Services/Catalog/Program.cs:27-36`), with Catalog's value in Compose and in the chart. Every answer with `avatarPath` gains `avatarUrl` beside it (the profile, a followed channel, and B1's author, `{"id","name","avatarPath","channelSlug"}`, wherever one shows): the base, a slash and the path, or null.
+- **Part 3 produces:** `PATCH /me/profile` accepts `avatarPath` by the same rule, into `profiles.avatar_path`. A new setting `Community:MediaBaseUrl`, checked at start as Catalog's is (`src/Services/Catalog/Program.cs:27-36`), with Catalog's value: `http://localhost:4566/newstore-media` in Compose, `{{ .Values.env.s3PublicUrl }}/newstore-media` in the chart. Every answer with `avatarPath` gains `avatarUrl` beside it (the profile, a followed channel, and B1's author, `{"id","name","avatarPath","channelSlug"}`, wherever one shows): the base, a slash and the path, or null.
 
 - [ ] **Step 1 (part 1): The first test is the signed URL**
 
@@ -441,7 +442,7 @@ Expected: `dotnet test --project tests/Gateway.Tests` passes. Commit: `feat(gate
 
 - [ ] **Step 3: Documents, pull request**
 
-`docs/architecture.md`: the rows of the services 8c changed say what it built, the rate limits name the Watch later writes, and the Community section loses "planned" where it is built. The README: Inventory reads `catalog.snapshots` in the events diagram, and the short Services table names what Orders, Media and Community own now. `docs/requirements.md`: V-7 says what "unlisted" and "private" mean (decisions 2 and 4), and L-5 names the copy (decision 10). `docs/decisions.md`: this plan's decisions that the owner confirmed by merging it, a line each. Name only what has merged. First lines of the pull request: `social` now counts the two Watch later writes. Walkthrough: the route table by service as a flowchart. Interview questions: "Which of these routes would you rate-limit, and by what key?"; "Why does the gateway hold no rule about who may see a video?"
+Read this plan's "What this plan decided" first. `docs/architecture.md`: the rows of the services 8c changed say what it built, the rate limits name the Watch later writes, and the Community section loses "planned" where it is built. The README: Inventory reads `catalog.snapshots` in the events diagram, and the short Services table names what Orders, Media and Community own now. `docs/requirements.md`: V-7 says what "unlisted" and "private" mean (decisions 2 and 4), and L-5 names the copy (decision 10). `docs/decisions.md`: this plan's decisions that the owner confirmed by merging it, a line each. Name only what has merged. First lines of the pull request: `social` now counts the two Watch later writes. Walkthrough: the route table by service as a flowchart. Interview questions: "Which of these routes would you rate-limit, and by what key?"; "Why does the gateway hold no rule about who may see a video?"
 
 ---
 
@@ -454,7 +455,7 @@ Issue #ISSUE-WC1. Lane W. **Four pull requests**, each within M: part 1, the wat
 - Part 2. Create: `web/src/library/VideoList.tsx`, `web/src/pages/me/HistoryPage.tsx`, `WatchLaterPage.tsx`, `LikedPage.tsx` and their tests. Modify: `web/src/ui/VideoCard.tsx`, `VideoCover.tsx`, `web/src/app/SideNav.tsx`, `AppShell.test.tsx`
 - Part 3. Create: `web/src/pages/me/MePage.tsx`, `web/src/pages/orders/OrdersPage.tsx` (beside `order/`, one order's page) and their tests
 - Part 4. Create: `web/src/pages/settings/SettingsPage.tsx`, `web/src/images/ImagePicker.tsx` and their tests. Modify: `web/src/delivery/DeliveryForm.tsx` and its test
-- Every part: `web/src/api/models.ts`, `endpoints.ts`, `queries.ts`; `web/mock/api.ts`, `world.ts`, `api.test.ts`; `web/src/app/routes.tsx`, `routes.test.ts`; `web/ARCHITECTURE.md` (the routing table, the inventory); `web/README.md` (the mock's addresses)
+- Every part: the web's shared files (Global Constraints, "Web")
 
 **Interfaces:**
 - **Consumes, the JSON of C1, C2 and C5** (camelCase; a route's browser path has `/api` in front):
@@ -485,7 +486,7 @@ Issue #ISSUE-WC1. Lane W. **Four pull requests**, each within M: part 1, the wat
 
 - [ ] **Step 2 (part 1): Failing tests, implement, pull request**
 
-`The_position_is_saved_every_15_seconds_of_playback_on_pause_and_at_the_end`; `A_paused_video_saves_nothing_more`; `A_signed_out_viewer_saves_nothing`; `A_failed_save_shows_nothing`; `A_position_of_10_seconds_or_less_starts_from_the_beginning`; `A_position_past_95_percent_starts_from_the_beginning` (Review Focus 5); `Start_over_goes_to_the_beginning`; `A_position_that_arrives_late_does_not_move_a_playing_video`; `Save_changes_at_once_and_goes_back_on_a_failure`; `Community_down_turns_save_off_and_the_player_still_plays`. Expected: `npm run lint && npm run format:check && npm test && npm run build` pass, the first load stays under 500 kB, and `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes with no spec edited. Commit: `feat(web): a video continues where it stopped, and can be saved for later`. First lines of the pull request: every 15 seconds, and from 10 seconds to 95 % (the design).
+`The_position_is_saved_every_15_seconds_of_playback_on_pause_and_at_the_end`; `A_paused_video_saves_nothing_more`; `A_signed_out_viewer_saves_nothing`; `A_failed_save_shows_nothing`; `A_position_of_10_seconds_or_less_starts_from_the_beginning`; `A_position_past_95_percent_starts_from_the_beginning` (Review Focus 5); `Start_over_goes_to_the_beginning`; `A_position_that_arrives_late_does_not_move_a_playing_video`; `Save_changes_at_once_and_goes_back_on_a_failure`; `Community_down_turns_save_off_and_the_player_still_plays`. Expected: `video.spec.ts` passes unchanged in CI. Commit: `feat(web): a video continues where it stopped, and can be saved for later`. First lines of the pull request: every 15 seconds, and from 10 seconds to 95 % (the design).
 
 - [ ] **Step 3 (part 2): Failing tests, implement, pull request**
 
@@ -497,7 +498,7 @@ Issue #ISSUE-WC1. Lane W. **Four pull requests**, each within M: part 1, the wat
 
 - [ ] **Step 5 (part 4): Failing tests, implement, pull request**
 
-`The_name_is_saved_and_its_problem_shows_at_the_field`; `An_address_is_deleted_and_the_sixth_is_refused_with_its_title`; `A_saved_address_fills_the_delivery_form_and_its_pin`; `Save_this_address_posts_it_with_the_order`; `A_failed_address_save_does_not_stop_the_order`; `Without_the_addresses_route_the_form_works_as_before`; `A_picture_is_put_to_its_url_and_its_path_sent`; `Without_the_images_route_the_picker_says_so`; `A_notification_type_is_switched_off`. Expected: the four commands pass; in CI `checkout.spec.ts` and `delivery.spec.ts` pass with the changed form. Commit: `feat(web): Settings, and saved addresses at the checkout`. Walkthrough, in each part its own: a state diagram of the position (saved, resumed, ignored); a sequence diagram of a list built from two services. Interview questions: "How does a player continue across devices, and what do you store for it?"; "A page joins two services in the browser. What does it show when one of them is down?"
+`The_name_is_saved_and_its_problem_shows_at_the_field`; `An_address_is_deleted_and_the_sixth_is_refused_with_its_title`; `A_saved_address_fills_the_delivery_form_and_its_pin`; `Save_this_address_posts_it_with_the_order`; `A_failed_address_save_does_not_stop_the_order`; `Without_the_addresses_route_the_form_works_as_before`; `A_picture_is_put_to_its_url_and_its_path_sent`; `Without_the_images_route_the_picker_says_so`; `A_notification_type_is_switched_off`. Expected: in CI `checkout.spec.ts` and `delivery.spec.ts` pass with the changed form. Commit: `feat(web): Settings, and saved addresses at the checkout`. Walkthrough, in each part its own: a state diagram of the position (saved, resumed, ignored); a sequence diagram of a list built from two services. Interview questions: "How does a player continue across devices, and what do you store for it?"; "A page joins two services in the browser. What does it show when one of them is down?"
 
 ---
 
@@ -508,20 +509,20 @@ Issue #ISSUE-WC2. Lane W. **Two pull requests**, each within M: part 1, the stri
 **Files:**
 - Part 1. Create: `web/src/studio/StudioNav.tsx`, `web/src/pages/studio/SummaryStrip.tsx` and their tests. Modify: `web/src/pages/studio/StudioPage.tsx` and its test
 - Part 2. Create: `web/src/charts/LineChart.tsx`, `scale.ts`, `web/src/pages/studio-analytics/AnalyticsPage.tsx` and their tests
-- Both: the API, mock, routes and documents files WC1 lists
+- Both: the web's shared files (Global Constraints, "Web")
 
 **Interfaces:**
 - **Consumes (C6):** `GET /api/me/analytics/summary?days=`: `{ channelId; subscribers; days: { day; views; likes; comments; copiesSold; subscribersGained; subscribersLost }[]; videos: { videoId; views; likes; dislikes; comments }[] }`, `days` 1 to 90, oldest first, every day there; 404 `no-channel`. Inventory's `GET /api/me/editions` without `videoId`: every edition of the creator, with `totals: { copiesSold; revenue }` (`src/Services/Inventory/Editions/EditionEndpoints.cs:126-134`).
 - **Produces, `queries`:** `analyticsSummary(days)` `['me','analytics','summary',days]`; `allMyEditions()` `['me','editions',{}]`.
-- **Ids that stay** (`tests/e2e/video.spec.ts` uses them on `/studio`): `new-video-title`, `create-video`, `studio-row`, `upload-file`, `upload-status`, `failure-reason`. 
-- **New ids.** Part 1: `studio-tab` with `data-tab` (`content`, `analytics`); `studio-strip`; `strip-views` and `strip-views-today`; `strip-subscribers`; `strip-sold` and `strip-sold-today`; `strip-revenue`; `strip-off`. Part 2: `analytics-range`; `chart` with `data-chart` (`views`, `likes`, `sales`, `subscribers`); `chart-table`; `analytics-error`.
+- **Ids that stay** on `/studio` (`tests/e2e/video.spec.ts`): `new-video-title`, `create-video`, `studio-row`, `upload-file`, `upload-status`, `failure-reason`. 
+- **New ids.** Part 1: `studio-tab` with `data-tab` (`content`; part 2 adds `analytics`); `studio-strip`; `strip-views` and `strip-views-today`; `strip-subscribers`; `strip-sold` and `strip-sold-today`; `strip-revenue`; `strip-off`. Part 2: `analytics-range`; `chart` with `data-chart` (`views`, `likes`, `sales`, `subscribers`); `chart-table`; `analytics-error`.
 - **The strip (the mock-up):** views of the last 28 days with today's; subscribers with the net change of those days; copies sold (Inventory's total) with today's (Community's); test revenue (Inventory's). When the summary fails, the two Community tiles are absent and `strip-off` says so; when Inventory fails, the other two are. A user without a channel sees no strip.
 - **The page:** `/studio/analytics`, lazy, `requireSignedIn`; the range is 7, 28 or 90 days, in the address as `?days=`; one chart each for views, likes, copies sold and subscribers gained less lost. Days are UTC, and the page says so.
 - **A chart** is an `<svg>` drawn by the app's code with `role="img"` and a name. Beside it, for a screen reader, a table of the same days and numbers (`chart-table`). No chart library.
 
 - [ ] **Step 1 (part 1): Failing tests, implement, pull request**
 
-`The_strip_shows_28_days_and_today`; `Community_down_keeps_sold_and_revenue`; `Inventory_down_keeps_views_and_subscribers`; `A_user_without_a_channel_sees_no_strip`; `The_form_and_the_rows_keep_their_ids` (the six ids above); `The_studios_tabs_mark_the_current_page`. Expected: the four commands of WC1's step 2 pass; `video.spec.ts` passes unchanged in CI. Commit: `feat(web): the studio's numbers at a glance`. First lines of the pull request: 28 days (the mock-up); part 2's: the ranges 7, 28 and 90 days (this plan).
+`The_strip_shows_28_days_and_today`; `Community_down_keeps_sold_and_revenue`; `Inventory_down_keeps_views_and_subscribers`; `A_user_without_a_channel_sees_no_strip`; `The_form_and_the_rows_keep_their_ids` (the six ids above); `The_studios_tabs_mark_the_current_page`. Expected: `video.spec.ts` passes unchanged in CI. Commit: `feat(web): the studio's numbers at a glance`. First lines of the pull request: 28 days (the mock-up); part 2's: the ranges 7, 28 and 90 days (this plan).
 
 - [ ] **Step 2 (part 2): Failing tests, implement, pull request**
 
@@ -537,16 +538,16 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests**, each within M: part 1, the ta
 - Part 1. Modify: `web/src/pages/studio/StudioRow.tsx`, `StudioPage.tsx` and their tests
 - Part 2. Create: `web/src/pages/manage/ManageTabs.tsx`, `Details.tsx`, `RemoveVideoDialog.tsx` and their tests. Modify: `ManageVideoPage.tsx`, `VideoHeader.tsx` and their tests. Move, unchanged: the player (`web/src/pages/video/VideoPlayer.tsx`, its test and what it imports from its folder) to `web/src/player/`
 - Part 3. Create: `web/src/pages/manage/VideoAnalytics.tsx`, `VideoComments.tsx` and their tests. Move, unchanged: `web/src/pages/video/comments/` to `web/src/comments/`
-- All: the API, mock and documents files WC1 lists
+- All: the web's shared files (Global Constraints, "Web")
 
 **Interfaces:**
 - **Consumes (C3, C4a, C6):** `GET /api/me/videos` and `GET /api/me/videos/{id}` with `visibility: 'Public' | 'Unlisted' | 'Private'`, and the list with `views`, `likes`, `comments`. `PATCH /api/videos/{id}` with `{ visibility }`: 409 `video-not-published`. `DELETE /api/videos/{id}`: 204; 403 `not-your-video`. `GET /api/me/analytics/videos/{id}?days=`: `{ videoId; totals: { views; likes; dislikes; comments }; days: { day; views; likes; dislikes; comments; copiesSold }[] }`. The summary's `videos` for dislikes, and `allMyEditions()` for copies sold by video (WC2).
 - **Consumes (8b):** `web/src/pages/video/comments/` (`CommentsTab`, `CommentItem`, `Replies`, `CommentForm`), where the video's creator already has `comment-pin` and `comment-delete` in `comment-menu` and replies through `comment-reply`; `queries.comments(videoId, sort)`. `GET /api/me/videos/{id}` with `commentsEnabled`, and `PATCH /api/videos/{id}` with `{ commentsEnabled }`, which no page calls yet. Two pages use the folder from part 3 on, so it moves (`web/ARCHITECTURE.md`, "Folders").
 - **Consumes (WC1, WC2):** `ImagePicker`, `LineChart`.
-- **Ids that stay:** those of WC2's list, and every id of `/studio/videos/:id` in `web/docs/creator-tools.md`.
-- **New ids.** Part 1, in a published `studio-row`: `row-visibility` (a `<select>`), `row-views`, `row-likes`, `row-dislikes`, `row-comments`, `row-sold`, `visibility-error`. Part 2: `manage-tab` with `data-tab` (`details`, `editions`, `analytics`, `comments`); `details-visibility`; `remove-video`, `confirm-remove-video`, `cancel-remove-video`, `remove-video-error`; `details-thumbnail`. Part 3: `video-totals`; `chart` as in WC2; `comments-switch`.
+- **Ids that stay:** on `/studio`, `new-video-title`, `create-video`, `studio-row`, `upload-file`, `upload-status`, `failure-reason` (`tests/e2e/video.spec.ts`); every id of `/studio/videos/:id` in `web/docs/creator-tools.md`.
+- **New ids.** Part 1, in a published `studio-row`: `row-visibility` (a `<select>`), `row-views`, `row-likes`, `row-dislikes`, `row-comments`, `row-sold`, `visibility-error`. Part 2: `manage-tab` with `data-tab` (`details`, `editions`, `analytics`, `comments`); `details-visibility`; `remove-video`, `confirm-remove-video`, `cancel-remove-video`, `remove-video-error`; `details-thumbnail`. Part 3: `video-totals`; `chart` with `data-chart`; `comments-switch`.
 - **Rules:**
-  - A row's numbers come from three reads (decision 14): a number whose read failed is absent, and the row stays.
+  - A row's numbers come from three reads: a number whose read failed is absent, and the row stays.
   - Changing visibility is a write with a busy state, not optimistic; a refusal shows the problem's title in `visibility-error` and the select goes back.
   - The tabs live in the address: none is Editions, as today, so every existing address and test of the page holds.
   - Details: the text (today's Edit dialog), the visibility, the thumbnail, and Remove. "View public page" stays for a public or unlisted video; a private one is played on Details instead, from `playbackUrl`, by the watch page's player.
@@ -562,7 +563,7 @@ Issue #ISSUE-WC3. Lane W. **Three pull requests**, each within M: part 1, the ta
 
 - [ ] **Step 3 (part 3): Failing tests, implement, pull request**
 
-`The_video_analytics_tab_shows_totals_with_dislikes_and_the_days`; `The_comments_tab_lists_this_videos_comments_with_the_creators_actions`; `Turning_comments_off_sends_the_patch`; `Community_down_shows_a_notice_in_both_tabs_and_keeps_the_page`. Expected: the four commands pass; the earlier specs pass in CI. Commit: `feat(web): a video's analytics and comments in the studio`. Walkthrough: a state diagram of a video as its creator sees it (Draft, Public, Unlisted, Private, Removed) with what each action calls. Interview questions: "Which writes would you make optimistic, and which not?"; "A destructive action: what must the confirmation say?"
+`The_video_analytics_tab_shows_totals_with_dislikes_and_the_days`; `The_comments_tab_lists_this_videos_comments_with_the_creators_actions`; `Turning_comments_off_sends_the_patch`; `Community_down_shows_a_notice_in_both_tabs_and_keeps_the_page`. Commit: `feat(web): a video's analytics and comments in the studio`. Walkthrough: a state diagram of a video as its creator sees it (Draft, Public, Unlisted, Private, Removed) with what each action calls. Interview questions: "Which writes would you make optimistic, and which not?"; "A destructive action: what must the confirmation say?"
 
 ---
 
@@ -574,7 +575,7 @@ Issue #ISSUE-WC4. Lane W. **Three pull requests**, each within M: part 1, Commen
 - Part 1. Create: `web/src/pages/studio-comments/CommentsPage.tsx` and its test
 - Part 2. Create: `web/src/pages/studio-sales/SalesPage.tsx` and its test
 - Part 3. Create: `web/src/pages/studio-channel/ChannelSettingsPage.tsx` and its test
-- All: `web/src/studio/StudioNav.tsx` (one entry each), and the API, mock, routes and documents files WC1 lists
+- All: `web/src/studio/StudioNav.tsx` (one entry each), and the web's shared files (Global Constraints, "Web")
 
 **Interfaces:**
 - **Consumes (C6, 8b, WC3):** `GET /api/me/comments?filter=&cursor=`: `{ items; nextCursor }`, an item being 8b's `Comment` with `videoTitle`; `filter` is `all` or `unanswered`. `web/src/comments/CommentItem` with its menu and reply form, and `api.comments.*`.
@@ -597,7 +598,7 @@ Issue #ISSUE-WC4. Lane W. **Three pull requests**, each within M: part 1, Commen
 
 - [ ] **Step 3 (part 3): Failing tests, implement, pull request**
 
-`The_form_saves_only_what_changed`; `A_validation_problem_shows_at_its_field`; `A_new_avatar_is_uploaded_then_saved`; `Without_the_images_route_the_pictures_say_so_and_the_text_still_saves`; `A_user_without_a_channel_is_offered_to_open_one`. Expected: the four commands pass; the earlier specs pass in CI. Commit: `feat(web): the channel's settings in the studio`. Walkthrough: a flowchart of the studio's pages and the service behind each. Interview questions: "One page, three services behind it: where do the joins live, and why there?"; "What does 'revenue' mean on this page, exactly?"
+`The_form_saves_only_what_changed`; `A_validation_problem_shows_at_its_field`; `A_new_avatar_is_uploaded_then_saved`; `Without_the_images_route_the_pictures_say_so_and_the_text_still_saves`; `A_user_without_a_channel_is_offered_to_open_one`. Commit: `feat(web): the channel's settings in the studio`. Walkthrough: a flowchart of the studio's pages and the service behind each. Interview questions: "One page, three services behind it: where do the joins live, and why there?"; "What does 'revenue' mean on this page, exactly?"
 
 ---
 
@@ -628,7 +629,7 @@ Then the creator sets `row-visibility` to Private, and for the buyer, polled for
 
 - [ ] **Step 3: The workflows**
 
-Both workflows make `long.mp4`, 20 seconds (this plan; name it in the pull request's first lines), beside `sample.mp4`; `playwright.config.ts` runs the two specs in `chrome`. The nightly pass with Community stopped keeps to the four old specs (8a's EA): these two need Community. Commit, then **stop** with NEEDS_CONTEXT: "EC needs the `kind-e2e` run of this branch". From the next dispatch, write into the pull request: `kind-e2e`'s minutes on `main` and on this branch, and each new spec's time. If the job no longer fits its 60 minutes, **stop**: the limit is the owner's. If the resume fails in Chrome, apply WC1's fallback in this branch and say so.
+Both workflows make `long.mp4`, 20 seconds (this plan; name it in the pull request's first lines), beside `sample.mp4`; `playwright.config.ts` runs the two specs in `chrome`. The nightly pass with Community stopped keeps to the four old specs (8a's EA): these two need Community. Commit, then **stop** with NEEDS_CONTEXT: "EC needs the `kind-e2e` run of this branch". From the next dispatch, write into the pull request: `kind-e2e`'s minutes on `main` and on this branch, and each new spec's time. If the job no longer fits its 60 minutes, **stop**: the limit is the owner's. If the resume fails in Chrome, apply WC1's fallback in this branch (set `currentTime` on the element's `loadedmetadata`) and say so.
 
 - [ ] **Step 4: Documents, pull request**
 
