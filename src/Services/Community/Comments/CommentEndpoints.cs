@@ -91,7 +91,7 @@ public static class CommentEndpoints
         return write.Comment is { } comment ? Results.Ok(await ResponseAsync(db, comment, write.ByCreator, ct)) : Problem(write.Outcome);
     }
 
-    /// <summary>204 whenever the comment is deleted afterwards, by this call or before it.</summary>
+    /// <summary>204 for its author or the video's creator whenever the comment is deleted afterwards, by this call or before.</summary>
     private static async Task<IResult> DeleteAsync(
         string id, ClaimsPrincipal user, CommentWriter writer, CommentMetrics metrics, CancellationToken ct)
     {

@@ -243,6 +243,24 @@ public sealed class CommentWriteTests(CommunityAppFactory factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Editing_a_reply_hidden_with_its_top_comment_is_404()
+    {
+        var video = await factory.VideoAsync();
+        var (author, replier) = (Viewer.New(), Viewer.New());
+        using var client = factory.CreateClient();
+        var top = await client.CommentAsync(author, video, "A question");
+        var reply = await client.CommentAsync(replier, video, "An answer", top.Id);
+        (await client.DeleteCommentAsync(author, top.Id)).Dispose();
+
+        // The reply's own row is not deleted; it is hidden because its top comment is.
+        using var response = await client.PatchCommentAsync(replier, reply.Id, "A better answer");
+
+        await AssertProblemAsync(response, HttpStatusCode.NotFound, "not-found");
+        var row = await factory.CommentRowAsync(reply.Id);
+        Assert.Equal(("An answer", null, null), (row.Text, row.EditedAt, row.DeletedAt));
+    }
+
+    [Fact]
     public async Task The_author_and_the_videos_creator_delete_and_nobody_else()
     {
         var creator = Viewer.New();
@@ -267,6 +285,22 @@ public sealed class CommentWriteTests(CommunityAppFactory factory) : IClassFixtu
             using var response = await client.DeleteCommentAsync(author, id);
             await AssertProblemAsync(response, HttpStatusCode.NotFound, "not-found");
         }
+    }
+
+    [Fact]
+    public async Task A_strangers_delete_of_a_deleted_comment_is_403()
+    {
+        var video = await factory.VideoAsync();
+        var (author, stranger) = (Viewer.New(), Viewer.New());
+        using var client = factory.CreateClient();
+        var comment = await client.CommentAsync(author, video, "Soon deleted");
+        (await client.DeleteCommentAsync(author, comment.Id)).Dispose();
+
+        using var response = await client.DeleteCommentAsync(stranger, comment.Id);
+
+        // The repeated 204 is for the author and the video's creator; anyone else is refused, deleted or not.
+        await AssertProblemAsync(response, HttpStatusCode.Forbidden, "not-yours");
+        Assert.Equal((0L, 0L), await CommentsAsync(video));
     }
 
     [Fact]
@@ -357,6 +391,38 @@ public sealed class CommentWriteTests(CommunityAppFactory factory) : IClassFixtu
         }
 
         TestContext.Current.TestOutputHelper?.WriteLine($"The reply landed before the delete in {repliesLanded} of 30 rounds.");
+    }
+
+    [Fact]
+    public async Task A_reply_to_a_reply_deleted_while_it_waits_is_404_and_counts_nothing()
+    {
+        var video = await factory.VideoAsync();
+        var (author, replier, second) = (Viewer.New(), Viewer.New(), Viewer.New());
+        using var client = factory.CreateClient();
+        var top = await client.CommentAsync(author, video, "A question");
+
+        // In each round the delete of a reply waits for the top comment's row first, as it locks the top comment before the
+        // reply; then a reply to that reply reads it as visible and waits behind the delete. The delete gets the row first (as in
+        // the race test's even rounds) and commits, so only the check the reply makes under the top comment's lock sees it.
+        for (var round = 0; round < 5; round++)
+        {
+            var answered = await client.CommentAsync(replier, video, $"Answer {round}", top.Id);
+            Task<HttpResponseMessage> delete, reply;
+            await using (var held = await CommentLock.TakeAsync(factory, top.Id))
+            {
+                delete = client.DeleteCommentAsync(replier, answered.Id);
+                await held.WaitUntilWaitedForAsync([delete]);
+                reply = client.PostCommentAsync(second, video, "A reply to the answer", answered.Id.ToString());
+                await held.WaitUntilWaitedForAsync([delete, reply]);
+            }
+
+            using var deleted = await delete;
+            using var refused = await reply;
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            await AssertProblemAsync(refused, HttpStatusCode.NotFound, "not-found");
+            Assert.Equal((1L, 1L), await CommentsAsync(video));
+            Assert.Equal((1, 0L), (await factory.VisibleCommentsAsync(video), (await factory.CommentRowAsync(top.Id)).Replies));
+        }
     }
 
     [Fact]
