@@ -348,6 +348,30 @@ describe('comments tab', () => {
     expect(ids('comment')).toEqual(['new', 'c1']);
   });
 
+  it('A_posted_comment_that_a_read_already_brought_counts_once', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    const mine = comment('new', { author: ann, text: 'Fresh' });
+    api.on(COMMENTS, json({ ...page([comment('c1')]), total: 5 }));
+    const { user, queryClient } = open();
+    const text = await screen.findByTestId('comment-text');
+    await user.type(text, 'Fresh');
+    const post = api.hold(POST);
+    await user.click(screen.getByTestId('comment-submit'));
+    await post.request;
+
+    // Community stored the comment, and a read answered with it before the 201 arrived.
+    api.on(COMMENTS, json({ ...page([mine, comment('c1')]), total: 6 }));
+    await queryClient.refetchQueries({ queryKey: queries.comments('v1', 'top').queryKey });
+    post.respond(json(mine, 201));
+
+    // The 201 finds it in the list: no second copy, and the count stays Community's.
+    await waitFor(() => expect(text).toHaveValue(''));
+    expect(ids('comment')).toEqual(['new', 'c1']);
+    expect(queryClient.getQueryData(queries.comments('v1', 'top').queryKey)?.pages[0]?.items).toHaveLength(2);
+    expect(count()).toHaveTextContent('6');
+  });
+
   it('A_reply_shows_under_its_parent', async () => {
     const api = fakeApi();
     await signIn(api);

@@ -6,6 +6,9 @@ import { commentsKey, queries } from '../../../api/queries';
 
 type Page = { items: Comment[] };
 
+/** The list already has the comment: a read that reached Community after the write brought it. */
+const holds = (pages: Page[], id: string) => pages.some((page) => page.items.some((c) => c.id === id));
+
 /**
  * Writes `change` into every page of the cached lists under `queryKey`. A read of them that is on its way is stopped
  * first: it left before the write, so its answer would land after it and undo the write (a posted comment would go
@@ -35,15 +38,18 @@ function moveReplies(client: QueryClient, videoId: string, parentId: string, by:
  * label is the latest page's `total`, so every page moves) and a thread's replies. Nothing is read again.
  */
 export const commentCache = {
-  /** The 201's body: a top comment first in the list; a reply at the end of what is read of its thread. */
+  /**
+   * The 201's body: a top comment first in the list; a reply at the end of what is read of its thread. A list that
+   * already has it (a read answered between Community's commit and the 201) counts it already, so it stays as it is.
+   */
   async posted(client: QueryClient, comment: Comment) {
     const { videoId, parentId } = comment;
     if (parentId === null) {
-      await rewrite<CommentsPage>(client, commentsKey(videoId), (page, index) => ({
-        ...page,
-        total: page.total + 1,
-        items: index === 0 ? [comment, ...page.items] : page.items,
-      }));
+      await rewrite<CommentsPage>(client, commentsKey(videoId), (page, index, pages) =>
+        holds(pages, comment.id)
+          ? page
+          : { ...page, total: page.total + 1, items: index === 0 ? [comment, ...page.items] : page.items },
+      );
       return;
     }
     await moveReplies(client, videoId, parentId, 1);
@@ -52,9 +58,7 @@ export const commentCache = {
     const thread = queries.replies(parentId);
     await client.infiniteQuery({ ...thread, staleTime: 'static' }).catch(() => undefined);
     await rewrite<RepliesPage>(client, thread.queryKey, (page, index, pages) =>
-      index === pages.length - 1 && !pages.some((p) => p.items.some((c) => c.id === comment.id))
-        ? { ...page, items: [...page.items, comment] }
-        : page,
+      index === pages.length - 1 && !holds(pages, comment.id) ? { ...page, items: [...page.items, comment] } : page,
     );
   },
 
