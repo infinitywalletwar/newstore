@@ -139,7 +139,7 @@ Inventory refuses each price rule with a 400 `validation` at `price` (`ValidateP
 
 Only what Inventory sends, and a figure is on the page only when it sent it. Each row: copies sold, left (of the total), test revenue, and held when above 0. The video: Inventory's `totals` (copies sold and test revenue), never a sum the page makes, shown while the video has an edition; for each sold copy, its number and when it was sold (the sold copies dialog).
 
-"Test revenue" is the README's word (E-4) for Inventory's `revenue`: `copiesSold × price`, "worked out by Inventory" (its OpenAPI description). ADR 0038 says why it equals the sum of the completed orders today: the price is fixed from the first reservation, and a completed order is never refunded. A copy is sold when its reservation is confirmed after the buyer's payment succeeded; a held copy is not a sale. `sales-revenue-note` says this once, under the totals. There is no money per day, no refund and no currency: no API sends them (`backend-gaps.md`). A copy's `ownerId` is a bare user id and is not shown.
+"Test revenue" is E-4's word (`docs/requirements.md`) for Inventory's `revenue`: `copiesSold × price`, "worked out by Inventory" (its OpenAPI description). ADR 0038 says why it equals the sum of the completed orders today: the price is fixed from the first reservation, and a completed order is never refunded. A copy is sold when its reservation is confirmed after the buyer's payment succeeded; a held copy is not a sale. `sales-revenue-note` says this once, under the totals. There is no money per day, no refund and no currency: no API sends them (`backend-gaps.md`). A copy's `ownerId` is a bare user id and is not shown.
 
 ### The video's text
 

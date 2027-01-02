@@ -153,10 +153,10 @@ redis:
   resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 128Mi } }
   # Redis's own bound, under the limit above: at 80 MiB of data the container measured 96 MiB of anonymous memory, and
   # 107 and 116 MiB in all (ADR 0043). A change of this value also changes: the args and the message in
-  # deploy/helm/tests/platform.assert.jq; the bytes deploy/kind/check-data.sh expects, its header and its failure message;
-  # README's "Caching", ADR 0041's "Memory" and ADR 0043, which name the number. If Redis is OOM-killed, lower this bound
-  # first: Redis's memory follows it, and a higher limit counts against the budget (the owner, 2026-12-31; ADR 0043;
-  # AGENTS.md, "The memory rule").
+  # deploy/helm/tests/platform.assert.jq; the bytes deploy/kind/check-data.sh expects, its header and its failure
+  # message; docs/architecture.md's "Caching", ADR 0041's "Memory" and ADR 0043, which name the number. If Redis is
+  # OOM-killed, lower this bound first: Redis's memory follows it, and a higher limit counts against the budget (the
+  # owner, 2026-12-31; ADR 0043; .claude/rules/cluster.md, "The memory rule").
   maxmemory: 80mb
 
 # Keycloak in production mode on the cluster's Postgres, with newstore's realm (ADR 0033). The image comes from
