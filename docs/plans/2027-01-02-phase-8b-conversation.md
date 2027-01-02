@@ -390,7 +390,7 @@ Issue #ISSUE-B5. Lane M. **Two pull requests:** part 1 (`phase-8/notifications`,
 - `An_actor_without_a_profile_row_still_has_a_name`.
 - `A_notification_older_than_90_days_is_not_listed_not_counted_and_deleted_by_the_next_write`.
 - `Collapsing_adds_to_the_unread_row_and_starts_a_new_one_after_a_read`; `Two_collapses_at_once_make_one_row_with_count_2` (30 rounds).
-- `Notifications_need_a_signed_in_user`; `The_notifications_metric_counts_by_type` (exact for a request's types; at least the test's own for the three an event makes, which other classes' events move too).
+- `Notifications_need_a_signed_in_user`; `The_notifications_metric_counts_by_type` (exact for the three types a request makes; at least the test's own for the others, which other classes' events move too).
 
 Implement with the migration `Notifications`. Commit: `feat(community): notifications, their list, their unread count and 90 days`.
 
