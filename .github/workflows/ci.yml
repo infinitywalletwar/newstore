@@ -216,6 +216,22 @@ jobs:
           cat check.txt
           echo "check-dashboards.sh still fails after 2 minutes" >&2
           exit 1
+      - name: Every metric metrics-may-be-absent.txt lists until a view is reported is in Prometheus
+        # The list lets check-dashboards.sh pass in the browser jobs, where nobody plays a video for 10 s; social.js reported views
+        # here, so each such name must exist, or the list hides a misspelt one. Retried for up to 2 minutes, as the check above.
+        run: |
+          listed="$(sed -n 's/[[:space:]]*#[[:space:]]*only after a view was reported.*$//p' deploy/compose/grafana/metrics-may-be-absent.txt)"
+          for attempt in $(seq 1 60); do
+            curl -fsS http://localhost:9090/api/v1/label/__name__/values | jq -r '.data[]' > names.txt
+            missing="$(grep -Fxv -f names.txt <<< "$listed" || true)"
+            if [ -z "$missing" ]; then
+              echo "in Prometheus:" $listed
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Prometheus has no metric named: $missing" >&2
+          exit 1
       # The browser's path from here on: Nginx, then the gateway (ADR 0024).
       - name: The gateway routes what the front door passes on
         run: tests/smoke/routing.sh https://localhost:8443 localhost.crt

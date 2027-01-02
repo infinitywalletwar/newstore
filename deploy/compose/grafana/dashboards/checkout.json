@@ -1,7 +1,7 @@
 {
   "uid": "newstore-checkout",
   "title": "newstore: checkout",
-  "description": "The purchase from the buyer's click to the copy: Orders' requests, Inventory's reservations, the order statuses, the payment webhooks, the gateway's refusals and the latest purchases' traces.",
+  "description": "The purchase from the buyer's click to the copy: Orders' requests, Inventory's reservations, the order statuses, the payment webhooks, the gateway's refusals and the latest purchases' traces; and a row for Community: its view calls, reaction writes and view flushes.",
   "tags": ["newstore"],
   "timezone": "browser",
   "editable": true,
@@ -160,6 +160,74 @@
           "query": "{ resource.service.name = \"front-door\" && (span.http.target =~ \"/api/orders/.+/pay\" || span.http.url =~ \".+/api/orders/.+/pay\") }",
           "limit": 20,
           "tableType": "traces"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Community",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "View calls per second, by outcome",
+      "description": "Community's answer to each POST /videos/{id}/views: counted (the viewer's first view of the video in 30 minutes), repeated (within those 30 minutes: nothing changes) or dropped (no viewer, no video id, or Redis did not answer). Empty when no view was reported in the time range: the web app reports one after 10 seconds of playing (or the whole of a shorter video).",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 33 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (outcome) (rate(community_views_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Reaction writes per second, by outcome",
+      "description": "Community's likes, dislikes and take-backs: changed (the row and the counters moved), unchanged (the row already said so: no counter moved) or refused (no public video with that id). Empty when nobody reacted in the time range.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 33 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (outcome) (rate(community_reactions_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "View flush duration, p50 and p95",
+      "description": "One pass of Community's view flush that found a batch: from taking the pending counts out of Redis to clearing them there, with PostgreSQL's commit in between (ADR 0041). It runs every 5 s; a pass with nothing pending is not timed. Empty when no view was counted in the time range.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 33 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(community_views_flush_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(community_views_flush_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p95"
         }
       ]
     }
