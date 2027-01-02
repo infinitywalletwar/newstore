@@ -139,6 +139,11 @@ public class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : 
             comment.Property(c => c.Likes).HasDefaultValue(0L);
             comment.Property(c => c.Replies).HasDefaultValue(0L);
             comment.Property(c => c.Pinned).HasDefaultValue(false);
+            // The two lists by keyset (CommentQueries), each by (created_at, id): a video's top comments, walked backwards, and a top
+            // comment's replies. Partial: each holds only the rows its list may show, about half the size of a plain one, and a page
+            // reads no row it then drops. CommentListTests.The_list_query_uses_an_index reads the plans.
+            comment.HasIndex(c => new { c.VideoId, c.CreatedAt, c.Id }).HasFilter("parent_id IS NULL AND deleted_at IS NULL");
+            comment.HasIndex(c => new { c.ParentId, c.CreatedAt, c.Id }).HasFilter("parent_id IS NOT NULL AND deleted_at IS NULL");
         });
     }
 }

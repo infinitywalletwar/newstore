@@ -179,3 +179,8 @@ up with `--values load`. CI's `kind-smoke` runs all three on every pull request,
   within 5 s of being gone, and Delivery's other copy keeps consuming positions.
 - `deploy/kind/check-rollback.sh`: upgrades `catalog` with a readiness path that answers 404, with
   `--wait --rollback-on-failure`; the old pods keep serving and Helm puts the previous revision back.
+  - It first waits (up to 7 minutes) until every autoscaler is at its minimum, then prints the nodes' memory: catalog's
+    migration Job and then its new pod need 256 MiB each on one worker, the room the autoscalers' extra copies take
+    (ADR 0034, the note of 2027-01-02).
+  - `kind-smoke` runs it right after `check-policies.sh`, which waits for the same minimum before its probes, and
+    before the stops, so there the wait is over at once.

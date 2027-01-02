@@ -78,6 +78,14 @@ namespace NewStore.Community.Migrations
                     b.HasKey("Id")
                         .HasName("pk_comments");
 
+                    b.HasIndex("ParentId", "CreatedAt", "Id")
+                        .HasDatabaseName("ix_comments_parent_id_created_at_id")
+                        .HasFilter("parent_id IS NOT NULL AND deleted_at IS NULL");
+
+                    b.HasIndex("VideoId", "CreatedAt", "Id")
+                        .HasDatabaseName("ix_comments_video_id_created_at_id")
+                        .HasFilter("parent_id IS NULL AND deleted_at IS NULL");
+
                     b.ToTable("comments", (string)null);
                 });
 
