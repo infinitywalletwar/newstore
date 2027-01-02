@@ -1,9 +1,9 @@
 # Assertions on Community's rendered chart (check-charts.sh runs each line with jq -e against render.sh's output).
 # A line is one jq expression that must be true, " # ", and the message. Community is Catalog's template (ADR 0039)
-# with a fixed number of copies and the gateway as its only caller.
+# with one fixed copy on kind and the gateway as its only caller.
 
 # The Deployment: copies, probes, shutdown and rollout (the library's, as every service's).
-first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.replicas == 2 # a Deployment community with 2 replicas, a fixed number
+first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.replicas == 1 # a Deployment community with 1 replica, a fixed number: one copy on kind (the owner, 2027-01-02), two with the cloud (Phase 6)
 [.[] | select(.kind == "HorizontalPodAutoscaler" or .kind == "ScaledObject")] == [] # no HorizontalPodAutoscaler and no ScaledObject: an autoscaler's extra copies would need connections nobody has measured
 first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.template.spec.containers[0].startupProbe | .httpGet.path == "/health/live" and .httpGet.port == "http" and .periodSeconds == 2 and .failureThreshold == 30 # startup probe: /health/live every 2 s, 30 failures
 first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.template.spec.containers[0].livenessProbe | .httpGet.path == "/health/live" and .periodSeconds == 10 and .failureThreshold == 3 # liveness probe: /health/live every 10 s, 3 failures
@@ -11,7 +11,7 @@ first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .
 first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.template.spec.containers[0].lifecycle.preStop == {sleep: {seconds: 5}} # a preStop sleep of 5 s
 first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.template.spec.terminationGracePeriodSeconds == 45 # a grace period of 45 s
 first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.strategy == {type: "RollingUpdate", rollingUpdate: {maxUnavailable: 0, maxSurge: 1}} # a rolling update with maxUnavailable 0 and maxSurge 1
-first(.[] | select(.kind == "PodDisruptionBudget" and .metadata.name == "community")) | .spec.maxUnavailable == 1 and .spec.selector.matchLabels["app.kubernetes.io/name"] == "community" # a PodDisruptionBudget with maxUnavailable 1
+[.[] | select(.kind == "PodDisruptionBudget")] == [] # no disruption budget for a single copy
 
 # The container: A1's image, resources, settings and Secrets.
 first(.[] | select(.kind == "Deployment" and .metadata.name == "community")) | .spec.template.spec.containers[0] | .image == "localhost:5001/newstore/community:check" and .imagePullPolicy == "IfNotPresent" # the image is community from the local registry with the given tag

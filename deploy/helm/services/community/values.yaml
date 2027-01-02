@@ -8,7 +8,9 @@ workloads:
     args: []
     service: true
     nodePort: 0
-    replicas: 2
+    # One copy on kind: two did not fit the budget or the workers' room (the owner, 2027-01-02; ADR 0039). The count
+    # stays a value, so the cloud's values (Phase 6) can give it two. The library renders no disruption budget for one.
+    replicas: 1
     # Catalog's size, the one ADR 0039 counted; Compose's limit is 256m too.
     resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 256Mi } }
     config:
