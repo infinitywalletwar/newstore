@@ -1,8 +1,9 @@
-# Overlay for the last-copy load test (tests/load/README.md):
+# Overlay for the load tests (tests/load/README.md): last-copy.js, and social.js with the k6 service's command replaced:
 #   docker compose -f compose.yaml -f compose.load.yaml up -d --wait
 #   docker compose -f compose.yaml -f compose.load.yaml run --rm k6
+#   docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080
 # It shortens Inventory's reservation TTL to 30 s (so the expiry scenario runs in half a minute), lets the k6 client in at the
-# gateway, Orders and Inventory, and switches on FakePay's test endpoints. Never use it as a base stack.
+# gateway, Orders, Inventory and Community, and switches on FakePay's test endpoints. Never use it as a base stack.
 #
 # The TTL has one source, RESERVATION_TTL_SECONDS (default 30, below 60 because it is written as 00:00:SS). Inventory gets it as a
 # TimeSpan and k6 as a number of seconds, so the expiry scenario's wait and the steady scenario's start cannot drift from it.
@@ -20,6 +21,11 @@ services:
       Auth__UserClients__1: k6
 
   orders:
+    environment:
+      Auth__UserClients__1: k6
+
+  # social.js's users like a video and report views with the k6 client's tokens.
+  community:
     environment:
       Auth__UserClients__1: k6
 
