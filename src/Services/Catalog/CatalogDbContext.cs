@@ -91,6 +91,8 @@ public class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbCo
             stats.Property(s => s.ViewsLast7Days).HasColumnName("views_last_7_days");
             // sort=popular's order, so a page reads its rows in order and stops, instead of sorting every row (PopularSortTests).
             stats.HasIndex(s => new { s.ViewsLast7Days, s.VideoId }).IsDescending().HasDatabaseName("ix_video_stats_popular");
+            // sort=rating's order is on the average, an expression, which this model cannot describe: the migration RatingSort
+            // creates ix_video_stats_rating (RatingSortTests).
         });
 
         modelBuilder.Entity<ChannelStatsCopy>(stats =>

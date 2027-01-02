@@ -19,6 +19,12 @@ public enum VideoSort
     /// come from <c>video_stats</c>, so its one index serves the order (ADR 0040).
     /// </summary>
     Popular,
+
+    /// <summary>
+    /// <c>rating</c>: only videos with at least one review, the highest average first, then the most reviews, then the higher
+    /// id. All three come from <c>video_stats</c>, so one index on the average's expression serves the order (RatingSortTests).
+    /// </summary>
+    Rating,
 }
 
 /// <summary>
@@ -82,11 +88,12 @@ public sealed record VideoFilter
             "new" => VideoSort.New,
             "scarce" => VideoSort.Scarce,
             "popular" => VideoSort.Popular,
+            "rating" => VideoSort.Rating,
             _ => null,
         };
         if (order is null)
         {
-            errors["sort"] = ["sort must be new, scarce or popular."];
+            errors["sort"] = ["sort must be new, scarce, popular or rating."];
         }
 
         return new VideoFilter

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
+using System.Text.Json;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -14,9 +15,9 @@ using NewStore.Messaging;
 namespace NewStore.Catalog.Tests;
 
 /// <summary>
-/// Community's counts in Catalog (ADR 0040): the two handlers, the counts on cards and pages, and <c>sort=popular</c>. Each test
-/// opens a channel and videos of its own. An event goes through the shared broker only for those: every Catalog app in the
-/// assembly reads that broker, and a seeded id is a video in each of their databases.
+/// Community's counts in Catalog (ADR 0040): the two handlers, the counts on cards and pages, <c>sort=popular</c> and
+/// <c>sort=rating</c>. Each test opens a channel and videos of its own. An event goes through the shared broker only for those:
+/// every Catalog app in the assembly reads that broker, and a seeded id is a video in each of their databases.
 /// </summary>
 public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafka) : IClassFixture<SeededCatalogAppFactory>
 {
@@ -261,6 +262,51 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
     }
 
     [Fact]
+    public async Task Rating_orders_by_the_average_then_the_count_then_the_id()
+    {
+        var (studio, fourAndAHalfOfTwo) = await PublishedVideoAsync();
+        var fiveOfOne = await PublishedVideoAsync(studio, "Five stars once");
+        var fourAndAHalfOfFour = await PublishedVideoAsync(studio, "Four and a half, four times");
+        var fourOfThree = await PublishedVideoAsync(studio, "Four, three times");
+        var alsoFourOfThree = await PublishedVideoAsync(studio, "Also four, three times");
+        await HandleAsync(Stats(fourAndAHalfOfTwo, version: 1, ratingCount: 2, ratingSum: 9));
+        await HandleAsync(Stats(fiveOfOne, version: 1, ratingCount: 1, ratingSum: 5));
+        await HandleAsync(Stats(fourAndAHalfOfFour, version: 1, ratingCount: 4, ratingSum: 18));
+        await HandleAsync(Stats(fourOfThree, version: 1, ratingCount: 3, ratingSum: 12));
+        await HandleAsync(Stats(alsoFourOfThree, version: 1, ratingCount: 3, ratingSum: 12));
+        var mine = new[] { fourAndAHalfOfTwo, fiveOfOne, fourAndAHalfOfFour, fourOfThree, alsoFourOfThree };
+        using var client = factory.CreateClient();
+
+        var page = (await client.GetFromJsonAsync<PagedResult<VideoSummary>>("/videos?sort=rating&pageSize=100", Ct))!;
+
+        // The higher average first, one review of five stars included; on the same average the more reviews; on both, the
+        // higher id, in PostgreSQL's byte order of uuids, which is the ordinal order of their text.
+        var tie = new[] { fourOfThree, alsoFourOfThree }.OrderByDescending(id => id.ToString(), StringComparer.Ordinal);
+        Assert.Equal([fiveOfOne, fourAndAHalfOfFour, fourAndAHalfOfTwo, .. tie], page.Items.Select(v => v.Id).Where(mine.Contains));
+    }
+
+    [Fact]
+    public async Task Rating_lists_only_reviewed_videos()
+    {
+        var (studio, reviewed) = await PublishedVideoAsync();
+        var viewedOnly = await PublishedVideoAsync(studio, "Viewed, never reviewed");
+        var withoutStats = await PublishedVideoAsync(studio, "No stats yet");
+        var draft = (await studio.AddVideoAsync("A reviewed draft")).Id;
+        await HandleAsync(Stats(reviewed, version: 1, views: 1, ratingCount: 1, ratingSum: 3));
+        await HandleAsync(Stats(viewedOnly, version: 1, views: 500, last7Days: 500));
+        await HandleAsync(Stats(draft, version: 1, ratingCount: 1, ratingSum: 5));
+        using var client = factory.CreateClient();
+
+        var page = (await client.GetFromJsonAsync<PagedResult<VideoSummary>>("/videos?sort=rating&pageSize=100", Ct))!;
+
+        var card = Assert.Single(page.Items, v => v.Id == reviewed);
+        Assert.Equal(((double?)3, 1), (card.Rating, card.RatingCount));
+        Assert.DoesNotContain(page.Items, v => v.Id == viewedOnly || v.Id == withoutStats || v.Id == draft);
+        Assert.All(page.Items, v => Assert.True(v.RatingCount > 0, $"{v.Id} has no review"));
+        Assert.Equal(page.Items.Count, page.Total);
+    }
+
+    [Fact]
     public async Task No_sort_keeps_todays_order()
     {
         using var client = factory.CreateClient();
@@ -279,8 +325,13 @@ public sealed class StatsTests(SeededCatalogAppFactory factory, KafkaServer kafk
     {
         using var client = factory.CreateClient();
 
-        // rating arrives in Phase 8b.
-        await ProblemAssert.ValidationAsync(await client.GetAsync("/videos?sort=rating", Ct), "sort");
+        var response = await client.GetAsync("/videos?sort=stars", Ct);
+
+        // The message names every sort there is, the fourth included.
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal("urn:newstore:problem:validation", problem.GetProperty("type").GetString());
+        Assert.Equal("sort must be new, scarce, popular or rating.", problem.GetProperty("errors").GetProperty("sort")[0].GetString());
     }
 
     private static VideoStats Stats(
