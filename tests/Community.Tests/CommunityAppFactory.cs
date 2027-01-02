@@ -46,27 +46,35 @@ public class CommunityAppFactory(PostgresServer postgres, KafkaServer kafka) : N
     protected const string StatsPublishIntervalKey = "Community:Stats:PublishInterval";
 
     /// <summary>
-    /// A new video in Community's copy, as Catalog's snapshot of it reads: public unless the test says otherwise. Produced to the
-    /// assembly's Kafka and returned once the app's inbox holds it, so the row is there.
+    /// A new video in Community's copy, as Catalog's snapshot of it reads: public, with comments on and a creator of its own, unless
+    /// the test says otherwise. Returned once the app has stored it (<see cref="SnapshotAsync"/>).
     /// </summary>
-    public async Task<Guid> VideoAsync(string status = "Published", string visibility = "Public")
+    public async Task<Guid> VideoAsync(
+        string status = "Published", string visibility = "Public", bool commentsEnabled = true, Guid? creatorId = null)
     {
-        var ct = TestContext.Current.CancellationToken;
         var snapshot = new VideoSnapshot
         {
             EventId = Guid.NewGuid(),
             OccurredAt = DateTimeOffset.UtcNow,
             VideoId = Guid.NewGuid(),
             ChannelId = Guid.NewGuid(),
-            CreatorId = Guid.NewGuid(),
+            CreatorId = creatorId ?? Guid.NewGuid(),
             Title = "A video",
             DurationSeconds = 60,
             Status = status,
             Visibility = visibility,
-            CommentsEnabled = true,
+            CommentsEnabled = commentsEnabled,
             PublishedAt = status == "Published" ? DateTimeOffset.UtcNow : null,
             Version = 1,
         };
+        await SnapshotAsync(snapshot);
+        return snapshot.VideoId;
+    }
+
+    /// <summary>Produces a video's snapshot to the assembly's Kafka and returns once the app's inbox holds it, so the row is written.</summary>
+    public async Task SnapshotAsync(VideoSnapshot snapshot)
+    {
+        var ct = TestContext.Current.CancellationToken;
         // Starts the app and waits until it has made its topics, so the broker does not create the topic itself.
         await Services.WaitForCheckAsync("topics", HealthStatus.Healthy);
         await kafka.PublishAsync(CatalogEvents.Topic, snapshot.VideoId.ToString(), snapshot, ct);
@@ -77,8 +85,6 @@ public class CommunityAppFactory(PostgresServer postgres, KafkaServer kafka) : N
             Assert.True(DateTime.UtcNow < deadline, $"Video {snapshot.VideoId} was not handled within 30 seconds.");
             await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
         }
-
-        return snapshot.VideoId;
     }
 
     /// <summary>Runs <paramref name="query"/> on a context of its own, as a reader outside the app would.</summary>

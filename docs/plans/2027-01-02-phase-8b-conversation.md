@@ -180,7 +180,7 @@ Issue #358. Lane M. **Two pull requests:** part 1 (`phase-8/comments-write`, `Re
 - **A video that is not public, or whose comments are off:** nothing about its comments can be read or changed, except that a comment's author and the video's creator can still delete one. Every other call by comment id (replies, `PATCH`, anyone else's `DELETE`, B3's like and pin) first answers 404 `not-found` when the video is not public by `Video.IsPublic`, as for an unknown comment, or 409 `comments-off` when its comments are off.
 - **Metric:** counter `community.comments`, tag `outcome`: `created`, `replied`, `edited`, `deleted`, `refused`. A 400 is not counted (as `Reactions/ReactionEndpoints.cs:37-41`).
 
-- [ ] **Step 1 (part 1): Failing tests for the writes**
+- [x] **Step 1 (part 1): Failing tests for the writes**
 
 `CommentWriteTests`:
 - `A_comment_is_stored_and_counted_once`: `comments` is 1 in the total and in today's row, `changed_at` is set, the text is stored trimmed, the author's profile row exists.
