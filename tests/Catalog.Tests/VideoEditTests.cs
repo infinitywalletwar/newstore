@@ -93,6 +93,9 @@ public class VideoEditTests(SeededCatalogAppFactory factory) : IClassFixture<See
     {
         var studio = await Studio.OpenAsync(factory);
         var draft = await studio.AddVideoAsync("Kept title", "Old text.");
+        // Comments are on, and an edit that leaves the field out keeps them on: writing false whenever the field is absent fails here.
+        var titleOnly = (await (await PatchAsync(studio.Client, draft.Id, new { title = "Kept title" })).Content.ReadFromJsonAsync<MyVideoDetails>(Ct))!;
+        Assert.True(titleOnly.CommentsEnabled);
         (await PatchAsync(studio.Client, draft.Id, new { commentsEnabled = false })).EnsureSuccessStatusCode();
 
         var onlyDescription = (await (await PatchAsync(studio.Client, draft.Id, new { description = "" })).Content.ReadFromJsonAsync<MyVideoDetails>(Ct))!;
