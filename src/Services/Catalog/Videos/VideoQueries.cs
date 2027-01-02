@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using Microsoft.EntityFrameworkCore;
 
 using NewStore.Catalog.Channels;
@@ -9,6 +11,26 @@ namespace NewStore.Catalog.Videos;
 /// <summary>The database reads behind the video and channel endpoints.</summary>
 public static class VideoQueries
 {
+    /// <summary>The most cards "Up next" shows (README, V-6).</summary>
+    public const int RelatedLimit = 12;
+
+    /// <summary>The most titles the search box suggests (README, V-6).</summary>
+    public const int SuggestLimit = 8;
+
+    /// <summary>The fewest characters, after trimming, that get suggestions.</summary>
+    public const int SuggestMinLength = 2;
+
+    /// <summary>
+    /// The collation the suggestions fold and order titles by: PostgreSQL's built-in <c>pg_c_utf8</c>, whose <c>lower</c> uses
+    /// Unicode's simple case mapping and whose order is the code points'. It is the same on every server, whatever the database's
+    /// own locale (CloudNativePG creates the cluster's with C; the tests' PostgreSQL has en_US.utf8). The index
+    /// <c>ix_videos_title_prefix</c> is built on the same expressions, so a change here needs a migration too (SuggestPlanTests).
+    /// </summary>
+    private const string TitleCollation = "pg_c_utf8";
+
+    private const string LowerInSql =
+        "EF translates this ToLower() to PostgreSQL's lower() under TitleCollation; it never runs in .NET, so no .NET culture applies.";
+
     /// <summary>
     /// A page of published videos with <paramref name="filter"/> applied (each filter narrows the answer), in the order it
     /// asks for. With <see cref="VideoFilter.Ids"/>: those of the ids that pass, in the order asked, as one page; page and sort
@@ -134,6 +156,83 @@ public static class VideoQueries
                    r.Stats == null ? 0 : r.Stats.RatingCount))
             .FirstOrDefaultAsync(ct);
 
+    /// <summary>
+    /// "Up next" for a published video: up to <see cref="RelatedLimit"/> cards of other published videos, the same channel's
+    /// first (newest first), then the same category's from other channels, by views in the last 7 days. A video without stats
+    /// counts 0 views; among equal views the newer comes first, then the lower id. Null when the video is unknown or not published.
+    /// </summary>
+    public static async Task<List<VideoSummary>?> RelatedAsync(
+        CatalogDbContext db, string mediaBaseUrl, Guid id, CancellationToken ct)
+    {
+        var video = await db.Videos
+            .Where(v => v.Id == id && v.Status == VideoStatus.Published)
+            .Select(v => new { v.ChannelId, v.Category })
+            .FirstOrDefaultAsync(ct);
+        if (video is null)
+        {
+            return null;
+        }
+
+        var others = Published(db).Where(r => r.Video.Id != id);
+        var sameChannel = await Cards(others
+                .Where(r => r.Video.ChannelId == video.ChannelId)
+                .OrderByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id)
+                .Take(RelatedLimit), mediaBaseUrl)
+            .ToListAsync(ct);
+
+        // The channel's part holds every other video of the channel, those of this category too, unless it filled the list.
+        // So the category's part leaves the channel out, and a video never appears twice.
+        var sameCategory = sameChannel.Count == RelatedLimit ? [] : await Cards(others
+                .Where(r => r.Video.Category == video.Category && r.Video.ChannelId != video.ChannelId)
+                .OrderByDescending(r => r.Stats == null ? 0 : r.Stats.ViewsLast7Days)
+                .ThenByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id)
+                .Take(RelatedLimit - sameChannel.Count), mediaBaseUrl)
+            .ToListAsync(ct);
+
+        return await WithEditionsAsync(db, [.. sameChannel, .. sameCategory], ct);
+    }
+
+    /// <summary>
+    /// Up to <see cref="SuggestLimit"/> distinct titles of published videos that start with <paramref name="q"/>, trimmed,
+    /// ignoring case; in the order of the lower-cased title, then of the title, so two titles that differ only in case are two.
+    /// None for fewer than <see cref="SuggestMinLength"/> characters, or for more than a title holds, which starts no title.
+    /// </summary>
+    [SuppressMessage("Globalization", "CA1304:Specify CultureInfo", Justification = LowerInSql)]
+    [SuppressMessage("Globalization", "CA1311:Specify a culture or use an invariant version", Justification = LowerInSql)]
+    public static async Task<List<string>> SuggestAsync(CatalogDbContext db, string? q, CancellationToken ct)
+    {
+        // The column counts characters (code points), as EnumerateRunes does; String.Length counts UTF-16 units, two for an emoji.
+        var text = q?.Trim() ?? "";
+        var length = text.EnumerateRunes().Count();
+        if (length < SuggestMinLength || length > Video.TitleMaxLength)
+        {
+            return [];
+        }
+
+        // Both sides are lower-cased by PostgreSQL under one collation, so the text and the titles fold alike. The escaped text
+        // is a constant prefix when the statement is planned, which the index ix_videos_title_prefix serves in its order; the
+        // index holds published videos only, so this WHERE must keep saying Published. The escape character is named: without
+        // one, Npgsql sends ESCAPE '', and the backslashes EscapeLike adds would be text.
+        var pattern = EscapeLike(text) + "%";
+        return await db.Videos
+            .Where(v => v.Status == VideoStatus.Published)
+            .Select(v => new
+            {
+                Folded = EF.Functions.Collate(v.Title, TitleCollation).ToLower(),
+                Title = EF.Functions.Collate(v.Title, TitleCollation),
+            })
+            .Where(t => EF.Functions.Like(t.Folded, EF.Functions.Collate(pattern, TitleCollation).ToLower(), "\\"))
+            // GROUP BY and not Distinct(): EF puts a DISTINCT in a subquery with the ORDER BY and LIMIT outside it, and PostgreSQL
+            // then plans the subquery for every matching row, deduplicating all of them before it sorts (SuggestPlanTests). With
+            // the grouping, the order and the limit in one statement, it reads the index in order and stops after eight titles.
+            .GroupBy(t => new { t.Folded, t.Title })
+            .Select(g => g.Key)
+            .OrderBy(k => k.Folded).ThenBy(k => k.Title)
+            .Select(k => k.Title)
+            .Take(SuggestLimit)
+            .ToListAsync(ct);
+    }
+
     /// <summary>The videos of the channel <paramref name="creatorId"/> owns, of every status, newest created first.</summary>
     public static async Task<MyVideo[]> OfCreatorAsync(CatalogDbContext db, string mediaBaseUrl, Guid creatorId, CancellationToken ct)
     {
@@ -245,7 +344,8 @@ public static class VideoQueries
         return new PagedResult<VideoSummary>(items, page, pageSize, total);
     }
 
-    // ILIKE treats \, % and _ as pattern characters; escape them so "50%" searches for the text "50%".
+    // LIKE and ILIKE treat % and _ as wildcards and, with ESCAPE '\', \ as the escape character; escape all three so "50%"
+    // searches for the text "50%".
     private static string EscapeLike(string text) =>
         text.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("%", "\\%", StringComparison.Ordinal)
