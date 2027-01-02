@@ -747,7 +747,7 @@ Issue #289. Branch `phase-8/social-proofs`. Lane E. Size M. After A11 and WA2 to
 
 A new viewer (`registerBuyer`) searches "sourdough", opens the video, and: the `quality` menu offers Auto, 360p and 720p (row 6, in a real browser); `like` becomes pressed and stays pressed after a reload; `subscribe` becomes pressed; `nav-subscriptions` opens the feed and a `video-card` with that title is in `feed`; within 30 s `GET /api/videos?ids=` shows `likes` of at least 1. Expected: `npx tsc --noEmit` passes on the Mac; the spec passes in CI's browser job with the other four untouched.
 
-- [ ] **Step 2: `social.js` (design, "not proven" row 1, on the whole stack)**
+- [x] **Step 2: `social.js` (design, "not proven" row 1, on the whole stack)**
 
 The number of users is `USERS`, 1,000 unless `-e USERS=` says otherwise (as `BUYERS` is in `last-copy.js`). `setup()`: the client; that many users made for this run (`k6-social-<run>-<n>`, so the 30-minute view memory of an earlier run cannot hide a view); the baseline `likes` and `views` of the video. Scenario `burst`: one VU per user, one iteration each (`per-vu-iterations`, as `last-copy.js:73`), each signs in, waits for a shared start time, then sends the like and the view call. Scenario `again`: the same users send both once more. `teardown()` polls `GET /api/videos?ids=` up to 60 s after each pass. Thresholds: every like 204 and every view 202 (`http_req_failed` 0 for those tags); `likes == baseline + USERS` and `views == baseline + USERS` after the first pass; both unchanged after the second. The burst's p99 is recorded, not a threshold.
 

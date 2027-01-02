@@ -14,6 +14,7 @@ Mac ([`AGENTS.md`](../../AGENTS.md), "On the Mac").
 | `delivery.spec.ts` | Chromium | Needs the courier's trip short (below). |
 | `trace.spec.ts` | Chromium | Buys a DVD and reads its trace and logs through Grafana (http://localhost:3000). |
 | `video.spec.ts` | Chrome | Chromium lacks some codecs. |
+| `social.spec.ts` | Chrome | A new viewer reads the sample's quality menu (H.264), likes it, subscribes and finds it in Subscriptions (Phase 8a). |
 
 ## Where they run
 
@@ -26,7 +27,13 @@ Mac ([`AGENTS.md`](../../AGENTS.md), "On the Mac").
   ```
 
 - **Compose's run is `nightly.yml`'s `e2e` job**, every night and on `gh workflow run nightly` (the owner's go-ahead first), against
-  `docker compose up -d --wait`.
+  `docker compose up -d --wait`. After the dashboards' check it runs the four specs before Phase 8 again with Community stopped,
+  because watching and buying must not need it (Phase 8a):
+
+  ```sh
+  docker compose -f compose.yaml -f compose.e2e.yaml stop community
+  cd tests/e2e && npx playwright test checkout.spec.ts delivery.spec.ts video.spec.ts trace.spec.ts
+  ```
 - `delivery.spec.ts` needs the courier's trip short: the e2e values
   (`deploy/helm/services/delivery/values-e2e.yaml`) and `compose.e2e.yaml` shorten it to 30 s, so use them for that
   test only (`docker compose -f compose.yaml -f compose.e2e.yaml up -d --wait`).
