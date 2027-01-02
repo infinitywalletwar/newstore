@@ -1,7 +1,7 @@
 namespace NewStore.Catalog.Videos;
 
 /// <summary>
-/// The fixed list of categories (README, V-6). A video has exactly one. The API takes and answers these display names, the web
+/// The fixed list of categories (docs/requirements.md, V-6). A video has exactly one. The API takes and answers these display names, the web
 /// app's chips included, so "Film and animation" is a value, not a label for a slug. The database refuses any other value.
 /// </summary>
 public static class VideoCategories
