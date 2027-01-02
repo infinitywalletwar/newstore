@@ -19,7 +19,8 @@ export default defineConfig({
   projects: [
     { name: 'chromium', testMatch: ['checkout.spec.ts', 'delivery.spec.ts', 'trace.spec.ts'], use: { ...devices['Desktop Chrome'] } },
     // "Chromium does not have all the codecs that Google Chrome or Microsoft Edge are bundling", and the page says to use the official
-    // channel for them (https://playwright.dev/docs/browsers). The video test plays H.264, so it runs in Chrome.
-    { name: 'chrome', testMatch: 'video.spec.ts', use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
+    // channel for them (https://playwright.dev/docs/browsers). The video test plays H.264, and the social test reads the quality
+    // menu of the H.264 sample's player, so both run in Chrome.
+    { name: 'chrome', testMatch: ['video.spec.ts', 'social.spec.ts'], use: { ...devices['Desktop Chrome'], channel: 'chrome' } },
   ],
 });
