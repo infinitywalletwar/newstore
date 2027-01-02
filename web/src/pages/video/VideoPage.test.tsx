@@ -371,6 +371,7 @@ describe('video page', () => {
     await signIn(api, true);
     api.on('GET /api/videos/v1', problem(503));
     api.on('GET /api/videos/v1/editions', json([edition()]));
+    api.on(COMMENTS, json(comments()));
     const { user } = renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load this video.');
@@ -386,6 +387,7 @@ describe('video page', () => {
     await signIn(api, true);
     api.on('GET /api/videos/v1', json(video()));
     api.on('GET /api/videos/v1/editions', problem(503));
+    api.on(COMMENTS, json(comments()));
     const { user } = renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the editions.');
@@ -789,7 +791,7 @@ describe('watch page', () => {
     expect(await screen.findByText('Reviews are coming soon.')).toBeInTheDocument();
     const tabs = screen.getAllByTestId('video-tab');
     expect(tabs.map((t) => t.dataset['tab'])).toEqual(['comments', 'reviews']);
-    expect(screen.getByText('Bread').compareDocumentPosition(tabs[0]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect((await screen.findByText('Bread')).compareDocumentPosition(tabs[0]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const buy = await screen.findByTestId('buy');
     expect(buy.compareDocumentPosition(tabs[0]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(tab('reviews')).toHaveAttribute('aria-current', 'true');
@@ -845,5 +847,25 @@ describe('watch page', () => {
     expect(api.calls(COMMENTS)[0]?.search.get('sort')).toBe('top');
     // Reading needs no session, and a signed-out viewer's own state is never asked for.
     expect(api.calls(ME)).toHaveLength(0);
+  });
+
+  it('The_comments_are_read_side_by_side_with_the_video', async () => {
+    const api = fakeApi();
+    await signIn(api, false);
+    const held = api.hold('GET /api/videos/v1');
+    api.on('GET /api/videos/v1/editions', json([edition()]));
+    api.on(RELATED, json([]));
+    api.on(COMMENTS, json(comments([remark])));
+    renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
+
+    // The list does not wait for Catalog: it is read, and shown, while the video's own read is still on its way.
+    expect(await screen.findByTestId('comment')).toHaveTextContent('The crust at 3:10!');
+    expect(screen.getByRole('status', { name: 'Loading video' })).toBeInTheDocument();
+
+    held.respond(json(video()));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sourdough' })).toBeInTheDocument();
+    // The video's answer keeps the tabs where they are: the list is not read again.
+    expect(screen.getByTestId('comment')).toBeInTheDocument();
+    expect(api.calls(COMMENTS)).toHaveLength(1);
   });
 });

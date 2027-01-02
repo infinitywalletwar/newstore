@@ -204,14 +204,9 @@ export function VideoPage() {
           />
           <UpNext query={related} />
         </div>
-        {video.data && (
-          // Keyed as `About` is: the last video's comments must not stay on screen while the next one's load.
-          <VideoTabs
-            key={video.data.id}
-            videoId={video.data.id}
-            className="mt-10 min-w-0 lg:col-start-1 lg:row-start-3"
-          />
-        )}
+        {/* By the address's id, not the video's answer, so the comments are read side by side with the video. Keyed
+            by it: the last video's comments must not stay on screen while the next one's load. */}
+        <VideoTabs key={id} videoId={id} className="mt-10 min-w-0 lg:col-start-1 lg:row-start-3" />
       </div>
 
       <Dialog
