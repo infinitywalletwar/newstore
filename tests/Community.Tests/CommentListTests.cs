@@ -175,6 +175,10 @@ public sealed partial class CommentListTests(CommunityAppFactory factory) : ICla
         Assert.Null(last.NextCursor);
         Assert.All(last.Items, r => Assert.Equal(top.Id, r.ParentId));
         Assert.Equal([false, false, false, true, false], last.Items.Select(r => r.ByCreator));
+        // A reply's own list is empty: the answer to the first reply is in its top comment's list.
+        var ofAReply = await client.RepliesPageAsync(oldestFirst[0]);
+        Assert.Empty(ofAReply.Items);
+        Assert.Null(ofAReply.NextCursor);
     }
 
     [Fact]
@@ -331,6 +335,10 @@ public sealed partial class CommentListTests(CommunityAppFactory factory) : ICla
             await AssertRefusedAsync(client.GetCommentsAsync(videoId, limit: limit), "limit");
             await AssertRefusedAsync(client.GetRepliesAsync(topId, limit: limit), "limit");
         }
+
+        // The query is checked before the video or the comment: an id never written gets the 400 too, not the 404.
+        await AssertRefusedAsync(client.GetCommentsAsync(Guid.NewGuid().ToString(), limit: "51"), "limit");
+        await AssertRefusedAsync(client.GetRepliesAsync(Guid.NewGuid().ToString(), limit: "51"), "limit");
 
         // A limit of 50 and sort=newest are ours.
         using var ours = await client.GetCommentsAsync(videoId, sort: "newest", limit: "50");
