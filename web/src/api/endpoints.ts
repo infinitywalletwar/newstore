@@ -102,7 +102,7 @@ export const api = {
       http.get<CommentsPage>(`/api/videos/${videoId}/comments${queryString({ sort, cursor: cursor ?? undefined })}`, {
         signal,
       }),
-    /** One page of a top comment's replies, oldest first. 404 `not-found`, 409 `comments-off`. */
+    /** One page of a top comment's replies, oldest first. 404 `not-found`. */
     replies: (commentId: string, { cursor }: { cursor: string | null }, signal?: Signal) =>
       http.get<RepliesPage>(`/api/comments/${commentId}/replies${queryString({ cursor: cursor ?? undefined })}`, {
         signal,

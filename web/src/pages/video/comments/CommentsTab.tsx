@@ -27,8 +27,9 @@ export interface CommentsTabProps {
  * buying never wait on Community. Load more waits while anything is read: a next page asked during a refetch could
  * overwrite it (TanStack Query's guide to infinite queries).
  *
- * Under "top" a comment's likes are part of Community's cursor, so a comment liked between two pages can come again on
- * the next one. The list shows each comment once (`uniqueById`).
+ * Under "top" a comment's likes are part of Community's cursor. A comment on a page already read that loses likes
+ * comes again on a later page, and the list shows it once (`uniqueById`). A comment on a page not yet read that gains
+ * likes moves above the cursor and is skipped: the reader sees it after another sort or a reload.
  */
 export function CommentsTab({ sort, comments }: CommentsTabProps) {
   const [params, setParams] = useSearchParams();

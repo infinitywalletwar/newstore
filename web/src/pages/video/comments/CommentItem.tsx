@@ -8,8 +8,8 @@ import { ThumbUpIcon } from '../icons';
 
 /**
  * Every comment of `pages` once, at the place it was first seen, with what the latest page said of it. Pages by a
- * cursor over a changing order can repeat one (a comment liked between two reads under "top"), and React's keys must
- * be unique.
+ * cursor over a changing order can repeat one: under "top", a comment on a page already read that loses likes drops
+ * below the cursor and comes again on a later page. React's keys must be unique.
  */
 export function uniqueById(pages: readonly { items: Comment[] }[] = []): Comment[] {
   return [...new Map(pages.flatMap((page) => page.items.map((c) => [c.id, c] as const))).values()];

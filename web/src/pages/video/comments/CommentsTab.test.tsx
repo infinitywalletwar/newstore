@@ -116,7 +116,7 @@ describe('comments tab', () => {
 
   it('Load_more_follows_the_cursor_and_drops_a_repeat', async () => {
     const api = fakeApi();
-    // Under `top`, a comment whose likes moved between two reads comes again on the next page.
+    // Under `top`, a comment of the first page that lost likes before the second read comes again on it.
     api.on(COMMENTS, (request) =>
       json(
         request.search.get('cursor') === 'after-c2'
