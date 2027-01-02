@@ -521,7 +521,7 @@ First lines of part 1: the five reasons and "one report per user per target" (th
 
 ### Task B9: The bell goes live (can wait)
 
-Issue #ISSUE-B9. **Two pull requests:** part 1 (`phase-8/notifications-hub`, lane M, size M, `Refs`) after B8 part 1, or after B7 when B8 is dropped; part 2 (`phase-8/web-live-bell`, lane W, size S, `Closes`) after WB3, B10 and part 1. Without this task the bell polls every 30 s.
+Issue #ISSUE-B9. **Two pull requests:** part 1 (`phase-8/notifications-hub`, lane M, size M, `Refs`) after B8 part 1, or after B7 when B8 is dropped; part 2 (`phase-8/web-live-bell`, lane W, size S, `Closes`) after WB3, B10 and part 1. Without it the bell polls.
 
 **Files, part 1:**
 - Create: `src/Services/Community/Notifications/NotificationsHub.cs`, `NotificationNudges.cs`; `tests/Community.Tests/NotificationHubTests.cs`, `HubClient.cs`
@@ -724,7 +724,7 @@ Issue #ISSUE-EB. Branch `phase-8/conversation-proofs`. Lane E. Size M. After B10
 
 1. The viewer (`registerBuyer`, a new person every run) opens the video, chooses `newest` and posts a comment whose text is unique to the run. It is the first `comment`.
 2. The creator, in a second context (`signInAs`), opens the video, replies to that comment with a unique text, and pins it.
-3. The viewer's `bell-count` shows within 45 s (the bell asks every 30). `bell` opens the page; a `notification` with `data-type="comment-reply"` names "Orbital Kitchen" and leads to the video. There, under `top`, the viewer's comment is the first `comment`, has `comment-pinned`, and its `reply` has `comment-creator`.
+3. The viewer's `bell-count` shows within 45 s (the bell asks every 30; if that page counts as hidden beside the second context, the spec calls `bringToFront`, and the bell stays as it is). `bell` opens the page; a `notification` with `data-type="comment-reply"` names "Orbital Kitchen" and leads to the video. There, under `top`, the viewer's comment is the first `comment`, has `comment-pinned`, and its `reply` has `comment-creator`.
 4. The viewer reads the video's `rating` and `ratingCount`, leaves 5 stars in the Reviews tab, and polls up to 30 s until `ratingCount` is one more and `rating` is the new average to two decimals. The video's card on the home page then shows `card-rating`.
 
 Expected: `cd tests/e2e && npm ci --ignore-scripts && npx tsc --noEmit` passes on the Mac. The spec runs in CI only, with the gateway's limiter on, and the other specs stay untouched.
