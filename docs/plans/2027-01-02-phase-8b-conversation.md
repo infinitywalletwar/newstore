@@ -136,15 +136,15 @@ Issue #357. Branch `phase-8/profiles`. Lane M. Size M. After: 8a's Community on 
 
   In JSON an author is always `{"id","name","avatarPath","channelSlug"}`. A write that shows its author calls `EnsureAsync` first.
 
-- [ ] **Step 1: The first test is the claim**
+- [x] **Step 1: The first test is the claim**
 
 In `ProxyTests`, beside `Signed_in_api_call_reaches_the_service_with_the_users_access_token` (`:25-40`), which already reads the forwarded token: `The_forwarded_token_carries_the_users_preferred_username` asserts the claim equals `Users.OrbitalKitchen`. This plan did not check Keycloak's documentation; the test against the real container decides. If it fails, **stop**: the fix is a mapper on the realm's `gateway` client, and a changed realm needs the owner's Keycloak recreated.
 
-- [ ] **Step 2: Failing tests**
+- [x] **Step 2: Failing tests**
 
 `ProfileTests`: `A_new_users_profile_is_the_tokens_name_and_writes_no_row`; `Without_the_claim_the_name_is_made_from_the_sub`; `A_tokens_name_over_50_characters_is_cut`; `A_chosen_name_wins_over_the_tokens`; `A_name_of_spaces_of_51_characters_or_with_a_direction_control_is_a_validation_problem`; `A_profile_needs_a_signed_in_user`; `Ensure_writes_the_row_once_and_keeps_a_chosen_name`; `Two_first_writes_at_once_leave_one_row`; `An_author_is_the_channel_first_then_the_profile_then_the_default` (three users in one call).
 
-- [ ] **Step 3: Implement, run, pull request**
+- [x] **Step 3: Implement, run, pull request**
 
 Implement with the migration `Profiles`. Commit: `feat(community): profiles, and one rule for whose name shows`. First lines of the pull request: the new bound, a name of 1 to 50 characters (this plan). Walkthrough: a flowchart of the name rule; why the name is read at list time and not stored with each comment; that a comment is signed with Keycloak's username (`buyer-…`) while the header shows the `name` claim (`src/Gateway/Auth/AuthEndpoints.cs:51`). Interview questions: "Where do you keep a user's display name when the identity provider owns the account?"; "Denormalise the author's name onto each comment, or join at read: what does each cost?"
 
