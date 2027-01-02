@@ -1,5 +1,7 @@
 using System.Net.Http.Json;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 using NewStore.Catalog.Videos;
 
@@ -70,6 +72,41 @@ public class VideoTests(SeededCatalogAppFactory factory) : IClassFixture<SeededC
         Assert.NotNull(result);
         Assert.Equal(8, result.Total);
         Assert.All(result.Items, v => Assert.Equal("Orbital Kitchen", v.Channel.Name));
+    }
+
+    [Fact]
+    public async Task A_percent_sign_in_a_search_by_channel_name_is_text()
+    {
+        // The titles hold no "50", so only the channel's name can match.
+        var percent = await Studio.OpenAsync(factory, "50% Club");
+        var fivehundred = await Studio.OpenAsync(factory, "500 Club");
+        Guid[] videos =
+        [
+            (await percent.AddVideoAsync("Anniversary stream")).Id,
+            (await fivehundred.AddVideoAsync("Birthday stream")).Id,
+        ];
+        try
+        {
+            foreach (var id in videos)
+            {
+                await Studio.PublishAsync(factory, id);
+            }
+
+            using var client = factory.CreateClient();
+            var result = await ListAsync(client, $"?q={Uri.EscapeDataString("50%")}&pageSize=100");
+
+            // % is the character typed, not a wildcard that would also match "500 Club".
+            Assert.NotNull(result);
+            Assert.Contains(videos[0], result.Items.Select(v => v.Id));
+            Assert.DoesNotContain(videos[1], result.Items.Select(v => v.Id));
+        }
+        finally
+        {
+            // This class's other tests count the 48 sample videos; its tests run one at a time, so removing these restores that.
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Videos
+                .Where(v => videos.Contains(v.Id)).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact]
