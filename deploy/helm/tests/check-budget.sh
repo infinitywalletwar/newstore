@@ -17,12 +17,26 @@
 #      with every autoscaler at its maximum are printed, not checked);
 #   3. a namespace with a quota holds more than the quota at rest plus its headroom: one surge pod (the largest pod
 #      that can surge there: a Job, or a Deployment that rolls; a Recreate Deployment and an operator's pods are
-#      replaced, not surged) and, in newstore, the k6 Job;
+#      replaced, not surged; the largest for requests and the largest for limits, which need not be one pod) and, in
+#      newstore, the k6 Job;
 #   4. requests with every autoscaler at its maximum, plus Kubernetes, are above 12,288 MiB. A quota that would refuse
 #      that maximum is printed, not failed: refusing an over-eager autoscaler is what a quota is for;
 #   5. a container has no memory request or limit and no LimitRange gives one, or a custom resource names none;
 #   6. a Deployment names no replicas and no autoscaler (an HPA, or a KEDA ScaledObject) owns its copies: its copies
-#      would be a guess.
+#      would be a guess;
+#   7. the workers' free room at rest is too small. A pod starts only where one node has its request free, and with
+#      F MiB free on the two workers together the better one is only sure to have F / 2: a pod of S MiB is sure to
+#      start only when F is at least 2 × S. F is the workers' share (deploy/kind/lib.sh) less what the pods at rest ask
+#      there: every pod but a DaemonSet's copy on the control plane node (no other pod of these charts tolerates its
+#      taint), and kindnet's request on each worker. It fails when
+#      a. F is less than twice the largest pod that starts at rest: the k6 Job, the largest surge pod or the largest
+#         hook Job;
+#      b. F, less one copy above the minimum of each workload the rollback proof's load scales (the gateway and
+#         catalog), is less than twice catalog's hook Job or surge pod, whichever is larger;
+#      c. a namespace's quota has more headroom (its requests quota less its pods at rest) than F: it would admit pods
+#         that no worker can hold.
+#      An approximation: the share is what the fence allows, not the allocatable a node reports (5,243,788 Ki, 0.9 MiB
+#      more, in CI's logs), and a pod is assumed to run on a worker unless it is a DaemonSet's.
 # An autoscaler is an HPA or a KEDA ScaledObject (KEDA makes the HPA from it, at run time, so the charts render only the
 # ScaledObject). Its minimum is the workload's copies at rest, its maximum the most.
 # A hook Job (a chart's helm.sh/hook) runs during an install or upgrade and is gone at rest; each is listed with its
@@ -58,6 +72,17 @@ k6_job_requests=512
 k6_job_limits=1024
 # A DaemonSet runs a pod on each of the three nodes.
 nodes=3
+# Rule 7. The workers are cluster.yaml's, each with deploy/kind/lib.sh's worker_share (the fence, ADR 0028). kindnet is
+# kind's network DaemonSet, no chart of ours: it asks 50 MiB on each node (kind v0.33.0's manifest,
+# pkg/build/nodeimage/const_cni.go). So the workers' requests at rest are the charts' plus 100: on 3c58adf that was
+# 9,288 MiB, the sum kubectl describe node read on the two workers in CI with every autoscaler at its minimum
+# (4,642 + 4,646, run 53350379484).
+workers="$(grep -c '^  - role: worker$' "$kind_dir/cluster.yaml")"
+kindnet_requests=50
+# The rollback proof (deploy/kind/check-rollback.sh) upgrades catalog under a load that brings a third copy of the
+# gateway and of catalog (ADR 0034, the note of 2027-01-02).
+rollback_release=catalog
+rollback_load_scales='["gateway", "catalog"]'
 
 extra_values=()
 extra_objects=()
@@ -82,7 +107,9 @@ done
 
 jq -r \
   --argjson kubernetes "$kubernetes" --argjson requests_ceiling "$requests_ceiling" \
-  --argjson limits_ceiling "$limits_ceiling" --argjson k6_requests "$k6_job_requests" --argjson k6_limits "$k6_job_limits" --argjson nodes "$nodes" '
+  --argjson limits_ceiling "$limits_ceiling" --argjson k6_requests "$k6_job_requests" --argjson k6_limits "$k6_job_limits" --argjson nodes "$nodes" \
+  --argjson workers "$workers" --argjson worker_share "$worker_share" --argjson kindnet "$kindnet_requests" \
+  --arg rollback "$rollback_release" --argjson rollback_load "$rollback_load_scales" '
   # A memory quantity in MiB: 192Mi, 1Gi, 512M, or bytes.
   def mib: if . == null then null
     else tostring | capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n | tonumber) * ({
@@ -117,7 +144,7 @@ jq -r \
           | ([$pod.initContainers[]? | (.resources[$which].memory | mib) // 0] | max // 0) as $init
           | if $sum == null then null else [$sum, $init] | max end;
       {
-        namespace: $ns, name: "\(.kind)/\(.metadata.name)", hook: hook,
+        namespace: $ns, name: "\(.kind)/\(.metadata.name)", hook: hook, daemon: (.kind == "DaemonSet"),
         unowned: (.kind == "Deployment" and .spec.replicas == null and $scaler == null),
         # A rollout adds a pod before it removes one, except with Recreate; a Job is one more pod while it runs.
         surges: (.kind == "Job" or (.kind == "Deployment" and .spec.strategy.type != "Recreate")),
@@ -154,7 +181,7 @@ jq -r \
            {copies: (.replicas // 1), resources: {requests: {memory: part_sum("requests")}, limits: {memory: part_sum("limits")}}}
          else empty end) as $custom
       | {
-          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false, surges: false, unowned: false,
+          namespace: .metadata.namespace, name: "\(.kind)/\(.metadata.name)", hook: false, daemon: false, surges: false, unowned: false,
           rest: $custom.copies, most: $custom.copies,
           requests: ($custom.resources.requests.memory | mib), limits: ($custom.resources.limits.memory | mib)
         }]) as $all_pods
@@ -167,6 +194,27 @@ jq -r \
   | (total(.most * .requests) + $kubernetes) as $requests_most
   | (total(.most * .limits) + $kubernetes) as $limits_most
   | ($resident | map(.namespace) | unique) as $namespaces
+  # Rule 7: the free room on the workers at rest. A DaemonSet has a copy on each worker; every other pod runs on one.
+  | ([$resident[] | (if .daemon then $workers else .rest end) * .requests] | add // 0) as $charts_on_workers
+  | ($workers * $worker_share - $charts_on_workers - $workers * $kindnet) as $free
+  # a. The pods that start at rest, beside every pod at rest: the k6 Job, the largest surge pod, the largest hook Job.
+  | ([{name: "the k6 Job", requests: $k6_requests}]
+     + [$pods | map(select(.surges and (.hook | not))) | max_by(.requests) // empty
+        | {name: "the surge pod of \(.namespace) \(.name)", requests}]
+     + [$pods | map(select(.hook)) | max_by(.requests) // empty | {name: "the hook Job \(.namespace) \(.name)", requests}])
+    as $starts
+  | ($starts | max_by(.requests)) as $largest_start
+  # b. During the rollback proof: one copy above the minimum of each workload its load scales, where the autoscaler
+  # allows one, and then the largest pod the upgrade of catalog starts (its hook Job or its surge pod).
+  | [$rollback_load[] as $w
+      | first($resident[] | select(.namespace == "newstore" and .name == "Deployment/\($w)"))
+        // {name: "Deployment/\($w)", missing: true}] as $load_workloads
+  | ([$load_workloads[] | select(.missing | not) | ([[.most - .rest, 1] | min, 0] | max) * .requests] | add // 0)
+    as $load_copies
+  | ([$pods[] | select(.namespace == "newstore" and (.name == "Deployment/\($rollback)" or .name == "Job/\($rollback)-migrate"))]
+     | max_by(.requests)) as $rollback_pod
+  | ([$load_workloads[] | select(.missing) | .name] + (if $rollback_pod == null then ["Deployment/\($rollback)"] else [] end))
+    as $rollback_missing
   | [
       ($unbounded[] | "FAIL \(.namespace) \(.name): a container or custom resource has no memory request or limit, and no LimitRange gives one"),
       ($pods[] | select(.unowned) | "FAIL \(.namespace) \(.name): names no replicas and no autoscaler owns its copies"),
@@ -179,19 +227,39 @@ jq -r \
       # Information only: limits may overcommit, and the ceiling binds at rest (ruling P5 of the Phase 5 plan).
       "limits with every autoscaler at its maximum: \($limits_most) MiB (the ceiling \($limits_ceiling) binds at rest only)",
       ($pods[] | select(.hook) | "transient, a hook Job: \(.namespace) \(.name), \(.requests) / \(.limits) MiB"),
+      "free on the \($workers) workers at rest: \($free) MiB (\($workers) × \($worker_share), less \($charts_on_workers) for the pods of the charts there and \($workers * $kindnet) for kindnet); a pod of S MiB is sure to start with 2 × S free",
+      "  a. the largest pod that starts at rest asks \($largest_start.requests) MiB (\($starts | map("\(.name) \(.requests)") | join(", ")))",
+      (if $free < 2 * $largest_start.requests then
+         "FAIL the workers have \($free) MiB free at rest, less than twice the \($largest_start.requests) MiB of \($largest_start.name) (\(2 * $largest_start.requests)): no worker is sure to have room for it"
+       else empty end),
+      (if $rollback_missing != [] then
+         "FAIL the rollback proof scales and upgrades pods of newstore that the rendered charts lack: \($rollback_missing | join(", "))"
+       else
+         "  b. beside one copy more of \($rollback_load | join(" and ")) (\($load_copies) MiB, the load of the rollback proof) \($free - $load_copies) MiB are free; the largest pod the upgrade of \($rollback) starts, \($rollback_pod.name), asks \($rollback_pod.requests)",
+         (if $free - $load_copies < 2 * $rollback_pod.requests then
+            "FAIL the workers have \($free - $load_copies) MiB free beside the third copies of the rollback proof, less than twice the \($rollback_pod.requests) MiB of \($rollback_pod.name) (\(2 * $rollback_pod.requests)): no worker is sure to have room for it"
+          else empty end)
+       end),
       ($namespaces[] as $ns
         | ($pods | map(select(.namespace == $ns))) as $here
         | ([$here[] | select(.hook | not) | .rest * .requests] | add // 0) as $r
         | ([$here[] | select(.hook | not) | .rest * .limits] | add // 0) as $l
         | ([$here[] | select(.hook | not) | .most * .requests] | add // 0) as $rm
-        | ($here | map(select(.surges)) | max_by(.requests) // {name: "none", requests: 0, limits: 0}) as $surge
+        # The largest surge pod for requests and for limits: not the same pod when one has a low request and a high limit.
+        | ($here | map(select(.surges))) as $surges
+        | ($surges | max_by(.requests) // {name: "none", requests: 0, limits: 0}) as $surge_r
+        | ($surges | max_by(.limits) // $surge_r | if .limits > $surge_r.limits then . else $surge_r end) as $surge_l
         | (if $ns == "newstore" then [$k6_requests, $k6_limits] else [0, 0] end) as $k6
-        | ($r + $surge.requests + $k6[0]) as $r_need
-        | ($l + $surge.limits + $k6[1]) as $l_need
-        | "\($ns): at rest \($r) / \($l) MiB; with one surge pod (\($surge.name))\(if $ns == "newstore" then " and the k6 Job" else "" end) \($r_need) / \($l_need)",
+        | ($r + $surge_r.requests + $k6[0]) as $r_need
+        | ($l + $surge_l.limits + $k6[1]) as $l_need
+        | "\($ns): at rest \($r) / \($l) MiB; with one surge pod (\(if $surge_r.name == $surge_l.name then $surge_r.name else "\($surge_r.name) for requests, \($surge_l.name) for limits" end))\(if $ns == "newstore" then " and the k6 Job" else "" end) \($r_need) / \($l_need)",
           (if $quotas[$ns] == null then "  \($ns) has no quota in the rendered charts"
            else
-             "  quota \($quotas[$ns].requests) / \($quotas[$ns].limits) MiB",
+             ($quotas[$ns].requests - $r) as $headroom
+             | "  quota \($quotas[$ns].requests) / \($quotas[$ns].limits) MiB; c. its headroom of requests \($headroom) MiB, the workers \($free) free at rest",
+             (if $headroom > $free then
+                "FAIL \($ns): the quota admits \($headroom) MiB of requests above its pods at rest (\($quotas[$ns].requests) less \($r)), more than the \($free) MiB free on the workers at rest"
+              else empty end),
              (if $r_need > $quotas[$ns].requests then "FAIL \($ns): \($r_need) MiB of requests needed, quota \($quotas[$ns].requests)" else empty end),
              (if $l_need > $quotas[$ns].limits then "FAIL \($ns): \($l_need) MiB of limits needed, quota \($quotas[$ns].limits)" else empty end),
              (if $rm > $quotas[$ns].requests then "  note: at its autoscalers'"'"' maximum \($ns) asks \($rm) MiB; the quota refuses \($rm - $quotas[$ns].requests) of it" else empty end)

@@ -47,7 +47,7 @@ The owner can change any of these in this plan's pull request; its walkthrough g
 `AGENTS.md` binds every step. From the design's Constraints, word for word where a value is named:
 
 - A service reads and writes only its own database; every event goes through the outbox; every consumer is idempotent through the inbox; a stream needs its own decision record; a new gateway route for a costly action names a rate limiter policy; metric tags are small fixed sets.
-- Compose and the cluster never run at the same time. Compose stays within about 12 GB. On the cluster the `newstore` namespace has a requests quota of 5,280 MiB with 4,256 MiB used at rest since Task A2 put Community's one copy there (5,120 with 4,000 before). **A quota, a bound or a threshold changes only with a measurement and the owner's word.**
+- Compose and the cluster never run at the same time. Compose stays within about 12 GB. On the cluster the `newstore` namespace has a requests quota of 5,120 MiB with 4,000 MiB used at rest since `media-worker`'s request went from 512 to 256 MiB on 2027-01-02 (ADR 0035); it was 5,280 with 4,256 from Task A2, which put Community's one copy there, until then, and 5,120 with 4,000 before. **A quota, a bound or a threshold changes only with a measurement and the owner's word.**
 - The four existing browser specs pass unchanged, and existing `data-testid`s stay (`web/ARCHITECTURE.md`, "The data-testid inventory").
 - The web app's first load stays under 500 kB; every new page is a lazy chunk.
 - Contracts only grow: a new field is never `required`; an enum member ships before the code that writes it; a new event type on a shared topic lands with its `AddIgnoredType` lines.

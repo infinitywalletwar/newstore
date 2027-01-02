@@ -7,6 +7,7 @@
 #   - k6 loses nothing.
 # It starts only when every autoscaler of newstore is at its minimum, and waits up to 7 minutes for that (below).
 # Then it prints the nodes' memory, so the log shows the room catalog's migration Job and its new pod start from.
+# When the rollback does not finish, it prints the samples, catalog's pods and newstore's last events before its FAIL.
 #
 # Usage: deploy/kind/check-rollback.sh   (the cluster up with --values load; CI's kind-smoke runs it right after
 #        check-policies.sh, which waits for the same minimum before its probes, so there this wait is over at once)
@@ -28,6 +29,19 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 selector=app.kubernetes.io/name=catalog,app.kubernetes.io/component=api
+
+# What a log needs when the rollback does not finish: the samples so far, catalog's pods with their nodes, and
+# newstore's last events, where a Pending pod's FailedScheduling is. Diagnostics only: it asserts nothing.
+show_the_stuck_rollback() {
+    kill "$poller" 2> /dev/null || true
+    poller=""
+    echo "== catalog's pods during the upgrade (each pod: its readiness path = ready or not)"
+    cat "$work/samples.txt" || true
+    echo "== catalog's pods now"
+    k -n newstore get pods -l "$selector" -o wide || true
+    echo "== newstore's last 40 events"
+    k -n newstore get events --sort-by=.lastTimestamp | tail -n 40 || true
+}
 
 # Catalog's migration Job (a pre-upgrade hook) and then its new pod each ask 256 MiB of requests on one worker and in
 # newstore's quota, the room the autoscalers' extra copies take and keep for their 300 s window. After another proof's
@@ -71,7 +85,12 @@ h upgrade catalog "$repo_root/deploy/helm/services/catalog" --namespace newstore
 echo "helm upgrade exited with $upgrade ($(since_load)):"
 cat "$work/upgrade.txt"
 [[ "$upgrade" != 0 ]] || fail "the upgrade with a broken readiness path succeeded"
-k -n newstore rollout status deploy/catalog --timeout=180s
+# In run 53350379484 the rollback never finished: the not-ready new pod stayed while the old ReplicaSet's third copy
+# was Pending, and the script ended here with no sample printed (ADR 0034, the note of 2027-01-02).
+if ! k -n newstore rollout status deploy/catalog --timeout=180s; then
+    show_the_stuck_rollback
+    fail "catalog's rollback did not finish within 180 s (the samples, the pods and the events are above)"
+fi
 kill "$poller" 2> /dev/null || true
 poller=""
 

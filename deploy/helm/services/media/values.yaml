@@ -44,8 +44,10 @@ workloads:
     service: false
     nodePort: 0
     replicas: 1
-    # A low request and a high limit, as the plan's exception for FFmpeg's bursts; the CPU limit is Compose's.
-    resources: { requests: { cpu: 200m, memory: 512Mi }, limits: { cpu: "4", memory: 1536Mi } }
+    # A low request and a high limit, as the plan's exception for FFmpeg's bursts; the CPU limit is Compose's. The request
+    # is 256 MiB, 512 until 2027-01-02: kubectl top read the worker at 82 to 145 MiB in CI, an encode peaked at 767 MiB
+    # in Compose (ADR 0020), and the workers need the room at rest (ADR 0034, the note of 2027-01-02).
+    resources: { requests: { cpu: 200m, memory: 256Mi }, limits: { cpu: "4", memory: 1536Mi } }
     config:
       Media__Role: Worker
       Messaging__BootstrapServers: "{{ .Values.env.kafkaBootstrapServers }}"
