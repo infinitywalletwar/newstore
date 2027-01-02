@@ -1,7 +1,9 @@
-import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query';
-import { useId } from 'react';
+import { useQueryClient, type InfiniteData, type UseInfiniteQueryResult } from '@tanstack/react-query';
+import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import type { CommentSort, CommentsPage } from '../../../api/models';
+import { api } from '../../../api/endpoints';
+import type { Comment, CommentSort, CommentsPage } from '../../../api/models';
+import { session, useSession } from '../../../auth/session';
 import { Button } from '../../../ui/Button';
 import { cx } from '../../../ui/cx';
 import { Select } from '../../../ui/Field';
@@ -9,13 +11,18 @@ import { InfoIcon } from '../../../ui/icons';
 import { Notice } from '../../../ui/Notice';
 import { Skeleton } from '../../../ui/Skeleton';
 import { EmptyState, ErrorState } from '../../../ui/States';
+import { commentCache } from './comment-cache';
+import { CommentForm } from './CommentForm';
 import { CommentItem, uniqueById } from './CommentItem';
 import { Replies } from './Replies';
 
 export interface CommentsTabProps {
+  videoId: string;
   sort: CommentSort;
   /** `queries.comments(videoId, sort)`, which the tabs read for their count. */
   comments: UseInfiniteQueryResult<InfiniteData<CommentsPage>>;
+  /** The video's own read has answered. Until then a failed list keeps its skeletons: the page may yet say "No such video.". */
+  videoLoaded: boolean;
 }
 
 /**
@@ -30,10 +37,15 @@ export interface CommentsTabProps {
  * Under "top" a comment's likes are part of Community's cursor. A comment on a page already read that loses likes
  * comes again on a later page, and the list shows it once (`uniqueById`). A comment on a page not yet read that gains
  * likes moves above the cursor and is skipped: the reader sees it after another sort or a reload.
+ *
+ * Over the list a signed-in viewer writes a comment; a signed-out one gets the sign-in in its place, which comes back
+ * to this address. Each write puts the server's answer into the cache (`commentCache`).
  */
-export function CommentsTab({ sort, comments }: CommentsTabProps) {
+export function CommentsTab({ videoId, sort, comments, videoLoaded }: CommentsTabProps) {
   const [params, setParams] = useSearchParams();
   const sortId = useId();
+  const client = useQueryClient();
+  const { ready, isSignedIn } = useSession();
   const latest = comments.data?.pages.at(-1);
   const items = uniqueById(comments.data?.pages);
 
@@ -48,7 +60,7 @@ export function CommentsTab({ sort, comments }: CommentsTabProps) {
     setParams(search, { replace: true, preventScrollReset: true });
   };
 
-  if (comments.isPending) {
+  if (comments.isPending || (!latest && !videoLoaded)) {
     return (
       <div role="status" aria-label="Loading comments" className="flex flex-col gap-6">
         {Array.from({ length: 3 }, (_, i) => (
@@ -83,11 +95,31 @@ export function CommentsTab({ sort, comments }: CommentsTabProps) {
       </p>
     );
   }
+  // Until the session has answered, neither the form nor its sign-in.
+  const write =
+    ready &&
+    (isSignedIn ? (
+      <CommentForm
+        kind="comment"
+        videoId={videoId}
+        label="Add a comment"
+        submitLabel="Comment"
+        send={(text) => api.comments.create(videoId, { text })}
+        sent={(comment) => commentCache.posted(client, comment)}
+      />
+    ) : (
+      <Button data-testid="sign-in-to-comment" onClick={() => session.signIn()}>
+        Sign in to comment
+      </Button>
+    ));
   if (items.length === 0 && !comments.hasNextPage) {
     return (
-      <div data-testid="comments-empty">
-        <EmptyState title="No comments yet." description="When viewers comment on this video, it shows here." />
-      </div>
+      <>
+        {write && <div className="mb-6">{write}</div>}
+        <div data-testid="comments-empty">
+          <EmptyState title="No comments yet." description="When viewers comment on this video, it shows here." />
+        </div>
+      </>
     );
   }
   return (
@@ -109,6 +141,7 @@ export function CommentsTab({ sort, comments }: CommentsTabProps) {
           </Select>
         </div>
       </div>
+      {write && <div className="mb-6">{write}</div>}
       <ul
         aria-busy={comments.isPlaceholderData || undefined}
         className={cx(
@@ -117,9 +150,7 @@ export function CommentsTab({ sort, comments }: CommentsTabProps) {
         )}
       >
         {items.map((comment) => (
-          <CommentItem key={comment.id} comment={comment} kind="comment">
-            {comment.replies > 0 && <Replies comment={comment} />}
-          </CommentItem>
+          <Thread key={comment.id} comment={comment} />
         ))}
       </ul>
       {comments.isFetchNextPageError ? (
@@ -151,5 +182,43 @@ export function CommentsTab({ sort, comments }: CommentsTabProps) {
         )
       )}
     </>
+  );
+}
+
+/**
+ * A top comment, its reply form and its replies. Reply opens the form and the replies with it, so the thread is read
+ * while the reply is written; a posted reply closes the form and shows at the end of what is read of the thread
+ * (`commentCache.posted`). Opening the thread after the post instead would read its first page again, without a reply
+ * that belongs on a later one.
+ */
+function Thread({ comment }: { comment: Comment }) {
+  const client = useQueryClient();
+  const [replying, setReplying] = useState(false);
+  const [open, setOpen] = useState(false);
+  return (
+    <CommentItem
+      comment={comment}
+      kind="comment"
+      onReply={() => {
+        setReplying(true);
+        setOpen(true);
+      }}
+    >
+      {replying && (
+        <CommentForm
+          kind="reply"
+          videoId={comment.videoId}
+          label={`Reply to ${comment.author.name}`}
+          submitLabel="Reply"
+          send={(text) => api.comments.create(comment.videoId, { text, parentId: comment.id })}
+          sent={async (reply) => {
+            await commentCache.posted(client, reply);
+            setReplying(false);
+          }}
+          onCancel={() => setReplying(false)}
+        />
+      )}
+      {comment.replies > 0 && <Replies comment={comment} open={open} setOpen={setOpen} />}
+    </CommentItem>
   );
 }

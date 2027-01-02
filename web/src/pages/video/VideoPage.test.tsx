@@ -868,4 +868,25 @@ describe('watch page', () => {
     expect(screen.getByTestId('comment')).toBeInTheDocument();
     expect(api.calls(COMMENTS)).toHaveLength(1);
   });
+
+  it('The_comments_notice_waits_for_the_video', async () => {
+    const api = fakeApi();
+    await signIn(api, false);
+    const held = api.hold('GET /api/videos/v1');
+    api.on('GET /api/videos/v1/editions', json([edition()]));
+    api.on(RELATED, json([]));
+    api.on(COMMENTS, problem(503));
+    const { queryClient } = renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' });
+
+    // The list failed while the video is still on its way, and the page may yet turn into "No such video.": no alert
+    // is shown or announced before the video says which page this is. The tab keeps its skeletons meanwhile.
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queries.comments('v1', 'top').queryKey)?.status).toBe('error'),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status', { name: 'Loading comments' })).toBeInTheDocument();
+
+    held.respond(json(video()));
+    expect(await screen.findByTestId('comments-error')).toHaveTextContent('Could not load the comments.');
+  });
 });

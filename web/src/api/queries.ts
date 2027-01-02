@@ -3,6 +3,9 @@ import { api } from './endpoints';
 import { VIDEO_IDS_MAX, type CommentSort, type VideoListParams } from './models';
 import { isProblem } from './problem';
 
+/** What the key of every order of a video's comments starts with: a write of a comment changes them all. */
+export const commentsKey = (videoId: string) => ['videos', 'detail', videoId, 'comments'] as const;
+
 /**
  * The cache key and the read of every GET, in one place. A page spreads one into `useQuery` and adds what is its own
  * (polling, `enabled`): `useQuery({ ...queries.order(id), refetchInterval: ... })`. To refresh after a write,
@@ -50,11 +53,12 @@ export const queries = {
     }),
   /**
    * A video's top comments in `sort`'s order (Community): pages from no cursor, following `nextCursor` until it is
-   * null. Each order is an entry of its own, and every call names its order: Community's default is not the page's.
+   * null. Each order is an entry of its own, under `commentsKey(videoId)`, and every call names its order: Community's
+   * default is not the page's.
    */
   comments: (videoId: string, sort: CommentSort) =>
     infiniteQueryOptions({
-      queryKey: ['videos', 'detail', videoId, 'comments', sort],
+      queryKey: [...commentsKey(videoId), sort],
       queryFn: ({ pageParam, signal }) => api.comments.list(videoId, { sort, cursor: pageParam }, signal),
       initialPageParam: null as string | null,
       getNextPageParam: (last) => last.nextCursor,

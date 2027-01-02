@@ -205,8 +205,15 @@ export function VideoPage() {
           <UpNext query={related} />
         </div>
         {/* By the address's id, not the video's answer, so the comments are read side by side with the video. Keyed
-            by it: the last video's comments must not stay on screen while the next one's load. */}
-        <VideoTabs key={id} videoId={id} className="mt-10 min-w-0 lg:col-start-1 lg:row-start-3" />
+            by it, with a prefix because `About` beside it has the bare id: the last video's comments must not stay on
+            screen while the next one's load. A failed list waits for the video before it says so: an address with no
+            video turns into "No such video." instead. */}
+        <VideoTabs
+          key={`tabs-${id}`}
+          videoId={id}
+          videoLoaded={video.data !== undefined}
+          className="mt-10 min-w-0 lg:col-start-1 lg:row-start-3"
+        />
       </div>
 
       <Dialog

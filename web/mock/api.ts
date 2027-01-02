@@ -1,4 +1,10 @@
-import { VIDEO_CATEGORIES, type DeliveryDetails, type Reaction, type SessionUser } from '../src/api/models.ts';
+import {
+  COMMENT_MAX_LENGTH,
+  VIDEO_CATEGORIES,
+  type DeliveryDetails,
+  type Reaction,
+  type SessionUser,
+} from '../src/api/models.ts';
 import { coverSvg } from './cover.ts';
 import {
   MOCK_USER_ID,
@@ -276,7 +282,7 @@ function ownEdition(world: World, id: string): MockEdition | MockResponse {
     ? problem(403, 'not-your-edition', 'This edition belongs to another creator.')
     : notFound('Edition not found.');
 }
-const isRefusal = (result: MockEdition | MockResponse): result is MockResponse => 'status' in result;
+const isRefusal = <T extends object>(result: T | MockResponse): result is MockResponse => 'status' in result;
 
 /** Community's 404 for a video it holds no public copy of. */
 const videoNotPublic = () => problem(404, 'video-not-public', 'This video is not public.');
@@ -320,14 +326,40 @@ function offsetOf(cursor: string | null, kind: string): number | null {
   return made === kind ? Number(offset) : null;
 }
 
-/** Community's page of `comments` from `from`, each with its count of replies, and the cursor of the next page. */
+/** A comment as Community answers it: with its count of replies and the visitor's like. */
+const shown = (world: World, c: MockComment) => ({
+  ...c,
+  replies: world.comments.filter((r) => r.parentId === c.id).length,
+  likedByMe: false,
+});
+
+/** Community's page of `comments` from `from`, each as it is shown, and the cursor of the next page. */
 function commentPage(world: World, comments: MockComment[], from: number, kind: string) {
-  const items = comments.slice(from, from + PAGE_SIZE).map((c) => ({
-    ...c,
-    replies: world.comments.filter((r) => r.parentId === c.id).length,
-    likedByMe: false,
-  }));
+  const items = comments.slice(from, from + PAGE_SIZE).map((c) => shown(world, c));
   return { items, nextCursor: from + PAGE_SIZE < comments.length ? `${kind}-${from + PAGE_SIZE}` : null };
+}
+
+const commentsOff = () => problem(409, 'comments-off', 'Comments are turned off for this video.');
+
+/** Community's rule for a comment's text: 1 to 2,000 characters once trimmed. The trimmed text, or the 400. */
+function commentText(body: unknown): string | MockResponse {
+  const { text } = (body ?? {}) as { text?: unknown };
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  return trimmed.length > 0 && trimmed.length <= COMMENT_MAX_LENGTH
+    ? trimmed
+    : validation({ text: [`text must be 1 to ${COMMENT_MAX_LENGTH} characters.`] });
+}
+
+/**
+ * A comment a call names by id, as Community finds it first: 404 when there is none or its video is not public, 409
+ * when the video's comments are off.
+ */
+function commentOf(world: World, id: string): MockComment | MockResponse {
+  const comment = world.comments.find((c) => c.id === id);
+  if (!comment || !catalogVideos(world).some((v) => v.id === comment.videoId)) {
+    return notFound('Comment not found.');
+  }
+  return world.commentsOff.has(comment.videoId) ? commentsOff() : comment;
 }
 
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
@@ -362,6 +394,22 @@ const list =
   (handler: Handler): Handler =>
   (request, params, world) =>
     request.flags.has('empty') ? json([]) : handler(request, params, world);
+
+const COMMENTS_PER_MINUTE = 10;
+/**
+ * `limited(handler)`: the gateway's `comment` limit (the plan's decision 17), 10 a minute per user, then its 429. It
+ * counts every call it lets through, whatever the service answers.
+ */
+const limited =
+  (handler: Handler): Handler =>
+  (request, params, world) => {
+    world.commentTimes = world.commentTimes.filter((time) => world.now() - time < 60_000);
+    if (world.commentTimes.length >= COMMENTS_PER_MINUTE) {
+      return problem(429, 'too-many-requests', 'Too many requests. Try again in a moment.');
+    }
+    world.commentTimes.push(world.now());
+    return handler(request, params, world);
+  };
 
 /**
  * Every endpoint the app calls, in the order src/api/endpoints.ts lists them. A route is `'METHOD /path/with/:params'`;
@@ -898,7 +946,7 @@ const ROUTES: [string, Handler][] = [
     ),
   ],
   // --- Community (Phase 8b): comments. Anyone may read them, 20 a page: top comments by `sort` (`newest` when absent,
-  // as Community's is), replies oldest first. ---
+  // as Community's is), replies oldest first. Writing needs a session; a new comment passes the gateway's limit. ---
   [
     'GET /api/videos/:id/comments',
     community((request, [id = ''], world) => {
@@ -923,10 +971,11 @@ const ROUTES: [string, Handler][] = [
   ],
   [
     'GET /api/comments/:id/replies',
-    community((request, [id], world) => {
+    community((request, [id = ''], world) => {
       const from = offsetOf(request.query.get('cursor'), 'next');
-      if (!world.comments.some((c) => c.id === id)) {
-        return notFound('Comment not found.');
+      const parent = commentOf(world, id);
+      if (isRefusal(parent)) {
+        return parent;
       }
       if (from === null) {
         return validation({ cursor: [NOT_OUR_CURSOR] });
@@ -934,6 +983,55 @@ const ROUTES: [string, Handler][] = [
       const replies = world.comments.filter((c) => c.parentId === id).sort((a, b) => newestFirst(b, a));
       return json(commentPage(world, replies, from, 'next'));
     }),
+  ],
+  // Validation first, then the video, then the parent. A reply to a reply goes under that reply's top comment.
+  [
+    'POST /api/videos/:id/comments',
+    signedIn(
+      limited(
+        community((request, [id = ''], world) => {
+          const text = commentText(request.body);
+          if (typeof text !== 'string') {
+            return text;
+          }
+          const video = catalogVideos(world).find((v) => v.id === id);
+          if (!video) {
+            return videoNotPublic();
+          }
+          if (world.commentsOff.has(id)) {
+            return commentsOff();
+          }
+          const { parentId } = (request.body ?? {}) as { parentId?: unknown };
+          const parent = world.comments.find((c) => c.id === parentId && c.videoId === id);
+          if (parentId != null && !parent) {
+            return notFound('Comment not found.');
+          }
+          // Community names the visitor by their channel, as Ada has one; a visitor without one by the profile's name.
+          const channel = request.flags.has('no-channel')
+            ? undefined
+            : world.channels.find((c) => c.id === world.myChannelId);
+          const comment: MockComment = {
+            id: `cm-new-${world.nextId++}`,
+            videoId: id,
+            parentId: parent ? (parent.parentId ?? parent.id) : null,
+            text,
+            author: {
+              id: MOCK_USER_ID,
+              name: channel?.name ?? 'Ada Buyer',
+              avatarPath: null,
+              channelSlug: channel?.slug ?? null,
+            },
+            byCreator: video.channel.id === world.myChannelId,
+            likes: 0,
+            pinned: false,
+            edited: false,
+            createdAt: new Date(world.now()).toISOString(),
+          };
+          world.comments.push(comment);
+          return json(shown(world, comment), 201);
+        }),
+      ),
+    ),
   ],
   // Anonymous allowed, always 202 with no body; a view of a video that is not public is dropped.
   [

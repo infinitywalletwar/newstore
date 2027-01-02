@@ -1,13 +1,19 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { replaceBrowserLocation } from '../../../api/browser-location';
 import type { Author, Comment, CommentsPage, RepliesPage } from '../../../api/models';
-import { fakeApi, json, problem } from '../../../test/fake-api';
+import { queries } from '../../../api/queries';
+import { session } from '../../../auth/session';
+import { fakeApi, json, problem, type FakeApi } from '../../../test/fake-api';
 import { renderPage } from '../../../test/render';
 import { VideoTabs } from '../VideoTabs';
 
 const COMMENTS = 'GET /api/videos/v1/comments';
 const REPLIES = 'GET /api/comments/c1/replies';
+const POST = 'POST /api/videos/v1/comments';
 const mira: Author = { id: 'u-mira', name: 'Mira', avatarPath: null, channelSlug: null };
+/** The signed-in viewer: `sub` in the session is `id` in the comments they wrote. */
+const ann: Author = { id: 'u-ann', name: 'Ann', avatarPath: null, channelSlug: null };
 const comment = (id: string, over: Partial<Comment> = {}): Comment => ({
   id,
   videoId: 'v1',
@@ -30,11 +36,27 @@ const page = (items: Comment[], nextCursor: string | null = null): CommentsPage 
   nextCursor,
 });
 
-/** The tabs of `/videos/v1` at `route`, as the watch page shows them under the description. */
-const open = (route = '/videos/v1') => renderPage(<VideoTabs videoId="v1" />, { path: '/videos/:id', route });
+/** The tabs of `/videos/v1` at `route`, as the watch page shows them under the description once the video is in. */
+const open = (route = '/videos/v1') =>
+  renderPage(<VideoTabs videoId="v1" videoLoaded />, { path: '/videos/:id', route });
+
+/** The session answered: Ann signed in, or nobody. Until it answers, neither the form nor its sign-in shows. */
+async function signIn(api: FakeApi, signedIn = true) {
+  api.on(
+    'GET /auth/user',
+    json(
+      signedIn
+        ? { isAuthenticated: true, sub: ann.id, name: ann.name, logoutUrl: '/auth/logout' }
+        : { isAuthenticated: false },
+    ),
+  );
+  await session.load();
+}
 
 /** The `data-comment-id` of every item with `testId`, in the page's order. */
 const ids = (testId: 'comment' | 'reply') => screen.queryAllByTestId(testId).map((item) => item.dataset['commentId']);
+const tab = (name: string) => screen.getAllByTestId('video-tab').find((t) => t.dataset['tab'] === name)!;
+const count = () => within(tab('comments')).getByTestId('comments-count');
 
 describe('comments tab', () => {
   it('Comments_show_their_author_and_the_creator_pin_and_edited_marks', async () => {
@@ -249,5 +271,212 @@ describe('comments tab', () => {
     for (const id of ['comment', 'comment-sort', 'comments-empty', 'load-more', 'comments-count']) {
       expect(screen.queryByTestId(id), id).toBeNull();
     }
+  });
+
+  it('The_tabs_keep_the_sort', async () => {
+    const api = fakeApi();
+    api.on(COMMENTS, json(page([comment('fresh')])));
+    const { user, router } = open('/videos/v1?sort=newest');
+    expect(await screen.findByText('Comment fresh')).toBeInTheDocument();
+
+    // Reviews and back again keeps the order the reader chose.
+    await user.click(tab('reviews'));
+    expect(await screen.findByText('Reviews are coming soon.')).toBeInTheDocument();
+    expect(new URLSearchParams(router.state.location.search).get('sort')).toBe('newest');
+    await user.click(tab('comments'));
+    expect(await screen.findByTestId('comment-sort')).toHaveValue('newest');
+    expect(router.state.location.search).toBe('?sort=newest');
+    expect(api.calls(COMMENTS).every((call) => call.search.get('sort') === 'newest')).toBe(true);
+  });
+
+  it('A_posted_comment_shows_first_and_the_count_grows', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json({ ...page([comment('c1'), comment('c2')]), total: 5 }));
+    // Community answers with the comment as it stored it: trimmed, with its id and its author.
+    api.on(POST, json(comment('new', { author: ann, text: 'First!' }), 201));
+    const { user } = open();
+
+    const text = await screen.findByTestId('comment-text');
+    // Community's rule, 2,000 characters, which the browser counts as .NET does (UTF-16 units).
+    expect(text).toHaveAttribute('maxlength', '2000');
+    expect(screen.getByTestId('comment-submit')).toBeDisabled();
+    await user.type(text, '  First!  ');
+    await user.click(screen.getByTestId('comment-submit'));
+
+    await waitFor(() => expect(ids('comment')).toEqual(['new', 'c1', 'c2']));
+    expect(api.calls(POST).map((call) => call.body)).toEqual([{ text: '  First!  ' }]);
+    expect(screen.getAllByTestId('comment')[0]).toHaveTextContent('First!');
+    expect(count()).toHaveTextContent('6');
+    expect(text).toHaveValue('');
+  });
+
+  it('A_read_on_its_way_does_not_undo_a_posted_comment', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    const before = page([comment('c1')]);
+    api.on(COMMENTS, json(before));
+    api.on(POST, json(comment('new', { author: ann, text: 'Fresh' }), 201));
+    const { user, queryClient } = open();
+    await user.type(await screen.findByTestId('comment-text'), 'Fresh');
+
+    // A read of the list that left before the post arrived: its answer does not have the new comment.
+    const stale = api.hold(COMMENTS);
+    void queryClient.invalidateQueries({ queryKey: queries.comments('v1', 'top').queryKey });
+    await stale.request;
+    await user.click(screen.getByTestId('comment-submit'));
+    await waitFor(() => expect(ids('comment')).toEqual(['new', 'c1']));
+
+    // That read was stopped when the comment went into the cache, so its answer cannot take it off the page.
+    stale.respond(json(before));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(ids('comment')).toEqual(['new', 'c1']);
+  });
+
+  it('A_reply_shows_under_its_parent', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json({ ...page([comment('c1', { replies: 2 })]), total: 3 }));
+    const reply = (id: string, over: Partial<Comment> = {}) =>
+      comment(id, { parentId: 'c1', text: `Reply ${id}`, ...over });
+    const mine = reply('mine', { author: ann, text: 'Me too' });
+    // The thread's first page does not have the new reply yet: it is on the next one.
+    api.on(REPLIES, (request) =>
+      json(
+        request.search.get('cursor') === 'after-r2'
+          ? { items: [mine], nextCursor: null }
+          : { items: [reply('r1'), reply('r2')], nextCursor: 'after-r2' },
+      ),
+    );
+    api.on(POST, json(mine, 201));
+    const { user } = open();
+
+    const parent = await screen.findByTestId('comment');
+    expect(screen.queryByTestId('reply-form')).toBeNull();
+    await user.click(within(parent).getByTestId('comment-reply'));
+    const form = within(parent).getByTestId('reply-form');
+    expect(within(form).getByTestId('reply-text')).toHaveFocus();
+    // Reply opens the thread too: it is read while the reply is written.
+    await waitFor(() => expect(ids('reply')).toEqual(['r1', 'r2']));
+    await user.type(within(form).getByTestId('reply-text'), 'Me too');
+    await user.click(within(form).getByTestId('reply-submit'));
+
+    // The reply shows at the end of what was read of the thread; the form closes and the counts grow.
+    await waitFor(() => expect(ids('reply')).toEqual(['r1', 'r2', 'mine']));
+    expect(api.calls(POST).map((call) => call.body)).toEqual([{ text: 'Me too', parentId: 'c1' }]);
+    expect(parent).toContainElement(screen.getAllByTestId('reply')[2]!);
+    const toggle = within(parent).getByTestId('replies-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAccessibleName('3 replies');
+    expect(screen.queryByTestId('reply-form')).toBeNull();
+    expect(count()).toHaveTextContent('4');
+
+    // The next page of the thread has it too: it shows once.
+    await user.click(screen.getByTestId('replies-more'));
+    await waitFor(() => expect(screen.queryByTestId('replies-more')).toBeNull());
+    expect(ids('reply')).toEqual(['r1', 'r2', 'mine']);
+  });
+
+  it('A_signed_out_click_starts_the_sign_in_and_comes_back', async () => {
+    const location = replaceBrowserLocation({
+      origin: 'http://localhost',
+      pathname: '/videos/v1',
+      search: '?sort=newest',
+      href: '',
+    });
+    const api = fakeApi();
+    await signIn(api, false);
+    api.on(COMMENTS, json(page([comment('c1')])));
+    const { user } = open('/videos/v1?sort=newest');
+
+    // The form's place offers the sign-in, which comes back to this address.
+    await user.click(await screen.findByTestId('sign-in-to-comment'));
+    expect(location.href).toBe('/auth/login?returnUrl=%2Fvideos%2Fv1%3Fsort%3Dnewest');
+    expect(screen.queryByTestId('comment-form')).toBeNull();
+
+    // So does Reply, as 8a's like and Subscribe do.
+    location.href = '';
+    await user.click(screen.getByTestId('comment-reply'));
+    expect(location.href).toBe('/auth/login?returnUrl=%2Fvideos%2Fv1%3Fsort%3Dnewest');
+    expect(screen.queryByTestId('reply-form')).toBeNull();
+    expect(api.calls(POST)).toHaveLength(0);
+  });
+
+  it('A_409_turns_the_tab_off_and_a_429_shows_at_the_form', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1')])));
+    // The gateway's answer to the 11th comment in a minute (src/Gateway/Auth/Problems.cs).
+    api.on(
+      POST,
+      problem(429, {
+        type: 'urn:newstore:problem:too-many-requests',
+        title: 'Too many requests. Try again in a moment.',
+      }),
+    );
+    const { user } = open();
+
+    const text = await screen.findByTestId('comment-text');
+    await user.type(text, 'Eleventh');
+    await user.click(screen.getByTestId('comment-submit'));
+
+    // The problem's title at the form; the draft stays, to be sent again, and the list is as it was.
+    expect(await screen.findByTestId('comment-form-error')).toHaveTextContent(
+      'Too many requests. Try again in a moment.',
+    );
+    expect(screen.getByTestId('comment-form')).toContainElement(screen.getByTestId('comment-form-error'));
+    expect(text).toHaveValue('Eleventh');
+    expect(ids('comment')).toEqual(['c1']);
+
+    // The creator turned comments off meanwhile: the whole tab says so.
+    api.on(
+      POST,
+      problem(409, { type: 'urn:newstore:problem:comments-off', title: 'Comments are turned off for this video.' }),
+    );
+    await user.click(screen.getByTestId('comment-submit'));
+    expect(await screen.findByTestId('comments-off')).toBeInTheDocument();
+    for (const id of ['comment-form', 'comment', 'comment-sort', 'comments-count', 'comment-form-error']) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
+  });
+
+  it('A_text_the_server_refuses_shows_its_message_at_the_form', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([])));
+    api.on(
+      POST,
+      problem(400, {
+        type: 'urn:newstore:problem:validation',
+        title: 'One or more validation errors occurred.',
+        errors: { text: ['text must be 1 to 2000 characters.'] },
+      }),
+    );
+    const { user } = open();
+
+    // An empty list still has the form: the first comment is written here.
+    expect(await screen.findByTestId('comments-empty')).toBeInTheDocument();
+    const text = screen.getByTestId('comment-text');
+    await user.type(text, 'x');
+    await user.click(screen.getByTestId('comment-submit'));
+
+    // The field's own message, tied to the field.
+    const error = await screen.findByTestId('comment-form-error');
+    expect(error).toHaveTextContent('text must be 1 to 2000 characters.');
+    expect(text).toHaveAttribute('aria-invalid', 'true');
+    expect(text).toHaveAccessibleDescription('text must be 1 to 2000 characters.');
+  });
+
+  it('Replies_answering_409_turn_the_tab_off', async () => {
+    const api = fakeApi();
+    api.on(COMMENTS, json(page([comment('c1', { replies: 3 })])));
+    api.on(REPLIES, problem(409, { type: 'urn:newstore:problem:comments-off', title: 'Comments are turned off.' }));
+    const { user } = open();
+
+    await user.click(await screen.findByTestId('replies-toggle'));
+
+    // Any call's 409 `comments-off` turns the tab off, a read's too (the plan's B2).
+    expect(await screen.findByTestId('comments-off')).toBeInTheDocument();
+    expect(screen.queryByTestId('comment')).toBeNull();
   });
 });

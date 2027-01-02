@@ -19,10 +19,20 @@ const TABS = [
  * `?sort=newest`, none for "top".
  *
  * The comments are read under either tab, because the Comments tab's label carries their `total`. Their last answer
- * stays on screen while another order loads. Both links keep the scroll where it is: the tabs are in the middle of the
- * page, and React Router's `ScrollRestoration` (in the shell) would otherwise scroll a new address to the top.
+ * stays on screen while another order loads. Both links keep the order and the scroll where they are: the tabs are in
+ * the middle of the page, and React Router's `ScrollRestoration` (in the shell) would otherwise scroll a new address
+ * to the top.
  */
-export function VideoTabs({ videoId, className }: { videoId: string; className?: string }) {
+export function VideoTabs({
+  videoId,
+  videoLoaded,
+  className,
+}: {
+  videoId: string;
+  /** The video's own read has answered (`CommentsTab`). */
+  videoLoaded: boolean;
+  className?: string;
+}) {
   const [params] = useSearchParams();
   const current = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'comments';
   const sort: CommentSort = params.get('sort') === 'newest' ? 'newest' : 'top';
@@ -30,6 +40,16 @@ export function VideoTabs({ videoId, className }: { videoId: string; className?:
   // The latest page has Community's latest count. With comments off there is nothing to count.
   const latest = comments.data?.pages.at(-1);
   const total = latest?.commentsEnabled ? latest.total : undefined;
+  /** The address of a tab: this one's `tab`, and whatever else the address holds (`sort`). */
+  const addressOf = (tab: (typeof TABS)[number]['id']) => {
+    const search = new URLSearchParams(params);
+    if (tab === 'comments') {
+      search.delete('tab');
+    } else {
+      search.set('tab', tab);
+    }
+    return search.size > 0 ? `/videos/${videoId}?${search}` : `/videos/${videoId}`;
+  };
 
   return (
     <div className={className}>
@@ -39,7 +59,7 @@ export function VideoTabs({ videoId, className }: { videoId: string; className?:
           {TABS.map((tab) => (
             <Link
               key={tab.id}
-              to={tab.id === 'comments' ? `/videos/${videoId}` : `/videos/${videoId}?tab=${tab.id}`}
+              to={addressOf(tab.id)}
               preventScrollReset
               data-testid="video-tab"
               data-tab={tab.id}
@@ -61,7 +81,11 @@ export function VideoTabs({ videoId, className }: { videoId: string; className?:
           ))}
         </nav>
       </div>
-      {current === 'comments' ? <CommentsTab sort={sort} comments={comments} /> : <ReviewsTab />}
+      {current === 'comments' ? (
+        <CommentsTab videoId={videoId} sort={sort} comments={comments} videoLoaded={videoLoaded} />
+      ) : (
+        <ReviewsTab />
+      )}
     </div>
   );
 }

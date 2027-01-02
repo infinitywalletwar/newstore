@@ -2,6 +2,7 @@ import { http } from './http';
 import type {
   ChannelChange,
   ChannelPage,
+  Comment,
   CommentSort,
   CommentsPage,
   CreatorEdition,
@@ -18,6 +19,7 @@ import type {
   MyVideo,
   MyVideoDetails,
   NewChannel,
+  NewComment,
   NewEdition,
   OpenedChannel,
   Order,
@@ -107,6 +109,8 @@ export const api = {
       http.get<RepliesPage>(`/api/comments/${commentId}/replies${queryString({ cursor: cursor ?? undefined })}`, {
         signal,
       }),
+    /** 201 with the comment as stored. 404 `video-not-public`, or `not-found` for a parent that is gone; 409 `comments-off`. */
+    create: (videoId: string, comment: NewComment) => http.post<Comment>(`/api/videos/${videoId}/comments`, comment),
   },
   /** Inventory's writes to an edition. Its creator reads them in `me.editions`; a buyer in `videos.editions`, Catalog's copy. */
   editions: {
