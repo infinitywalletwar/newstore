@@ -313,13 +313,13 @@ Issues #359 and #360: for each, `Closes` once its Community parts have merged, e
 - **Produces, the switch (B3):** `PATCH /videos/{id}` takes an optional `"commentsEnabled"` (a boolean; alone it is a valid request), writes it in the same `UPDATE` that adds 1 to `version`, and its snapshot carries it (`Snapshots/CatalogSnapshots.cs:38` reads the row). `GET /me/videos/{id}` and the `PATCH`'s answer gain `"commentsEnabled"`. Nothing in 8b's web calls it: the studio's switch is 8c's.
 - **Produces, the sort (B4):** `sort=rating` on `GET /videos`: only videos with at least one review; the average descending, then `rating_count`, then `video_id`. The 400's message names all four sorts.
 
-- [ ] **Step 1: Failing tests, then the field**
+- [x] **Step 1: Failing tests, then the field**
 
 `VideoEditTests`: `Turning_comments_off_is_a_valid_edit_on_its_own`; `My_video_says_whether_comments_are_on`; `Another_creator_cannot_turn_my_comments_off` (403 `not-your-video`, unchanged). `SnapshotTests`: `Turning_comments_off_enqueues_the_next_version_that_says_so`.
 
 Implement. Commit: `feat(catalog): a creator turns comments on and off for a video`.
 
-- [ ] **Step 2: The first test is the sort at 100,000 videos**
+- [x] **Step 2: The first test is the sort at 100,000 videos**
 
 `RatingSortTests.Sorting_by_rating_does_not_sort_every_stats_row_at_100_000_videos`, built as `PopularSortTests` is by then, on A10's helpers `QueryPlans` and `CatalogRows` (today `tests/Catalog.Tests/PopularSortTests.cs:26-103`): 100,000 published videos with stats, 60,000 of them reviewed; `EXPLAIN (ANALYZE, FORMAT JSON)` of the page query. First run it with no new index and copy the plan and its time into the pull request. The assertion: no `Sort` node, and fewer stats rows read than there are. Which index serves the order is the implementer's, an expression index first: a stored generated column "will cause the entire table and its indexes to be rewritten" ([ALTER TABLE](https://www.postgresql.org/docs/18/sql-altertable.html)). If none does, **stop** with both plans: the design names no fallback, so the next step is the owner's.
 
@@ -327,7 +327,7 @@ In `StatsTests`: `Rating_orders_by_the_average_then_the_count_then_the_id`; `Rat
 
 Commit: `feat(catalog): the rating order, served from an index`.
 
-- [ ] **Step 3: Pull request**
+- [x] **Step 3: Pull request**
 
 Walkthrough: a sequence diagram from the `PATCH` through the snapshot to Community's 409, with how long the old state can still accept a comment; the two plans; and the raw average's flaw. Interview questions: "A setting lives in one service and is enforced in another. How stale can it be?"; "One review of 5 stars outranks a thousand averaging 4.9. What would you rank by instead?"
 

@@ -87,6 +87,15 @@ public static class VideoQueries
             // index ix_video_stats_popular hands the rows over in this order and the page stops after its last row (PopularSortTests).
             VideoSort.Popular => rows.Where(r => r.Stats != null)
                 .OrderByDescending(r => r.Stats!.ViewsLast7Days).ThenByDescending(r => r.Stats!.VideoId),
+            // A video nobody has reviewed has no average and is not listed. The partial index ix_video_stats_rating is built on the
+            // average as EF writes it (rating_sum::double precision / rating_count::double precision) and on rows with
+            // rating_count > 0, and hands the rows over in this order while the keys stay as they are (RatingSortTests). The
+            // planner uses a partial index only when it sees, while planning, that the WHERE implies rating_count > 0. EF sends
+            // this literal as a literal, so that holds under any plan. A variable would be a parameter, whose value a custom plan
+            // sees and a generic plan (a prepared statement reused) does not, so keep the literal.
+            VideoSort.Rating => rows.Where(r => r.Stats != null && r.Stats.RatingCount > 0)
+                .OrderByDescending(r => (double)r.Stats!.RatingSum / r.Stats!.RatingCount)
+                .ThenByDescending(r => r.Stats!.RatingCount).ThenByDescending(r => r.Stats!.VideoId),
             VideoSort.Default when search is not null => rows
                 .OrderByDescending(r => r.Video.SearchVector.Rank(EF.Functions.WebSearchToTsQuery("simple", search)))
                 .ThenByDescending(r => r.Video.PublishedAt).ThenBy(r => r.Video.Id),
@@ -282,11 +291,12 @@ public static class VideoQueries
                              v.DurationSeconds,
                              ThumbnailUrl = v.ThumbnailPath == null ? null : mediaBaseUrl + "/" + v.ThumbnailPath,
                              PlaybackUrl = v.PlaylistPath == null ? null : mediaBaseUrl + "/" + v.PlaylistPath,
+                             v.CommentsEnabled,
                          }).FirstOrDefaultAsync(ct);
         return row is null
             ? null
             : new MyVideoDetails(row.Id, row.Title, row.Description, row.Status.ToString(), row.CreatedAt, row.PublishedAt,
-                row.DurationSeconds, row.ThumbnailUrl, row.PlaybackUrl);
+                row.DurationSeconds, row.ThumbnailUrl, row.PlaybackUrl, row.CommentsEnabled);
     }
 
     /// <summary>
