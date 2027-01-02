@@ -23,6 +23,7 @@ import {
   videoDetails,
   videoSummary,
   type CatalogVideo,
+  type MockComment,
   type MockEdition,
   type MockOrder,
   type World,
@@ -298,6 +299,35 @@ function react(world: World, videoId: string, value: Reaction | null): MockRespo
     world.reactions.delete(videoId);
   }
   return { status: 204 };
+}
+
+const NOT_OUR_CURSOR = 'cursor is not one this service made.';
+const newestFirst = (a: MockComment, b: MockComment) =>
+  b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
+/** Community's "top": the pinned comment, then the most liked, then the newest. */
+const topFirst = (a: MockComment, b: MockComment) =>
+  Number(b.pinned) - Number(a.pinned) || b.likes - a.likes || newestFirst(a, b);
+
+/**
+ * The offset in a cursor the mock made, `<kind>-<n>` (Community's cursors are opaque keysets; an offset is enough
+ * here). 0 without one, null for one it did not make or made for another kind, as a `top` cursor sent with `newest`.
+ */
+function offsetOf(cursor: string | null, kind: string): number | null {
+  if (cursor === null) {
+    return 0;
+  }
+  const [, made, offset] = /^(\w+)-(\d+)$/.exec(cursor) ?? [];
+  return made === kind ? Number(offset) : null;
+}
+
+/** Community's page of `comments` from `from`, each with its count of replies, and the cursor of the next page. */
+function commentPage(world: World, comments: MockComment[], from: number, kind: string) {
+  const items = comments.slice(from, from + PAGE_SIZE).map((c) => ({
+    ...c,
+    replies: world.comments.filter((r) => r.parentId === c.id).length,
+    likedByMe: false,
+  }));
+  return { items, nextCursor: from + PAGE_SIZE < comments.length ? `${kind}-${from + PAGE_SIZE}` : null };
 }
 
 const redirect = (location: string, flags?: Flag[]): MockResponse => ({
@@ -866,6 +896,44 @@ const ROUTES: [string, Handler][] = [
         return json({ items, nextCursor: from + limit < ids.length ? `next-${from + limit}` : null });
       }),
     ),
+  ],
+  // --- Community (Phase 8b): comments. Anyone may read them, 20 a page: top comments by `sort` (`newest` when absent,
+  // as Community's is), replies oldest first. ---
+  [
+    'GET /api/videos/:id/comments',
+    community((request, [id = ''], world) => {
+      if (!catalogVideos(world).some((v) => v.id === id)) {
+        return videoNotPublic();
+      }
+      const sort = request.query.get('sort') ?? 'newest';
+      if (sort !== 'top' && sort !== 'newest') {
+        return validation({ sort: ['sort must be top or newest.'] });
+      }
+      const from = offsetOf(request.query.get('cursor'), sort);
+      if (from === null) {
+        return validation({ cursor: [NOT_OUR_CURSOR] });
+      }
+      if (world.commentsOff.has(id)) {
+        return json({ commentsEnabled: false, total: 0, items: [], nextCursor: null });
+      }
+      const visible = request.flags.has('empty') ? [] : world.comments.filter((c) => c.videoId === id);
+      const top = visible.filter((c) => c.parentId === null).sort(sort === 'top' ? topFirst : newestFirst);
+      return json({ commentsEnabled: true, total: visible.length, ...commentPage(world, top, from, sort) });
+    }),
+  ],
+  [
+    'GET /api/comments/:id/replies',
+    community((request, [id], world) => {
+      const from = offsetOf(request.query.get('cursor'), 'next');
+      if (!world.comments.some((c) => c.id === id)) {
+        return notFound('Comment not found.');
+      }
+      if (from === null) {
+        return validation({ cursor: [NOT_OUR_CURSOR] });
+      }
+      const replies = world.comments.filter((c) => c.parentId === id).sort((a, b) => newestFirst(b, a));
+      return json(commentPage(world, replies, from, 'next'));
+    }),
   ],
   // Anonymous allowed, always 202 with no body; a view of a video that is not public is dropped.
   [

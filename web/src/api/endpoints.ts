@@ -2,6 +2,8 @@ import { http } from './http';
 import type {
   ChannelChange,
   ChannelPage,
+  CommentSort,
+  CommentsPage,
   CreatorEdition,
   DeliveryDetails,
   DownloadLink,
@@ -21,6 +23,7 @@ import type {
   Order,
   PagedResult,
   Reaction,
+  RepliesPage,
   ShipmentDetails,
   ShipmentSummary,
   UploadState,
@@ -91,6 +94,19 @@ export const api = {
     subscribe: (channelId: string) => http.put(`/api/channels/${channelId}/subscription`),
     /** Stops following it; 204 also when I did not (Community). */
     unsubscribe: (channelId: string) => http.delete(`/api/channels/${channelId}/subscription`),
+  },
+  /** Community's comments. The reads are anonymous; start without a cursor and pass each `nextCursor` until null. */
+  comments: {
+    /** One page of a video's top comments. `sort` is always sent: without it Community answers `newest`. 404 `video-not-public`. */
+    list: (videoId: string, { sort, cursor }: { sort: CommentSort; cursor: string | null }, signal?: Signal) =>
+      http.get<CommentsPage>(`/api/videos/${videoId}/comments${queryString({ sort, cursor: cursor ?? undefined })}`, {
+        signal,
+      }),
+    /** One page of a top comment's replies, oldest first. 404 `not-found`, 409 `comments-off`. */
+    replies: (commentId: string, { cursor }: { cursor: string | null }, signal?: Signal) =>
+      http.get<RepliesPage>(`/api/comments/${commentId}/replies${queryString({ cursor: cursor ?? undefined })}`, {
+        signal,
+      }),
   },
   /** Inventory's writes to an edition. Its creator reads them in `me.editions`; a buyer in `videos.editions`, Catalog's copy. */
   editions: {

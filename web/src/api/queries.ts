@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, queryOptions, type QueryKey } from '@tanstack/react-query';
 import { api } from './endpoints';
-import { VIDEO_IDS_MAX, type VideoListParams } from './models';
+import { VIDEO_IDS_MAX, type CommentSort, type VideoListParams } from './models';
 import { isProblem } from './problem';
 
 /**
@@ -47,6 +47,25 @@ export const queries = {
     queryOptions({
       queryKey: ['videos', 'detail', videoId, 'editions'],
       queryFn: ({ signal }) => api.videos.editions(videoId, signal),
+    }),
+  /**
+   * A video's top comments in `sort`'s order (Community): pages from no cursor, following `nextCursor` until it is
+   * null. Each order is an entry of its own, and every call names its order: Community's default is not the page's.
+   */
+  comments: (videoId: string, sort: CommentSort) =>
+    infiniteQueryOptions({
+      queryKey: ['videos', 'detail', videoId, 'comments', sort],
+      queryFn: ({ pageParam, signal }) => api.comments.list(videoId, { sort, cursor: pageParam }, signal),
+      initialPageParam: null as string | null,
+      getNextPageParam: (last) => last.nextCursor,
+    }),
+  /** A top comment's replies, oldest first, page by page as `comments`. */
+  replies: (commentId: string) =>
+    infiniteQueryOptions({
+      queryKey: ['comments', commentId, 'replies'],
+      queryFn: ({ pageParam, signal }) => api.comments.replies(commentId, { cursor: pageParam }, signal),
+      initialPageParam: null as string | null,
+      getNextPageParam: (last) => last.nextCursor,
     }),
   editionCopies: (id: string) =>
     queryOptions({ queryKey: ['editions', id, 'copies'], queryFn: ({ signal }) => api.editions.copies(id, signal) }),

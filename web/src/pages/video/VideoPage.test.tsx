@@ -2,7 +2,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { replaceBrowserLocation } from '../../api/browser-location';
-import type { Edition, Order, VideoDetails, VideoSummary } from '../../api/models';
+import type { Comment, CommentsPage, Edition, Order, VideoDetails, VideoSummary } from '../../api/models';
 import { queries } from '../../api/queries';
 import { CARD_DEFAULTS, VIDEO_DEFAULTS } from '../../test/card-defaults';
 import { session } from '../../auth/session';
@@ -83,7 +83,31 @@ const RELATED = 'GET /api/videos/v1/related';
 const REACTION = 'PUT /api/videos/v1/reaction';
 const SUBSCRIPTION = 'PUT /api/channels/c1/subscription';
 const VIEWS = 'POST /api/videos/v1/views';
+const COMMENTS = 'GET /api/videos/v1/comments';
 const noChannel = () => problem(404, { type: 'urn:newstore:problem:no-channel', title: 'You have no channel.' });
+/** Community's only page of v1's comments: `items` and no next page. */
+const comments = (items: Comment[] = [], over: Partial<CommentsPage> = {}): CommentsPage => ({
+  commentsEnabled: true,
+  total: items.length,
+  items,
+  nextCursor: null,
+  ...over,
+});
+const remark: Comment = {
+  id: 'cm1',
+  videoId: 'v1',
+  parentId: null,
+  text: 'The crust at 3:10!',
+  author: { id: 'u2', name: 'Mira', avatarPath: null, channelSlug: null },
+  byCreator: false,
+  likes: 2,
+  replies: 0,
+  pinned: false,
+  edited: false,
+  createdAt: '2026-01-02T00:00:00Z',
+  likedByMe: false,
+};
+const tab = (name: string) => screen.getAllByTestId('video-tab').find((t) => t.dataset['tab'] === name)!;
 
 async function signIn(api: FakeApi, signedIn: boolean) {
   api.on('GET /auth/user', json(signedIn ? ann : { isAuthenticated: false }));
@@ -91,23 +115,28 @@ async function signIn(api: FakeApi, signedIn: boolean) {
 }
 
 /**
- * Opens `/videos/v1` with the session already answered, unless `session` is 'loading'. Community's `/me` answers "no
- * reaction, not subscribed", "Up next" is empty and the viewer has no channel, unless the test says otherwise.
+ * Opens `/videos/v1` (or `route`) with the session already answered, unless `session` is 'loading'. Community's `/me`
+ * answers "no reaction, not subscribed", "Up next" is empty, the viewer has no channel and the video no comments,
+ * unless the test says otherwise.
  */
 async function open({
   session: who = 'signed-in',
+  route = '/videos/v1',
   editions = [edition()],
   details = video(),
   me = json({ reaction: null, subscribed: false }),
   related = json([]),
   myChannel = noChannel(),
+  comments: commentsAnswer = json(comments()),
 }: {
   session?: 'signed-in' | 'signed-out' | 'loading';
+  route?: string;
   editions?: Edition[];
   details?: VideoDetails;
   me?: Response;
   related?: Response;
   myChannel?: Response;
+  comments?: Response;
 } = {}) {
   const api = fakeApi();
   if (who !== 'loading') {
@@ -118,7 +147,8 @@ async function open({
   api.on(ME, me);
   api.on(RELATED, related);
   api.on('GET /api/me/channel', myChannel);
-  return { api, ...renderPage(<VideoPage />, { path: '/videos/:id', route: '/videos/v1' }) };
+  api.on(COMMENTS, commentsAnswer);
+  return { api, ...renderPage(<VideoPage />, { path: '/videos/:id', route }) };
 }
 
 /** A social control, once it can be used: the session and Community's `/me` have answered. */
@@ -746,5 +776,74 @@ describe('watch page', () => {
     await user.click(await screen.findByTestId('buy'));
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/orders/o1'));
+  });
+
+  it('Tabs_switch_and_live_in_the_address', async () => {
+    const { api, user, router } = await open({
+      route: '/videos/v1?tab=reviews',
+      comments: json(comments([remark], { total: 1234 })),
+    });
+
+    // A shared or reloaded address opens its tab. The tabs come after the description and, in the tree (a phone's
+    // order, one column), after the editions with Buy too: jsdom has no layout, so the order is what can be read.
+    expect(await screen.findByText('Reviews are coming soon.')).toBeInTheDocument();
+    const tabs = screen.getAllByTestId('video-tab');
+    expect(tabs.map((t) => t.dataset['tab'])).toEqual(['comments', 'reviews']);
+    expect(screen.getByText('Bread').compareDocumentPosition(tabs[0]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const buy = await screen.findByTestId('buy');
+    expect(buy.compareDocumentPosition(tabs[0]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(tab('reviews')).toHaveAttribute('aria-current', 'true');
+    expect(tab('comments')).not.toHaveAttribute('aria-current');
+    expect(screen.queryByTestId('comment')).toBeNull();
+    // The Comments tab's label carries the list's total, under the other tab too.
+    await waitFor(() => expect(within(tab('comments')).getByTestId('comments-count')).toHaveTextContent('1.2K'));
+
+    await user.click(tab('comments'));
+    expect(await screen.findByTestId('comment')).toHaveTextContent('The crust at 3:10!');
+    expect(router.state.location.search).toBe('');
+    expect(tab('comments')).toHaveAttribute('aria-current', 'true');
+    expect(tab('reviews')).toHaveAttribute('href', '/videos/v1?tab=reviews');
+
+    // Each tab is an entry in the history: Back returns to the reviews. An unknown tab is Comments.
+    await router.navigate(-1);
+    expect(await screen.findByText('Reviews are coming soon.')).toBeInTheDocument();
+    await router.navigate('/videos/v1?tab=playlists');
+    expect(await screen.findByTestId('comment')).toBeInTheDocument();
+    expect(tab('comments')).toHaveAttribute('aria-current', 'true');
+    // One read of the list served both tabs.
+    expect(api.calls(COMMENTS)).toHaveLength(1);
+  });
+
+  it('Community_down_shows_a_notice_in_the_tab_and_keeps_the_page', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
+    const { api, user } = await open({
+      details: video({ playbackUrl: 'http://x/master.m3u8' }),
+      me: problem(503),
+      related: problem(503),
+      comments: problem(503),
+    });
+
+    const notice = await screen.findByTestId('comments-error');
+    // The notice is the only alert: the player, the video and buying go on, and the tabs stay, without a count.
+    expect(screen.getByRole('alert')).toBe(within(notice).getByRole('alert'));
+    expect(screen.getByTestId('player')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Sourdough' })).toBeInTheDocument();
+    expect(await screen.findByTestId('buy')).toBeEnabled();
+    expect(screen.getAllByTestId('video-tab')).toHaveLength(2);
+    expect(screen.queryByTestId('comments-count')).toBeNull();
+
+    api.on(COMMENTS, json(comments([remark])));
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByTestId('comment')).toHaveTextContent('The crust at 3:10!');
+    expect(screen.queryByTestId('comments-error')).toBeNull();
+  });
+
+  it('A_signed_out_reader_sees_the_comments', async () => {
+    const { api } = await open({ session: 'signed-out', comments: json(comments([remark])) });
+
+    expect(await screen.findByTestId('comment')).toHaveTextContent('The crust at 3:10!');
+    expect(api.calls(COMMENTS)[0]?.search.get('sort')).toBe('top');
+    // Reading needs no session, and a signed-out viewer's own state is never asked for.
+    expect(api.calls(ME)).toHaveLength(0);
   });
 });
