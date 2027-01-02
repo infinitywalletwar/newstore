@@ -38,8 +38,9 @@ public static class CommentQueries
 
     /// <summary>
     /// Up to <paramref name="take"/> of a top comment's replies that are not deleted, oldest first by <c>(created_at, id)</c>,
-    /// after <paramref name="after"/>, or from the oldest when it is null. The parent is not checked here: its endpoint answers
-    /// 404 for a deleted one first, so the replies hidden with it are never listed.
+    /// after <paramref name="after"/>, or from the oldest when it is null. The parent is not checked here: its endpoint reads it
+    /// first, in a statement of its own, and answers 404 for a deleted one. So a delete that commits between the two statements
+    /// lets this one page of hidden replies through; the next read answers 404.
     /// </summary>
     public static IQueryable<Comment> RepliesPage(CommunityDbContext db, Guid parentId, CommentCursor? after, int take)
     {

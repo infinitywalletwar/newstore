@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-using System.Buffers.Text;
 using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -310,18 +308,9 @@ public sealed partial class CommentListTests(CommunityAppFactory factory) : ICla
         using var client = factory.CreateClient();
         var top = await client.CommentAsync(Viewer.New(), video, "A question");
         var (videoId, topId) = (video.ToString(), top.Id.ToString());
-        // Text that is not a cursor; the feed's cursor, laid out alike with its own format byte; and bytes laid out as a comment
-        // cursor but holding what it never writes: a time outside DateTimeOffset's range would throw when read, a 500.
-        string[] foreignCursors =
-        [
-            "made-up",
-            new FeedCursor(s_start, Guid.NewGuid()).Encode(),
-            RawCursor(ticks: -1),
-            RawCursor(ticks: DateTimeOffset.MaxValue.UtcTicks + 1),
-            RawCursor(ticks: 0, extraBytes: 1),
-        ];
-
-        foreach (var cursor in foreignCursors)
+        // Text that is not a cursor, and base64url too short to be one. FeedCursor's parser reads both lists' cursors, and
+        // FeedTests.A_cursor_that_is_not_ours_is_a_validation_problem sends it every malformed layout.
+        foreach (var cursor in new[] { "made-up", "AAAA" })
         {
             await AssertRefusedAsync(client.GetCommentsAsync(videoId, cursor: cursor), "cursor");
             await AssertRefusedAsync(client.GetRepliesAsync(topId, cursor), "cursor");
@@ -340,9 +329,22 @@ public sealed partial class CommentListTests(CommunityAppFactory factory) : ICla
         await AssertRefusedAsync(client.GetCommentsAsync(Guid.NewGuid().ToString(), limit: "51"), "limit");
         await AssertRefusedAsync(client.GetRepliesAsync(Guid.NewGuid().ToString(), limit: "51"), "limit");
 
-        // A limit of 50 and sort=newest are ours.
-        using var ours = await client.GetCommentsAsync(videoId, sort: "newest", limit: "50");
+        // A limit of 50, sort=newest and any cursor this service made are ours: the feed's reads as a place in time.
+        using var ours = await client.GetCommentsAsync(
+            videoId, sort: "newest", cursor: new FeedCursor(s_start, Guid.NewGuid()).Encode(), limit: "50");
         Assert.Equal(HttpStatusCode.OK, ours.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_empty_sort_is_a_validation_problem()
+    {
+        // Absent is newest; sort= is present with an empty value, which is not newest, as an empty limit= is not a number.
+        var video = await factory.VideoAsync();
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetCommentsAsync(video.ToString(), sort: "");
+
+        await AssertValidationAsync(response, "sort");
     }
 
     [Fact]
@@ -412,18 +414,6 @@ public sealed partial class CommentListTests(CommunityAppFactory factory) : ICla
     {
         using var response = await call;
         await AssertValidationAsync(response, key);
-    }
-
-    /// <summary>
-    /// A comment cursor's bytes as <see cref="CommentCursor.Encode"/> lays them out (format byte 2, the UTC ticks big-endian, a zero
-    /// id), with any ticks, and <paramref name="extraBytes"/> more after them, in base64url.
-    /// </summary>
-    private static string RawCursor(long ticks, int extraBytes = 0)
-    {
-        var bytes = new byte[1 + sizeof(long) + 16 + extraBytes];
-        bytes[0] = 2;
-        BinaryPrimitives.WriteInt64BigEndian(bytes.AsSpan(1), ticks);
-        return Base64Url.EncodeToString(bytes);
     }
 
     /// <summary>The plan's line for a walk of an index of comments, either way, with its name and its actual rows per loop.</summary>
