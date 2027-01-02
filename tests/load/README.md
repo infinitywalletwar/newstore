@@ -1,5 +1,38 @@
 # Load tests
 
+## social.js: 1,000 users like a video and report a view at once, twice (Phase 8a)
+
+The proof of 8a's counters (the design's "not proven" row 1): `USERS` users (1,000 unless `-e USERS=` says otherwise) like the seeded video "Sourdough in Zero Gravity" and report a view at the same moment, then do both again. After the first pass Catalog's card shows exactly `USERS` more likes and views than before the run, and the second pass changes neither.
+
+Against the Compose stack, seeded, with the load overlay (it passes Keycloak's admin to k6 and lets Community take the client `k6`'s tokens):
+
+```sh
+docker compose -f compose.yaml -f compose.load.yaml up -d --wait
+docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080
+```
+
+On kind, with the cluster up with `--values load`, through the front door: `deploy/kind/k6-front-door.sh social.js -e USERS=250`.
+
+What it does:
+
+- `setup()`: sets the weak password policy as `last-copy.js` does (below) and puts the old one back in `teardown()`; makes sure the client `k6` has the audience `community` (`ensureK6Client`); creates the users `k6-social-<run>-<n>`, new for each run, because Community counts a viewer's view once in 30 minutes and an earlier run's users would be repeats; reads the baseline `likes` and `views` from Catalog's card (`GET /api/videos?ids=<id>`); fixes the first pass's moment 20 s later and the second's 62 s after that.
+- Scenario `burst`: one VU per user, one iteration each (`per-vu-iterations`). A VU signs in, waits for the moment, then sends `PUT /api/videos/{id}/reaction` with `{"value":"like"}` and `POST /api/videos/{id}/views`.
+- Scenario `count_after_burst`: one VU reads the card every 2 s from the moment until both counts reach the baseline + `USERS`, for up to 60 s, and records them. A scenario, because `teardown()` runs once, after every scenario.
+- Scenario `again`: the same users sign in again from 30 s before the second moment, wait for it, and send both calls again.
+- `teardown()`: reads the card every 2 s for 60 s; the first read that is not the baseline + `USERS` ends the watch. Both counts of the watch's last read are recorded; when that read fails, the gauges get -1 and the run fails, so a watch that lost sight of the card cannot pass on an older read.
+
+| Threshold | Meaning |
+|---|---|
+| `checks: rate==1` | Every sign-in and admin call, and the four count checks, passed. |
+| `http_req_failed{name:like}: rate==0` | Every like answered 204: each like's own `responseCallback` expects 204 and nothing else ([k6, Params](https://grafana.com/docs/k6/v2.4.x/javascript-api/k6-http/params/)). |
+| `http_req_failed{name:view}: rate==0` | Every view call answered 202, the same way. |
+| `likes_added_after_burst`, `views_added_after_burst: value==USERS` | After the first pass the card shows exactly `USERS` more likes and views. A Gauge keeps the last value added, which a threshold reads as `value` ([k6, Gauge](https://grafana.com/docs/k6/v2.4.x/javascript-api/k6-metrics/gauge/)). |
+| `likes_added_after_again`, `views_added_after_again: value==USERS` | 60 s after the second pass, still exactly `USERS` more: it changed neither. |
+
+The burst's latency is `burst_like_duration` and `burst_view_duration`, two trends of the first pass's requests, printed with their median, p95, p99 and max and gated by nothing. A run takes about 3 minutes after `setup()`: 20 s of sign-ins, up to 60 s for the first counts, the second pass, 60 s of watching. Like `last-copy.js`, a response no check expects is printed with its `X-Trace-Id` (`unexpected.js`).
+
+CI runs it in `compose-smoke`, with 1,000 users through the gateway, after the last-copy test, and in `kind-smoke`, with 250 users through the front door, after the last copy's front-door step (no Job in the cluster: #261). A failure in `compose-smoke`, or one that `ReactionBurstTests` reproduces, is the hot row's; one that shows only on kind is the runner's (the plan's EA). The numbers (1,000 and 250 users, 60 s) are the plan's.
+
 ## rollout.js: a steady load while pods are replaced (Phase 5, ADR 0034)
 
 50 searches a second (`GET /api/videos`) for 120 s through the cluster's front door, `https://localhost:8443` (`ORIGIN` changes it): 6,000 requests. `RATE` and `DURATION` change the rate and the length; `deploy/kind/autoscaling-proof.sh` runs it at 200 a second to make an HPA act (ADR 0035), with two VUs for each request a second. The load is small on purpose: any copy serves it, so a failed request means a pod was replaced badly, not that the stack was slow. It runs beside a change to the cluster, never alone in CI:
@@ -92,7 +125,7 @@ What it does:
 
 - `setup()` (takes about 4 s on the Mac, printed as `setup took`):
   1. Reads the realm's password policy and sets it to `hashAlgorithm(pbkdf2-sha256) and hashIterations(1)`. **This is test-only and unsafe anywhere else:** a password hash with one iteration can be guessed offline in no time if the hashes leak. It is here so that the buyers (step 3) can be created and signed in within seconds. `teardown()` puts the old policy back (the realm has none, so it sets an empty one), and `setup()` does the same if it fails, because "If the `Setup` function ends abnormally (e.g throws an error), the `teardown()` function isn't called" ([k6 test lifecycle](https://grafana.com/docs/k6/v2.4.x/using-k6/test-lifecycle/)); `teardown()` restores it in a `finally`.
-  2. Creates the public client `k6` (password grant, tokens that last 30 minutes), as a stand-in for the browser. The gateway, Orders and Inventory accept it as a second user client (`Auth__UserClients__1: k6` in `compose.load.yaml`).
+  2. Creates the public client `k6` (password grant, tokens that last 30 minutes), as a stand-in for the browser, with the audiences `orders`, `inventory` and `community` (a client that exists without one gets it added). The gateway, Orders, Inventory and Community accept it as a second user client (`Auth__UserClients__1: k6` in `compose.load.yaml`).
   3. Creates the buyers `k6-buyer-0`, `k6-buyer-1` and on, in batches of 50 requests (`http.batch`): one for each burst buyer, twenty for the expiry scenario and one for each steady VU (1,375 with the Mac's bound, 2,125 with `compose-smoke`'s; 1,020 before the steady VUs followed the bound). A buyer that already exists (a second run on the same stack) is fine.
   4. Signs in as the creator and creates two editions of 10 copies each through the gateway (`POST /api/editions`).
   5. Creates 100 more editions of 1,000 copies each for the steady load.
@@ -120,7 +153,7 @@ The thresholds, and what failing each one means:
 | `dropped_iterations: count==0` | k6 started every arrival the steady load asked for. It counts iterations "that weren't started due to lack of VUs (for the arrival-rate executors)" ([k6 metrics reference](https://grafana.com/docs/k6/v2.4.x/using-k6/metrics/reference/)). All `STEADY_VUS` are initialized before the scenario starts (`preAllocatedVUs` = `maxVUs`), so a drop means every VU was busy. There are enough of them that this happens only once more than 1 % of the steady buys have taken longer than `P99_MS` ("Enough VUs to reach the bound", below): a drop fails the run together with the p99 bound, not before it, and says the run measured fewer buys than it asked for. History (#102): with 150 preallocated and a ceiling of 600, CI dropped 39 and 109 iterations on PR #124 while the busiest moment needed only 185 to 220 VUs, so the drops came while k6 was allocating VUs during the test; then with 600 (2 for each buy a second) the drops came once the buys averaged 2 s, while the p99 was still inside 3.5 s. Under a deliberately slowed stack the steady load of the 30 s TTL code is somewhat busier than `main`'s (30 busy VUs against 4 at 0.3 CPU); the cause is unknown and #102 tracks it. |
 | `login`, `pay`, `fakepay-pay`, `poll` p(99) < 60 s | Not limits: with a threshold on the tag, the k6 summary printed that tag's own line in every run (observed, not from the docs). |
 
-`compose.load.yaml` shortens Inventory's reservation TTL to 30 seconds and its sweep interval to 1 second, so the expiry scenario takes about half a minute, not 10 minutes. The TTL has one source, `RESERVATION_TTL_SECONDS` (default 30, below 60 because Compose writes it as `00:00:SS`): Compose gives it to Inventory and to k6, which computes the expiry wait and the steady start from it. It also switches on FakePay's test endpoints and lets the client `k6` in at the gateway, Orders and Inventory. It is for this test only; a stack started without it keeps the 10-minute TTL. It also switches the gateway's rate limits off (`Gateway__RateLimiting__Enabled: "false"`), because a steady buyer makes several buys in the 25 s measured window (the busiest 5 or 6 in `compose-smoke` and on kind's front door, 10 in kind's Job, `steady_vu_turns` max; up to 36 in earlier Mac runs with fewer VUs) and this test measures the last copy, not the limiter.
+`compose.load.yaml` shortens Inventory's reservation TTL to 30 seconds and its sweep interval to 1 second, so the expiry scenario takes about half a minute, not 10 minutes. The TTL has one source, `RESERVATION_TTL_SECONDS` (default 30, below 60 because Compose writes it as `00:00:SS`): Compose gives it to Inventory and to k6, which computes the expiry wait and the steady start from it. It also switches on FakePay's test endpoints and lets the client `k6` in at the gateway, Orders, Inventory and Community (Community for `social.js`, below). It is for this test only; a stack started without it keeps the 10-minute TTL. It also switches the gateway's rate limits off (`Gateway__RateLimiting__Enabled: "false"`), because a steady buyer makes several buys in the 25 s measured window (the busiest 5 or 6 in `compose-smoke` and on kind's front door, 10 in kind's Job, `steady_vu_turns` max; up to 36 in earlier Mac runs with fewer VUs) and this test measures the last copy, not the limiter.
 
 **Why not 3 s (#102).** The overlay used to set 3 s, on the reasoning that a winner has 3 s between its `201` and its Pay (Pay's first step is a Hold) and that no run had shown a winner refused as expired. Then CI did: Orders reserves in Inventory first and saves its own order after, so a winner's `201` arrives later than Inventory's commit, by the reserve's own latency. On a slow runner the burst's reserve had a median of 4.5 to 5.3 s (p99 4.7 to 5.6 s) in the two failing runs (#112 and #123), against 2.2 to 2.5 s (p99 2.3 to 2.7 s) in passing runs. The hold was swept before Pay, the order became `Expired`, Pay answered `409 order-expired`, and the winners' `pay is 200` and copy-number checks failed. Production keeps a 10-minute TTL and was not affected. The test now keeps the TTL several times above the slowest reserve it has seen: 30 s. Slowing Orders, Inventory and the gateway to 0.1 CPU on the Mac makes the burst's reserve about 11 s: with 3 s the failure reproduces, with 30 s every check passes (see the pull request for the runs). A TTL is a configuration of the test, so it needs its own margin, like any timeout.
 

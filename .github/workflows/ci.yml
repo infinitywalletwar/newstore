@@ -32,7 +32,11 @@ jobs:
         env:
           FFMPEG_ATTEMPT_SECONDS: "90 90 90"
         run: .github/scripts/install-ffmpeg.sh
-      - run: dotnet test --solution NewStore.slnx -c Release --no-build
+      - name: Test everything
+        # --output Detailed shows every test's result, a passed one's output too (docs/commands.md): so the log keeps what
+        # ReactionBurstTests (A5) writes on a passing run, its burst's wall time and slowest like, measured beside the other
+        # tests as the gate ran it.
+        run: dotnet test --solution NewStore.slnx -c Release --no-build --output Detailed
 
   web:
     runs-on: ubuntu-24.04
@@ -189,6 +193,12 @@ jobs:
           # ranged 2.3 to 5.6 s on the same code (#102), so it is looser than the steady load's, the rule.
           P99_MS: "3500"
           BURST_P99_MS: "8000"
+      - name: 1,000 users like the sample video and report a view at once, and a second pass changes neither
+        # The design's proof for 8a's counters (tests/load/social.js): 1,000 users made for this run like the seeded video and
+        # report a view at one moment, through the gateway; Catalog's card must show exactly 1,000 more likes and views within
+        # 60 s, and the same after the same users do both again. The burst's latency is printed (burst_like_duration,
+        # burst_view_duration), not gated. A failure here is the hot row's, not the runner's (the plan's EA).
+        run: docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080
       - name: Telemetry reached its stores, through Grafana
         # A trace, a log line and the histogram of orders, three healthy data sources and consumer lag (tests/smoke/telemetry.sh).
         run: tests/smoke/telemetry.sh http://localhost:3000
@@ -206,6 +216,27 @@ jobs:
           cat check.txt
           echo "check-dashboards.sh still fails after 2 minutes" >&2
           exit 1
+      - name: Every metric metrics-may-be-absent.txt lists until a view is reported is in Prometheus
+        # The list lets check-dashboards.sh pass in the browser jobs, where nobody plays a video for 10 s; social.js reported views
+        # here, so each such name must exist, or the list hides a misspelt one. Retried for up to 2 minutes, as the check above.
+        # A list with no such line fails too: otherwise the step would pass having checked nothing.
+        run: |
+          listed="$(sed -n 's/[[:space:]]*#[[:space:]]*only after a view was reported.*$//p' deploy/compose/grafana/metrics-may-be-absent.txt)"
+          if [ -z "$listed" ]; then
+            echo "metrics-may-be-absent.txt lists no name 'only after a view was reported'" >&2
+            exit 1
+          fi
+          for attempt in $(seq 1 60); do
+            curl -fsS http://localhost:9090/api/v1/label/__name__/values | jq -r '.data[]' > names.txt
+            missing="$(grep -Fxv -f names.txt <<< "$listed" || true)"
+            if [ -z "$missing" ]; then
+              echo "in Prometheus:" $listed
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Prometheus has no metric named: $missing" >&2
+          exit 1
       # The browser's path from here on: Nginx, then the gateway (ADR 0024).
       - name: The gateway routes what the front door passes on
         run: tests/smoke/routing.sh https://localhost:8443 localhost.crt
@@ -215,6 +246,17 @@ jobs:
         # Five view calls of the seeded video through Nginx and the gateway, from two viewers: its views rise by exactly 2
         # (tests/smoke/views.sh). kind-smoke makes the same call against the cluster.
         run: tests/smoke/views.sh https://localhost:8443 localhost.crt
+      - name: With Community stopped, watching and buying still answer, and Community's routes fail fast
+        # tests/smoke/community-down.sh, through Nginx and the gateway: Catalog's list, the video with the likes read before the
+        # stop, its editions, front-door.sh and routing.sh; the view call answers a 5xx within 5 s. Then Community starts again
+        # and this step waits for its health check; the next step checks it is healthy. The wait ends after 120 s, longer than
+        # the health check's own worst case in compose.yaml (a 10 s start period, then 10 tries 5 s apart of up to 5 s each).
+        run: |
+          video=00000000-0000-7000-8001-000000000011
+          likes="$(curl -fsS --cacert localhost.crt "https://localhost:8443/api/videos?ids=$video" | jq -er '.items[0].likes')"
+          docker compose -f compose.yaml -f compose.load.yaml stop community
+          LIKES="$likes" tests/smoke/community-down.sh https://localhost:8443 localhost.crt
+          docker compose -f compose.yaml -f compose.load.yaml up --detach --wait --wait-timeout 120 --no-deps community
       - name: The worker's FFmpeg is the one ADR 0018 measured, with libx264
         run: |
           version="$(docker compose -f compose.yaml -f compose.load.yaml exec -T media-worker ffmpeg -version)"
@@ -574,15 +616,24 @@ jobs:
         env:
           P99_MS: "3500"
           BURST_P99_MS: "8000"
+      - name: 250 users like the sample video and report a view at once through the front door, and a second pass changes neither
+        # tests/load/social.js with 250 users, as the last copy has 250 buyers on kind, from k6 on the runner through
+        # https://localhost:8443 like the step above: Envoy, the gateway and Community's one copy. Exactly 250 more likes and
+        # views, and the same after the second pass. No Job in the cluster: on GitHub's AWS-hosted runners the pod network
+        # between the gateway and the Job stalls in a burst (ADR 0036, #261). A failure that shows only here is the runner's,
+        # not the hot row's (the plan's EA). The script takes about 3 minutes (a 20 s wait for the sign-ins, a pass, up to
+        # 60 s for the counts, the second pass, 60 s of watching them); the limit leaves room for slow sign-ins and setup.
+        timeout-minutes: 8
+        run: deploy/kind/k6-front-door.sh social.js -e USERS=250
       - name: The last copy sells once with two copies of Orders and Inventory, from a pod
-        # The same script, buyers and rate as the step above, with the Job's own 200 steady VUs (deploy/kind/k6-job.yaml),
+        # The same script, buyers and rate as the last copy's front-door step, with the Job's own 200 steady VUs (deploy/kind/k6-job.yaml),
         # inside the cluster: the Job's quota share and the policy that admits it. It gates on correctness only (LATENCY_BOUNDS=off): exactly 10 copies sold, numbered
-        # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the step above.
+        # 1 to 10, every other buyer sold out, no failed request and no 5xx; the latency gate is the last copy's front-door step.
         # k6.sh first waits until every autoscaler is back at its minimum: the Job's 512 MiB comes from the same quota
         # headroom as the autoscalers' extra copies (ADR 0035).
         # It blocks everywhere but on an AWS-hosted runner (the owner, 2026-12-21; ADR 0036): there the pod network
-        # between the gateway and this pod stalls in the burst and fails its correctness (#261), while the front door's
-        # run above has already gated correctness and latency on the same runner. The cloud is the one the job log's
+        # between the gateway and this pod stalls in the burst and fails its correctness (#261), while the last copy's
+        # front-door run has already gated correctness and latency on the same runner. The cloud is the one the job log's
         # set-up step prints, read from the runner's .setup_info; a cloud that is unknown or cannot be read blocks.
         run: |
           . deploy/kind/lib.sh

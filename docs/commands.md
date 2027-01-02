@@ -38,6 +38,19 @@ dotnet test --project tests/Media.Tests --explicit only --filter-method "*A_1_GB
   ([GitHub, `workflow_dispatch` and `schedule`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)).
 - `gh workflow run` needs the owner's go-ahead (`AGENTS.md`, "The owner's standing rules").
 
+## Community's proofs (Phase 8a)
+
+On the Compose stack; CI runs each of them (`compose-smoke`, `kind-smoke`, `kind-e2e` and the nightly `e2e` job).
+
+| Proof | Command |
+|---|---|
+| 1,000 likes and views at once, twice (with the load overlay) | `docker compose -f compose.yaml -f compose.load.yaml run --rm k6 run /scripts/social.js -e BASE_URL=http://gateway:8080` ([`tests/load/README.md`](../tests/load/README.md)) |
+| With Community stopped, watching and buying answer | `docker compose stop community`, then `tests/smoke/community-down.sh https://localhost:8443 localhost.crt`, then `docker compose start community` |
+| A viewer likes, subscribes and finds the video in Subscriptions | `social.spec.ts`, a browser test: CI only ([`tests/e2e/README.md`](../tests/e2e/README.md)) |
+
+`localhost.crt` is Nginx's certificate: `docker compose cp nginx:/etc/nginx/certs/localhost.crt ./localhost.crt`
+([`local-stack.md`, "The front door's certificate"](local-stack.md#the-front-doors-certificate)).
+
 ## Everything else
 
 | For | Read |

@@ -1,0 +1,8 @@
+# The load tests (up.sh --values load): what compose.load.yaml changes for Community. The policy stays as it is:
+# k6 calls the gateway, never Community itself.
+workloads:
+  community:
+    config:
+      # The k6 client (tests/load/keycloak.js) signs users in like the gateway does, so a user's token from it is
+      # taken too: social.js's likes and views.
+      Auth__UserClients__1: k6

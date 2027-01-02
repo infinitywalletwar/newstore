@@ -1,3 +1,5 @@
 messaging_handler_transient_retries_total  # only after a dependency was down
 kube_pod_container_status_last_terminated_reason  # kube-state-metrics: only once a container has restarted (its lastState.terminated)
 kube_pod_container_status_terminated_reason  # kube-state-metrics: only while a container is terminated, such as a finished Job's pod
+community_views_total  # only after a view was reported
+community_views_flush_duration_seconds_bucket  # only after a view was reported

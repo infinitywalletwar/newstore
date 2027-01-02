@@ -8,7 +8,7 @@ It's a home practice project, not a business. Its purpose is hands-on practice w
 
 - Phases 0 to 4 are built: the last copy, the checkout, the video pipeline, live delivery tracking, and the front door with monitoring. Some of the owner's checks and mock interviews are still to come.
 - Phase 5, Kubernetes, is built but not done: the drain proof (started by hand since 2026-12-30, #333; it failed six nights, #258) and Compose's nightly browser run must each pass once on `main`, and then the owner's checks follow.
-- Phase 8a, the first of Community's three stages, is being built. Phase 8 runs before Phase 6.
+- Phase 8a, the first of Community's three stages, is built and waits for the owner's checks: Community stopped by hand while watching and buying, and the walkthroughs of the like burst and the views. Phase 8 runs before Phase 6.
 
 Each phase's state, and what is left of it, is in [`docs/phases.md`](docs/phases.md#where-each-phase-stands). To start work or pick it up again, follow [`docs/getting-started.md`](docs/getting-started.md).
 

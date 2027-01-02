@@ -1,6 +1,7 @@
-// Keycloak for the load test: makes sure the public client `k6` exists, creates the buyers, and signs a user in through it.
-// The client is a stand-in for the browser: a user client (the gateway, Orders and Inventory accept it once
-// `Auth__UserClients__1: k6` is set in compose.load.yaml) that needs no secret and no redirect. Imported by last-copy.js.
+// Keycloak for the load tests: makes sure the public client `k6` exists, creates the users, and signs a user in through it.
+// The client is a stand-in for the browser: a user client (the gateway, Orders, Inventory and Community accept it once
+// `Auth__UserClients__1: k6` is set in compose.load.yaml) that needs no secret and no redirect. Imported by last-copy.js and
+// social.js.
 import http from 'k6/http';
 import { check } from 'k6';
 
@@ -49,7 +50,12 @@ export function adminToken() {
   return res.json('access_token');
 }
 
-// Creates the client `k6` when the realm has none: public, direct access grants only, audiences `orders` and `inventory`.
+// The services a k6 user's token is for: each one that takes it as a second user client (compose.load.yaml).
+const AUDIENCES = ['orders', 'inventory', 'community'];
+
+// Makes sure the client `k6` exists with every audience of AUDIENCES: public, direct access grants only. A realm that has
+// the client from before Community (the Mac's stack, a realm an earlier run set up) gets each missing audience added, so a
+// token issued from then on carries it.
 export function ensureK6Client() {
   const headers = { Authorization: `Bearer ${adminToken()}`, 'Content-Type': 'application/json' };
   const clients = `${KEYCLOAK_URL}/admin/realms/${REALM}/clients`;
@@ -57,6 +63,7 @@ export function ensureK6Client() {
   expectStatus(found, 'keycloak-find-client', 200);
   check(found, { 'client lookup succeeded': (r) => r.status === 200 });
   if (found.json().length > 0) {
+    addMissingAudiences(`${clients}/${found.json()[0].id}/protocol-mappers/models`, headers);
     return;
   }
 
@@ -70,10 +77,24 @@ export function ensureK6Client() {
     implicitFlowEnabled: false,
     serviceAccountsEnabled: false,
     attributes: { 'access.token.lifespan': ACCESS_TOKEN_LIFESPAN_SECONDS },
-    protocolMappers: [audienceMapper('orders'), audienceMapper('inventory')],
+    protocolMappers: AUDIENCES.map(audienceMapper),
   }), { headers, tags: { name: 'keycloak-create-client' } });
   expectStatus(created, 'keycloak-create-client', 201);
   check(created, { 'client k6 created': (r) => r.status === 201 });
+}
+
+// Adds an audience mapper for each audience of AUDIENCES the client's mappers (`models`, the admin API's list of them) lack.
+// The admin API lists 201 Created and 409 Conflict for this call; a 409 is taken as the mapper being there already.
+function addMissingAudiences(models, headers) {
+  const mappers = http.get(models, { headers, tags: { name: 'keycloak-client-mappers' } });
+  expectStatus(mappers, 'keycloak-client-mappers', 200);
+  check(mappers, { 'client mappers read': (r) => r.status === 200 });
+  const present = mappers.json().map((m) => m.config && m.config['included.custom.audience']);
+  for (const audience of AUDIENCES.filter((a) => !present.includes(a))) {
+    const added = http.post(models, JSON.stringify(audienceMapper(audience)), { headers, tags: { name: 'keycloak-add-audience' } });
+    expectStatus(added, 'keycloak-add-audience', 201, 409);
+    check(added, { [`audience ${audience} added`]: (r) => r.status === 201 || r.status === 409 });
+  }
 }
 
 export const BUYER_PASSWORD = 'k6-buyer-password';

@@ -26,6 +26,10 @@ first(.[] | select(.kind == "Service" and .metadata.name == "community")) | .spe
 first(.[] | select(.kind == "NetworkPolicy" and .metadata.name == "community")) | .spec.podSelector.matchLabels["app.kubernetes.io/name"] == "community" and .spec.policyTypes == ["Ingress"] # a NetworkPolicy for community's pods
 first(.[] | select(.kind == "NetworkPolicy" and .metadata.name == "community")) | .spec.ingress == [{ports: [{port: 8080, protocol: "TCP"}], from: [{podSelector: {matchLabels: {"app.kubernetes.io/name": "gateway"}}}]}] # the NetworkPolicy admits the gateway's pods on 8080 and nobody else
 
+# The load tests' values: compose.load.yaml's k6 client; nothing else changes.
+first($load[0][] | select(.kind == "ConfigMap" and .metadata.name == "community-config")) | .data.Auth__UserClients__1 == "k6" # values-load.yaml takes the k6 client's user tokens
+(first(.[] | select(.kind == "NetworkPolicy" and .metadata.name == "community"))) == (first($load[0][] | select(.kind == "NetworkPolicy" and .metadata.name == "community"))) # values-load.yaml leaves the policy alone: k6 calls only the gateway
+
 # The migration hook.
 first(.[] | select(.kind == "Job" and .metadata.name == "community-migrate")) | .metadata.annotations | .["helm.sh/hook"] == "pre-install,pre-upgrade" and .["helm.sh/hook-weight"] == "0" and .["helm.sh/hook-delete-policy"] == "before-hook-creation" # the Job community-migrate is a pre-install and pre-upgrade hook, kept until the next one
 first(.[] | select(.kind == "Job" and .metadata.name == "community-migrate")) | .spec.template.spec.containers[0].args == ["migrate"] # the Job runs migrate, and no seed: Community has none
