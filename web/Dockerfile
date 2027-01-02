@@ -1,5 +1,5 @@
 # The React app's build (Vite), served by Nginx in one of two images. Compose names the target it builds.
-FROM node:26.15.0-alpine AS build
+FROM node:26.15.1-alpine AS build
 WORKDIR /web
 COPY package.json package-lock.json ./
 # --ignore-scripts: no package's install script runs in the build; ADR 0037 lists the one package that has one.
