@@ -783,6 +783,25 @@ describe('comments tab', () => {
     await waitFor(() => expect(within(parent).getByTestId('comment-reply')).toHaveFocus());
   });
 
+  it('A_401_at_the_edit_form_closes_it', async () => {
+    const api = fakeApi();
+    await signIn(api);
+    api.on(COMMENTS, json(page([comment('c1', { author: ann, text: 'The crust' })])));
+    api.on('PATCH /api/comments/c1', problem(401));
+    const { user } = open();
+    await user.click(await screen.findByTestId('comment-menu'));
+    await user.click(await screen.findByTestId('comment-edit'));
+    await user.type(screen.getByRole('textbox', { name: 'Edit your comment' }), '!');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    // As at the other forms: no message, and no form left to press again. The comment is as it was, with no menu.
+    expect(await screen.findByTestId('sign-in-to-comment')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Edit your comment' })).toBeNull();
+    expect(screen.getByTestId('comment')).toHaveTextContent('The crust');
+    expect(screen.queryByTestId('comment-menu')).toBeNull();
+    expect(screen.queryByTestId('comment-form-error')).toBeNull();
+  });
+
   it('Replies_answering_409_turn_the_tab_off', async () => {
     const api = fakeApi();
     api.on(COMMENTS, json(page([comment('c1', { replies: 3 })])));

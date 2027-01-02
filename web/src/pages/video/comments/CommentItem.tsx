@@ -90,7 +90,8 @@ export function CommentItem({ comment, kind, onReply, replyRef, focusAfterDelete
             </span>
           )}
         </p>
-        {editing ? (
+        {/* A session that ended (a 401) takes the menu away, and the form with it. */}
+        {editing && own ? (
           <CommentForm
             kind="edit"
             videoId={comment.videoId}
