@@ -24,18 +24,19 @@ status() {
   curl --silent --output /dev/null --write-out '%{http_code}' --cacert "$ca" "$@" || true
 }
 
+# Catalog's calls get 10 s each, as social.js's reads of the card: a hang then fails its own step, not the whole job.
 step="GET /api/videos answers 200"
-test "$(status "$origin/api/videos")" = 200
+test "$(status --max-time 10 "$origin/api/videos")" = 200
 
 step="GET /api/videos/$video answers 200 with its likes"
-likes="$(curl --fail --silent --show-error --cacert "$ca" "$origin/api/videos/$video" | jq -er '.likes | numbers')"
+likes="$(curl --fail --silent --show-error --max-time 10 --cacert "$ca" "$origin/api/videos/$video" | jq -er '.likes | numbers')"
 echo "the video's page shows $likes likes${LIKES:+ (before the stop: $LIKES)}"
 if [ -n "${LIKES:-}" ]; then
   test "$likes" -eq "$LIKES"
 fi
 
 step="GET /api/videos/$video/editions answers 200"
-test "$(status "$origin/api/videos/$video/editions")" = 200
+test "$(status --max-time 10 "$origin/api/videos/$video/editions")" = 200
 
 step="front-door.sh passes"
 "$here/front-door.sh" "$origin" "$ca"
@@ -47,6 +48,14 @@ step="Community's view route answers a 5xx within 5 s"
 started=$SECONDS
 code="$(status --max-time 5 -X POST "$origin/api/videos/$video/views")"
 echo "POST /api/videos/$video/views: $code after about $((SECONDS - started)) s"
-[[ "$code" =~ ^5[0-9][0-9]$ ]]
+# A case, not [[ ... ]]: the Mac's /bin/bash 3.2 stops under set -e only on a failed simple command, so a failed [[ ]] here
+# would go on to "all checks passed" (the checks above are simple commands: test, an assignment, a script).
+case "$code" in
+  5[0-9][0-9]) ;;
+  *)
+    echo "community-down.sh: FAILED at: $step (the answer was $code)" >&2
+    exit 1
+    ;;
+esac
 
 echo "community-down.sh: all checks passed"
