@@ -410,13 +410,21 @@ show_nodes_memory() {
 }
 
 # PostgreSQL's client connections now, counted by role (pg_stat_activity's usename), read in the instance pod as
-# check-data.sh reads max_connections: no credential leaves the cluster. It prints what it can and never fails.
+# check-data.sh reads max_connections: no credential leaves the cluster. Under its heading it prints one line per role,
+# or what went wrong, in the same stream; it never fails.
 show_connections_by_role() {
-    local primary
-    primary="$(k -n data get cluster postgres -o jsonpath='{.status.currentPrimary}')" || return 0
+    local primary rows
     echo "Postgres client connections by role (pg_stat_activity):"
-    k -n data exec "$primary" -c postgres -- psql -At -F ' ' -c "SELECT usename, count(*) FROM pg_stat_activity
-        WHERE backend_type = 'client backend' GROUP BY usename ORDER BY usename" || true
+    if ! primary="$(k -n data get cluster postgres -o jsonpath='{.status.currentPrimary}' 2>&1)" || [ -z "$primary" ]; then
+        echo "  could not read the Postgres primary's name: ${primary:-(empty)}"
+        return 0
+    fi
+    if rows="$(k -n data exec "$primary" -c postgres -- psql -At -F ' ' -c "SELECT usename, count(*) FROM pg_stat_activity
+        WHERE backend_type = 'client backend' GROUP BY usename ORDER BY usename" 2>&1)"; then
+        echo "${rows:-  no client connection}"
+    else
+        echo "  psql in $primary failed: $rows"
+    fi
 }
 
 # Compose and the cluster use the same ports and the same memory, so they never run together (AGENTS.md, "On the Mac").

@@ -259,10 +259,15 @@ jobs:
           values: load
       - name: Show the nodes' memory at rest
         # Right after up.sh, before any check or load, the same node readings as the end's "Show the nodes' memory": the
-        # placement the later steps meet (Phase 8a, A2). It waits up to 60 s for metrics-server to answer for newstore's
-        # pods, and it never fails.
+        # placement the later steps meet (Phase 8a, A2). up.sh waits for each autoscaler's minimum, not for it to be back
+        # there, so the HPAs are printed first: a copy above the minimum is in the readings. It waits up to 60 s for
+        # metrics-server to answer for newstore's pods. A reading, never a gate: 3 minutes at most, and a failure does not
+        # fail the job.
+        timeout-minutes: 3
+        continue-on-error: true
         run: |
           . deploy/kind/lib.sh
+          k -n newstore get hpa || true
           for _ in $(seq 12); do k -n newstore top pods > /dev/null 2>&1 && break; sleep 5; done
           show_nodes_memory
       - name: The cluster refuses what it should
@@ -501,7 +506,8 @@ jobs:
         # deny line must not, among them Orders' labels without the Postgres label and the migration Jobs' labels (call 4).
         # With the load values the Job k6's label reaches the gateway, Keycloak and FakePay.
         # The probes start once every autoscaler is at its minimum: they share newstore's quota with the extra copies.
-        # They start in batches of 32, 512 MiB of requests, which fit beside Community's copy (ADR 0039).
+        # They start in batches of 32, 512 MiB of requests: all 67 of newstore's at once, the quota would refuse the 65th
+        # (ADR 0039).
         run: deploy/kind/check-policies.sh --values load
       - name: The courier and the worker stop cleanly
         # Each pod is deleted: gone in under 15 s (the grace period is 45 s), the host's shutdown line in its log, and its
@@ -696,8 +702,11 @@ jobs:
         # Whatever happened before, unlike "Show the cluster", which runs only on a failure: each node's memory in use and
         # every pod's (metrics-server), the memory requests and limits the scheduler has placed on each node against its
         # allocatable share (the fence, ADR 0028), and Postgres's client connections by role. The Mac's cluster never
-        # reached the services with Community in it (Phase 8a, A2), so this is where those readings come from.
+        # reached the services with Community in it (Phase 8a, A2), so this is where those readings come from. A reading,
+        # never a gate: a hung exec or metric ends the step after 3 minutes, and a failed step does not fail the job.
         if: always()
+        timeout-minutes: 3
+        continue-on-error: true
         run: |
           . deploy/kind/lib.sh
           show_nodes_memory
@@ -809,8 +818,11 @@ jobs:
         # Whatever happened before, unlike "Show the cluster", which runs only on a failure: each node's memory in use and
         # every pod's (metrics-server), the memory requests and limits the scheduler has placed on each node against its
         # allocatable share (the fence, ADR 0028), and Postgres's client connections by role. The Mac's cluster never
-        # reached the services with Community in it (Phase 8a, A2), so this is where those readings come from.
+        # reached the services with Community in it (Phase 8a, A2), so this is where those readings come from. A reading,
+        # never a gate: a hung exec or metric ends the step after 3 minutes, and a failed step does not fail the job.
         if: always()
+        timeout-minutes: 3
+        continue-on-error: true
         run: |
           . deploy/kind/lib.sh
           show_nodes_memory
