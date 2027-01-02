@@ -23,7 +23,7 @@ namespaces:
 
 # A ResourceQuota on memory per namespace: its pods at rest plus headroom (the Phase 5 plan's Global Constraints).
 # newstore's 1,120 MiB of headroom (5,120 less 4,000 at rest) is for the k6 Job, a surge pod and the autoscalers' extra
-# copies, and no more than the two workers have free at rest (1,208; ADR 0034, the note of 2027-01-02). It was 1,248
+# copies, and no more than the two workers have free at rest (1,208; check-budget.sh, rule 7c). It was 1,248
 # until catalog went to 256 MiB on 2026-12-17; on 2027-01-02 Community's one copy made it 1,024 of 5,280 (4,256 at
 # rest), and the same day media-worker's request went from 512 to 256 MiB and the quota back to 5,120 (ADR 0035).
 # Its limits were

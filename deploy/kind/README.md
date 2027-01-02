@@ -72,6 +72,11 @@ helm -n newstore rollback <release>
 CI's `charts` job runs them: `deploy/helm/tests/check-charts.sh`, `deploy/helm/tests/check-budget.sh` and
 `deploy/helm/tests/check-secrets.sh`.
 
+- `check-budget.sh` also prints the two workers' free room at rest and fails when it is under twice the largest pod
+  that starts at rest, under twice catalog's Job or surge pod beside the rollback proof's third copies, or under a
+  quota's headroom (`.claude/rules/cluster.md`, "The memory rule"). A planted object or values file shows a failure
+  without a cluster: `check-budget.sh --objects <manifest.yaml>` or `check-budget.sh <values.yaml>`.
+
 ## The smoke checks
 
 As `kind-smoke` runs them against the cluster:
